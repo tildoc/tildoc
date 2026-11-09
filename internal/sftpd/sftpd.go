@@ -235,7 +235,7 @@ func toOS(err error) error {
 	switch core.KindOf(err) {
 	case core.ErrNotFound:
 		return os.ErrNotExist
-	case core.ErrForbidden, core.ErrUnauthorized:
+	case core.ErrForbidden, core.ErrUnauthorized, core.ErrHeld, core.ErrBlocked:
 		return os.ErrPermission
 	case core.ErrConflict:
 		return os.ErrExist

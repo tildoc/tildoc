@@ -179,7 +179,7 @@
     {:else if tab === 'text'}
       {#if doc.has_text}
         <pre class="text">{text ?? 'Loading…'}</pre>
-      {:else if doc.status === 'ocr_pending'}
+      {:else if doc.status === 'partial'}
         <p class="muted">{tx('docdetails_some_pages_have_no_text_layer')}</p>
       {:else if doc.status === 'unsupported'}
         <p class="muted">{tx('docdetails_text_extraction_is_not_available_for')}</p>

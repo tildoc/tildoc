@@ -304,6 +304,8 @@ A first sign-in creates an account that waits for approval on the Access page.
 Optional: Collabora Online or ONLYOFFICE as a separate container, on its own
 subdomain. Setup, testing and switching: [docs/office-servers.md](docs/office-servers.md).
 
+Files can be processed by plugins, see [docs/plugins.md](docs/plugins.md).
+
 nginx can also require client certificates: [docs/client-certificates.md](docs/client-certificates.md).
 Without `TILDOC_OFFICE_URL` the feature is off.
 

@@ -27,6 +27,7 @@ type Document struct {
 	Kind          string        `json:"kind"`
 	Pages         *int          `json:"pages"`
 	ProcessError  string        `json:"process_error,omitempty"`
+	Access        string        `json:"access"` // open | held | blocked (processing plugins)
 	CreatedAt     time.Time     `json:"created_at"`
 	UpdatedAt     time.Time     `json:"updated_at"`
 	DeletedAt     *time.Time    `json:"deleted_at"`
@@ -171,12 +172,12 @@ func (s *Service) GetDocument(ctx context.Context, p *Principal, id string) (*Do
 	var sha, md5 []byte
 	err := s.DB.QueryRow(ctx, `
 		SELECT d.space_id::text, d.current_version, d.sha256, b.md5, b.size, b.mime,
-		       coalesce(bp.status,'pending'), coalesce(bp.kind,''), bp.pages, coalesce(bp.error,''),
+		       coalesce(bp.status,'unsupported'), coalesce(bp.kind,''), bp.pages, coalesce(bp.error,''),
 		       d.created_at, d.updated_at, d.deleted_at, d.forked_from::text,
 		       coalesce(t.method,''), t.sha256 IS NOT NULL,
 		       EXISTS(SELECT 1 FROM blob_derivatives x WHERE x.source_sha256=d.sha256 AND x.kind='searchable_pdf')
 		FROM document_heads d JOIN blobs b ON b.sha256=d.sha256
-		LEFT JOIN blob_processing bp ON bp.sha256=d.sha256
+		LEFT JOIN blob_ocr bp ON bp.sha256=d.sha256
 		LEFT JOIN blob_texts t ON t.sha256=text_sha(d.sha256)
 		WHERE d.id=$1`, id).Scan(&d.SpaceID, &d.Version, &sha, &md5, &d.Size, &d.MIME, &d.Status, &d.Kind, &d.Pages,
 		&d.ProcessError, &d.CreatedAt, &d.UpdatedAt, &d.DeletedAt, &d.ForkedFrom, &d.TextMethod, &d.HasText, &d.HasSearchable)
@@ -200,7 +201,7 @@ func (s *Service) GetDocument(ctx context.Context, p *Principal, id string) (*Do
 	rows, err := s.DB.Query(ctx, `SELECT v.version, v.sha256, b.size, b.mime, v.created_at, coalesce(u.username,''), v.source, v.meta,
 		v.restored_from, coalesce(bp.kind, '')
 		FROM document_versions v JOIN blobs b ON b.sha256=v.sha256 LEFT JOIN users u ON u.id=v.created_by
-		LEFT JOIN blob_processing bp ON bp.sha256=v.sha256
+		LEFT JOIN blob_ocr bp ON bp.sha256=v.sha256
 		WHERE v.document_id=$1 ORDER BY v.version`, id)
 	if err != nil {
 		return nil, err
@@ -289,6 +290,9 @@ func (s *Service) GetDocument(ctx context.Context, p *Principal, id string) (*Do
 	} else if !space.Has(CapView) { // shared as a single file: nothing about where it lives
 		d.Links, d.SameContent = []LinkRef{}, []ContentPlace{}
 	}
+	if err := s.DB.QueryRow(ctx, `SELECT blob_access($1, $2::uuid)`, d.SHA256[:], d.SpaceID).Scan(&d.Access); err != nil {
+		return nil, err
+	}
 	return d, nil
 }
 
@@ -368,6 +372,9 @@ func (s *Service) OpenDocument(ctx context.Context, p *Principal, docID string, 
 			return nil, nil, errf(ErrNotFound, "version not found")
 		}
 	}
+	if err := s.requireReadable(ctx, s.DB, sha, d.SpaceID); err != nil {
+		return nil, nil, err
+	}
 	kinds := map[string]string{"searchable": "searchable_pdf", "image_only": "image_only_pdf"}
 	if variant != "" {
 		kind, ok := kinds[variant]
@@ -417,12 +424,18 @@ func (s *Service) OpenFile(ctx context.Context, p *Principal, f *FileInfo) (blob
 	if err := s.requireDocCap(ctx, s.DB, p, f.DocumentID, f.SpaceID, CapDownload); err != nil {
 		return nil, err
 	}
+	if err := s.requireReadable(ctx, s.DB, f.SHA256, f.SpaceID); err != nil {
+		return nil, err
+	}
 	return s.Blobs.Open(f.SHA256)
 }
 
 // PreviewFile opens the content for showing it in the browser (needs view).
 func (s *Service) PreviewFile(ctx context.Context, p *Principal, f *FileInfo) (blob.File, error) {
 	if err := s.requireDocCap(ctx, s.DB, p, f.DocumentID, f.SpaceID, CapView); err != nil {
+		return nil, err
+	}
+	if err := s.requireReadable(ctx, s.DB, f.SHA256, f.SpaceID); err != nil {
 		return nil, err
 	}
 	return s.Blobs.Open(f.SHA256)
@@ -447,6 +460,9 @@ func (s *Service) DocumentText(ctx context.Context, p *Principal, docID string) 
 	if err != nil {
 		return "", "", err
 	}
+	if err := s.requireReadable(ctx, s.DB, d.SHA256, d.SpaceID); err != nil {
+		return "", "", err
+	}
 	var content, method string
 	err = s.DB.QueryRow(ctx, `SELECT content, method FROM blob_texts WHERE sha256=text_sha($1)`, d.SHA256[:]).Scan(&content, &method)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -465,7 +481,7 @@ func (s *Service) Reprocess(ctx context.Context, p *Principal, docID string) err
 		return err
 	}
 	return s.tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE blob_processing SET status='pending', error='', updated_at=now() WHERE sha256=$1`, d.SHA256[:]); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE blob_steps SET status='pending', error='', updated_at=now() WHERE plugin='tildoc-ocr' AND sha256=$1`, d.SHA256[:]); err != nil {
 			return err
 		}
 		return enqueueProcess(ctx, tx, d.SHA256.Hex(), true)
@@ -480,8 +496,8 @@ func (s *Service) ReprocessAll(ctx context.Context, p *Principal, statuses []str
 	}
 	n := 0
 	err := s.tx(ctx, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `UPDATE blob_processing SET status='pending', error='', updated_at=now()
-			WHERE (cardinality($1::text[]) = 0 OR status = ANY($1::text[]))
+		rows, err := tx.Query(ctx, `UPDATE blob_steps SET status='pending', error='', updated_at=now()
+			WHERE plugin='tildoc-ocr' AND (cardinality($1::text[]) = 0 OR status = ANY($1::text[]))
 			  AND sha256 NOT IN (SELECT derived_sha256 FROM blob_derivatives)
 			RETURNING sha256`, statuses)
 		if err != nil {

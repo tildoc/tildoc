@@ -49,7 +49,7 @@ func TestWritePolicies(t *testing.T) {
 	fixed()
 	wantKind(t, put("new2.txt", "x"), core.ErrForbidden)
 	wantKind(t, f.svc.TagDocument(f.ctx, f.alice, docID, tag.ID), core.ErrForbidden)
-	_, err := f.svc.UpdateSpaceSettings(f.ctx, f.alice, f.home.ID, core.SpaceSettings{WritePolicy: core.WriteFrozen, NoOCR: true})
+	_, err := f.svc.UpdateSpaceSettings(f.ctx, f.alice, f.home.ID, core.SpaceSettings{WritePolicy: core.WriteFrozen, AllowDropIn: true})
 	wantKind(t, err, core.ErrForbidden)
 	if ck(f.svc.OCRAllowed(f.ctx, doc.File.SHA256)) {
 		t.Fatal("OCR runs in a frozen space")
@@ -58,7 +58,7 @@ func TestWritePolicies(t *testing.T) {
 
 	// omitted: stays as it is, a partial update can't open a space
 	ck(f.svc.UpdateSpaceSettings(f.ctx, f.alice, f.home.ID, core.SpaceSettings{WritePolicy: core.WriteAppendOnly}))
-	ck(f.svc.UpdateSpaceSettings(f.ctx, f.alice, f.home.ID, core.SpaceSettings{NoOCR: true}))
+	ck(f.svc.UpdateSpaceSettings(f.ctx, f.alice, f.home.ID, core.SpaceSettings{AllowDropIn: true}))
 	if p := spaceFor(t, f, f.alice, f.home.ID).Settings.WritePolicy; p != core.WriteAppendOnly {
 		t.Fatalf("policy became %q", p)
 	}
@@ -237,7 +237,7 @@ func TestAPIKeyRights(t *testing.T) {
 	// the audit log names the key
 	ck(f.svc.UpdateSpaceSettings(f.ctx, f.alice, f.home.ID, core.SpaceSettings{}))
 	mgr, mgrToken := ck2(f.svc.CreateAPIKey(f.ctx, f.alice, "m", []string{"view", "manage"}, []string{f.home.ID}, nil))
-	ck(f.svc.UpdateSpaceSettings(f.ctx, keyOf(mgrToken), f.home.ID, core.SpaceSettings{NoOCR: true}))
+	ck(f.svc.UpdateSpaceSettings(f.ctx, keyOf(mgrToken), f.home.ID, core.SpaceSettings{AllowDropIn: true}))
 	var n int
 	noErr(t, f.svc.DB.QueryRow(f.ctx, `SELECT count(*) FROM audit_events WHERE details->>'api_key' = $1`, mgr.ID).Scan(&n))
 	if n != 1 {

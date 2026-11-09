@@ -77,7 +77,7 @@ func TestPutDedupVersionFork(t *testing.T) {
 	if r1.File.MIME != "application/pdf" {
 		t.Fatalf("mime %q", r1.File.MIME)
 	}
-	if n := f.count(t, `SELECT count(*) FROM jobs WHERE kind='process_blob'`); n != 1 {
+	if n := f.count(t, `SELECT count(*) FROM jobs WHERE kind='process_step'`); n != 1 {
 		t.Fatalf("jobs: %d", n)
 	}
 
@@ -89,7 +89,7 @@ func TestPutDedupVersionFork(t *testing.T) {
 	if *r2.File.ImportID != *r1.File.ImportID {
 		t.Fatal("expected same import batch")
 	}
-	if n := f.count(t, `SELECT count(*) FROM jobs WHERE kind='process_blob'`); n != 1 {
+	if n := f.count(t, `SELECT count(*) FROM jobs WHERE kind='process_step'`); n != 1 {
 		t.Fatalf("dedup must not re-process: %d jobs", n)
 	}
 

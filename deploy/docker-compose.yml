@@ -15,6 +15,7 @@ x-tildoc-env: &tildoc-env
   TILDOC_MAX_UPLOAD_BYTES: ${TILDOC_MAX_UPLOAD_BYTES:-53687091200}
   TILDOC_WORKER_CONCURRENCY: ${TILDOC_WORKER_CONCURRENCY:-2}
   TILDOC_OCR_ENABLED: ${TILDOC_OCR_ENABLED:-true}
+  TILDOC_PLUGIN_DIR: /etc/tildoc/plugins
   TILDOC_OCR_LANGS: ${TILDOC_OCR_LANGS:-deu+eng}
   TILDOC_LOG_LEVEL: ${TILDOC_LOG_LEVEL:-info}
   TILDOC_BACKUP_DIR: /backups
@@ -48,6 +49,7 @@ services:
     environment: *tildoc-env
     volumes:
       - data:/data
+      - ${TILDOC_PLUGINS_DIR:-./plugins}:/etc/tildoc/plugins:ro # see docs/plugins.md
       - backups:/backups
     ports:
       - "${TILDOC_SFTP_PORT:-2222}:2222"
@@ -66,6 +68,7 @@ services:
     environment: *tildoc-env
     volumes:
       - data:/data
+      - ${TILDOC_PLUGINS_DIR:-./plugins}:/etc/tildoc/plugins:ro # see docs/plugins.md
       - backups:/backups
     depends_on:
       server: { condition: service_healthy }

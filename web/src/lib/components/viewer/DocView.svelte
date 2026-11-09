@@ -82,6 +82,9 @@
   export function rotate() { inner?.rotate?.(); }
 </script>
 
+{#if doc?.access && doc.access !== 'open'}
+  <p class="muted" style="padding:24px">{doc.access === 'held' ? tx('docview_held') : tx('docview_blocked')}</p>
+{:else}
 {#if office}
   {#key doc.id}<OfficeView {doc} {file} />{/key}
 {:else if kind === 'pdf'}
@@ -113,6 +116,7 @@
       {#if canGet}<a class="btn primary" href={`${base}${contentParams.file ? `?file=${contentParams.file}` : ''}`} download><Icon name="download" size={16} /> {tx('common_download')}</a>{/if}
     </div>
   </div>
+{/if}
 {/if}
 
 <style>

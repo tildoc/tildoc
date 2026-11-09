@@ -247,7 +247,7 @@ pre.snippet { background: var(--surface-2); padding: 10px 12px; border-radius: v
 .pill { display: inline-flex; align-items: center; gap: 4px; font-size: var(--t-sm); padding: 0 8px; border-radius: 99px; background: var(--surface-2); color: var(--ink-2); line-height: 1.6; white-space: nowrap; }
 .status.done { background: var(--ok-soft); color: var(--ok); }
 .status.failed { background: var(--err-soft); color: var(--err); }
-.status.ocr_pending, .status.pending, .status.processing { background: var(--warn-soft); color: var(--warn); }
+.status.partial, .status.pending, .status.processing { background: var(--warn-soft); color: var(--warn); }
 
 .empty-state { padding: 48px 16px; text-align: center; color: var(--ink-2); }
 .empty-state strong { display: block; color: var(--ink); font-size: var(--t-md); margin-bottom: 4px; }

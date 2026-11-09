@@ -183,6 +183,10 @@ When the user requests a programming task, **do not start coding immediately.**
   Files are i18next JSON v4 (Weblate-compatible). Whole sentences only: no
   gluing of fragments or English in placeholder values; inline emphasis through
   `Rich.svelte`; plurals through `count`. Module-level names use `labels()`.
+- **Plugins** (`internal/core/plugins.go`, `docs/plugins.md`): tildoc's OCR is the
+  first one. One manifest, results applied by `core` under `Via: "plugin"`.
+  Reading content goes through `requireReadable`; text queries check
+  `blob_access`. Permissions and spaces rules apply to plugins too.
 - **Questions to the user** are overlays: `askConfirm` / `askText`
   (`lib/dialogs.svelte.js`), never browser `prompt`/`confirm`/`alert`.
 - **Large lists:** `FileTable` renders a window of rows above 200 rows;

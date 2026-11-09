@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"github.com/tildoc/tildoc/internal/blob"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -97,6 +98,7 @@ const (
 	InstBackups
 	InstSettings
 	InstAudit
+	InstPlugins
 )
 
 var instNames = []struct {
@@ -104,7 +106,7 @@ var instNames = []struct {
 	n string
 }{{InstUsers, "users.manage"}, {InstTeams, "teams.manage"}, {InstTeamsCreate, "teams.create"}, {InstRoles, "roles.manage"},
 	{InstSpacesCreate, "spaces.create"}, {InstSpacesRecover, "spaces.recover"}, {InstTags, "tags.manage"},
-	{InstBackups, "backups.manage"}, {InstSettings, "settings.manage"}, {InstAudit, "audit.view"}}
+	{InstBackups, "backups.manage"}, {InstSettings, "settings.manage"}, {InstAudit, "audit.view"}, {InstPlugins, "plugins.manage"}}
 
 func instFromNames(names []string) InstCap {
 	var c InstCap
@@ -237,6 +239,9 @@ func (s *Service) spaceCaps(ctx context.Context, q db.Querier, p *Principal, spa
 	if !looksLikeUUID(spaceID) {
 		return 0, errf(ErrNotFound, "space not found")
 	}
+	if p.Via == "plugin" {
+		return s.pluginCaps(ctx, q, p, spaceID)
+	}
 	var names []string
 	err := q.QueryRow(ctx, `SELECT space_permissions(id, $2::uuid) FROM spaces WHERE id=$1`, spaceID, p.userRef()).Scan(&names)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -264,11 +269,55 @@ func (s *Service) docCaps(ctx context.Context, q db.Querier, p *Principal, docID
 	if p == nil {
 		return 0, ErrUnauthorized
 	}
+	if p.Via == "plugin" {
+		return s.pluginCaps(ctx, q, p, spaceID)
+	}
 	var names []string
 	if err := q.QueryRow(ctx, `SELECT document_permissions($1::uuid, $2::uuid)`, docID, p.userRef()).Scan(&names); err != nil {
 		return 0, err
 	}
 	return effectiveCaps(p, spaceID, capsFromNames(names)), nil
+}
+
+// pluginCaps: a plugin has what it declares, within the space's write policy
+// and only in spaces it applies to. It needs no user.
+func (s *Service) pluginCaps(ctx context.Context, q db.Querier, p *Principal, spaceID string) (Cap, error) {
+	var policy string
+	var applies bool
+	err := q.QueryRow(ctx, `SELECT write_policy, plugin_applies(id, $2) FROM spaces WHERE id=$1`, spaceID, p.Plugin).Scan(&policy, &applies)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, errf(ErrNotFound, "space not found")
+	}
+	if err != nil || !applies {
+		return 0, err
+	}
+	caps := CapView | CapDownload | p.KeyCaps
+	if policy != WriteOpen {
+		caps &^= CapWrite | CapMove | CapDelete | CapPurge
+	}
+	if policy == WriteReadOnly || policy == WriteFrozen {
+		caps &^= CapAdd
+	}
+	if policy == WriteFrozen {
+		caps &^= CapTag
+	}
+	return caps, nil
+}
+
+// requireReadable refuses content that a processing plugin holds or blocked.
+// It applies to every principal, also the system one that serves share links.
+func (s *Service) requireReadable(ctx context.Context, q db.Querier, sha blob.SHA256, spaceID string) error {
+	var access string
+	if err := q.QueryRow(ctx, `SELECT blob_access($1, nullif($2, '')::uuid)`, sha[:], spaceID).Scan(&access); err != nil {
+		return err
+	}
+	switch access {
+	case "held":
+		return errf(ErrHeld, "this file is still being checked")
+	case "blocked":
+		return errf(ErrBlocked, "this file is blocked")
+	}
+	return nil
 }
 
 // requireCap checks permissions on a space. Spaces the caller cannot view

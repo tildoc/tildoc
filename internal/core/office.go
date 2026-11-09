@@ -157,6 +157,9 @@ func (s *Service) OpenOfficeFile(ctx context.Context, p *Principal, docID string
 		return nil, err
 	}
 	sha := d.SHA256
+	if err := s.requireReadable(ctx, s.DB, sha, d.SpaceID); err != nil {
+		return nil, err
+	}
 	var work []byte
 	err = s.DB.QueryRow(ctx, `SELECT working_sha256 FROM office_sessions WHERE document_id = $1`, docID).Scan(&work)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -200,7 +203,7 @@ func startOfficeTx(ctx context.Context, tx pgx.Tx, docID, lock string) error {
 
 // finishOfficeTx ends a session: a working copy that differs from the
 // current version becomes a new version, by the user of the last save.
-func finishOfficeTx(ctx context.Context, tx pgx.Tx, docID string) error {
+func (s *Service) finishOfficeTx(ctx context.Context, tx pgx.Tx, docID string) error {
 	var work []byte
 	var by *string
 	err := tx.QueryRow(ctx, `DELETE FROM office_sessions WHERE document_id = $1 RETURNING working_sha256, saved_by::text`, docID).Scan(&work, &by)
@@ -228,7 +231,7 @@ func finishOfficeTx(ctx context.Context, tx pgx.Tx, docID string) error {
 	}
 	var sha blob.SHA256
 	copy(sha[:], work)
-	return ensureProcessingTx(ctx, tx, sha) // working copies are not processed before
+	return s.ensureStepsTx(ctx, tx, sha) // working copies are not processed before
 }
 
 func validOfficeLock(lock string) error {
@@ -264,7 +267,7 @@ func (s *Service) LockOffice(ctx context.Context, p *Principal, docID, lock, old
 		case r.exists && !r.expired:
 			return &OfficeLockConflict{Current: r.lock}
 		case r.exists:
-			if err := finishOfficeTx(ctx, tx, docID); err != nil {
+			if err := s.finishOfficeTx(ctx, tx, docID); err != nil {
 				return err
 			}
 		}
@@ -310,7 +313,7 @@ func (s *Service) UnlockOffice(ctx context.Context, p *Principal, docID, lock st
 		if r.lock != lock {
 			return &OfficeLockConflict{Current: r.lock}
 		}
-		return finishOfficeTx(ctx, tx, docID)
+		return s.finishOfficeTx(ctx, tx, docID)
 	})
 }
 
@@ -387,7 +390,7 @@ func (s *Service) SaveOffice(ctx context.Context, p *Principal, docID, lock stri
 			return err
 		}
 		if exit {
-			return finishOfficeTx(ctx, tx, docID)
+			return s.finishOfficeTx(ctx, tx, docID)
 		}
 		return nil
 	})
@@ -424,7 +427,7 @@ func (s *Service) ExpireOfficeSessions(ctx context.Context) (int, error) {
 				return err
 			}
 			ended = true
-			return finishOfficeTx(ctx, tx, id)
+			return s.finishOfficeTx(ctx, tx, id)
 		})
 		if err != nil {
 			return n, err

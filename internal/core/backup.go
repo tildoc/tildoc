@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/tildoc/tildoc/internal/blob"
 	"io"
 	"os"
 	"path/filepath"
@@ -211,6 +212,16 @@ func (s *Service) serverManifest(ctx context.Context, b *Backup, exclude map[str
 				return err
 			}
 			m.Identities = append(m.Identities, i)
+			return nil
+		}); err != nil {
+			return err
+		}
+		if err := collectRows(ctx, tx, `SELECT plugin, enabled, priority, spaces_may_opt_out FROM instance_plugins ORDER BY plugin`, func(r pgx.Rows) error {
+			var pl MPlugin
+			if err := r.Scan(&pl.Plugin, &pl.Enabled, &pl.Priority, &pl.SpacesMayOptOut); err != nil {
+				return err
+			}
+			m.Plugins = append(m.Plugins, pl)
 			return nil
 		}); err != nil {
 			return err
@@ -800,25 +811,23 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 			return err
 		}
 	}
+	var restart []blob.SHA256
 	for _, mb := range m.Blobs {
 		h := shaOf(mb.SHA256)
 		md5, _ := hex.DecodeString(mb.MD5)
 		if err := ex(`INSERT INTO blobs(sha256, md5, size, mime, created_at) VALUES($1,$2,$3,$4,$5)`, h[:], md5, mb.Size, mb.MIME, mb.CreatedAt); err != nil {
 			return err
 		}
-		if pr := mb.Processing; pr != nil {
-			if err := ex(`INSERT INTO blob_processing(sha256, status, kind, pages, error) VALUES($1,$2,$3,$4,$5)`,
-				h[:], pr.Status, pr.Kind, pr.Pages, pr.Error); err != nil {
+		for _, st := range mb.Steps {
+			if st.Status == StatusPending || st.Status == StatusProcessing {
+				st.Status = StatusWaiting // restarted below
+			}
+			if err := ex(`INSERT INTO blob_steps(sha256, plugin, version, status, access, reason, result, error) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+				h[:], st.Plugin, st.Version, st.Status, st.Access, st.Reason, stepResult(st.Result), st.Error); err != nil {
 				return err
 			}
-			if pr.Status == StatusPending || pr.Status == StatusProcessing {
-				if err := enqueueProcess(ctx, tx, mb.SHA256, true); err != nil {
-					return err
-				}
-			}
-		} else if err := ensureProcessingTx(ctx, tx, h); err != nil {
-			return err
 		}
+		restart = append(restart, h)
 		if text, ok := br.texts[mb.SHA256]; ok {
 			if err := storeTextTx(ctx, tx, h, mb.TextMethod, text, true); err != nil {
 				return err
@@ -955,11 +964,33 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 			return err
 		}
 	}
+	for _, pl := range m.Plugins {
+		if err := ex(`INSERT INTO instance_plugins(plugin, enabled, priority, spaces_may_opt_out) VALUES($1,$2,$3,$4)
+			ON CONFLICT (plugin) DO UPDATE SET enabled=EXCLUDED.enabled, priority=EXCLUDED.priority, spaces_may_opt_out=EXCLUDED.spaces_may_opt_out`,
+			pl.Plugin, pl.Enabled, pl.Priority, pl.SpacesMayOptOut); err != nil {
+			return err
+		}
+	}
+	for _, sp := range m.Spaces {
+		for _, pl := range sp.PluginOptOuts {
+			if err := ex(`INSERT INTO space_plugin_opt_outs(space_id, plugin) VALUES($1,$2)`, sp.ID, pl); err != nil {
+				return err
+			}
+		}
+	}
+	for _, h := range restart {
+		if err := s.ensureStepsTx(ctx, tx, h); err != nil {
+			return err
+		}
+		if err := s.advanceTx(ctx, tx, h); err != nil {
+			return err
+		}
+	}
 	// last: the write policy of a space does not apply to restoring it
 	for _, sp := range m.Spaces {
 		if st := sp.Settings; st != nil {
-			if err := ex(`UPDATE spaces SET allow_login_links=$2, allow_public_links=$3, allow_drop_links=$4, allow_file_shares=$5, allow_drop_in=$6, write_policy=$7, no_ocr=$8 WHERE id=$1`,
-				sp.ID, st.AllowLoginLinks, st.AllowPublicLinks, st.AllowDropLinks, st.AllowFileShares, st.AllowDropIn, st.WritePolicy, st.NoOCR); err != nil {
+			if err := ex(`UPDATE spaces SET allow_login_links=$2, allow_public_links=$3, allow_drop_links=$4, allow_file_shares=$5, allow_drop_in=$6, write_policy=$7 WHERE id=$1`,
+				sp.ID, st.AllowLoginLinks, st.AllowPublicLinks, st.AllowDropLinks, st.AllowFileShares, st.AllowDropIn, st.WritePolicy); err != nil {
 				return err
 			}
 		}

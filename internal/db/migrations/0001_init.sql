@@ -94,14 +94,13 @@ CREATE TABLE spaces (
     owner_user_id uuid REFERENCES users ON DELETE RESTRICT,
     owner_team_id uuid REFERENCES teams ON DELETE CASCADE,
     -- settings of the space, all off by default: enabling one adds a way of
-    -- sharing, limits writing (write_policy), or stops tildoc's OCR and image-only step
+    -- sharing or limits writing (write_policy)
     allow_login_links  boolean NOT NULL DEFAULT false,
     allow_public_links boolean NOT NULL DEFAULT false,
     allow_drop_links   boolean NOT NULL DEFAULT false,
     allow_file_shares  boolean NOT NULL DEFAULT false,
     allow_drop_in      boolean NOT NULL DEFAULT false,
     write_policy       text NOT NULL DEFAULT 'open' CHECK (write_policy IN ('open', 'append_only', 'read_only', 'frozen')),
-    no_ocr             boolean NOT NULL DEFAULT false,
     created_at    timestamptz NOT NULL DEFAULT now(),
     CHECK ((owner_user_id IS NULL) <> (owner_team_id IS NULL))
 );
@@ -123,7 +122,7 @@ SELECT n, 'space' FROM unnest(ARRAY['view', 'download', 'export', 'write', 'add'
     'share.file.people', 'share.file.login_link', 'share.file.public_link']) n
 UNION ALL
 SELECT n, 'instance' FROM unnest(ARRAY['users.manage', 'teams.manage', 'teams.create', 'roles.manage', 'spaces.create',
-    'spaces.recover', 'tags.manage', 'backups.manage', 'settings.manage', 'audit.view']) n;
+    'spaces.recover', 'tags.manage', 'backups.manage', 'settings.manage', 'audit.view', 'plugins.manage']) n;
 
 CREATE TABLE roles (
     id         uuid PRIMARY KEY DEFAULT uuidv7(),
@@ -323,7 +322,7 @@ CREATE TABLE document_versions (
     sha256      bytea NOT NULL REFERENCES blobs,
     created_at  timestamptz NOT NULL DEFAULT now(),
     created_by  uuid REFERENCES users ON DELETE SET NULL,
-    source      text NOT NULL CHECK (source IN ('web', 'api', 'webdav', 'sftp', 's3', 'rename', 'copy', 'restore', 'editor', 'office', 'drop')),
+    source      text NOT NULL CHECK (source IN ('web', 'api', 'webdav', 'sftp', 's3', 'rename', 'copy', 'restore', 'editor', 'office', 'plugin', 'drop')),
     meta        jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(meta) = 'object'),
     -- a restore re-adds the content of an earlier version of the same document
     restored_from integer CHECK (restored_from < version),
@@ -459,6 +458,7 @@ CREATE TABLE document_tags (
     tag_id      uuid NOT NULL REFERENCES tags ON DELETE CASCADE,
     added_by    uuid REFERENCES users ON DELETE SET NULL,
     added_at    timestamptz NOT NULL DEFAULT now(),
+    source      text NOT NULL DEFAULT 'user', -- 'user' or the plugin
     PRIMARY KEY (document_id, tag_id)
 );
 CREATE INDEX document_tags_tag ON document_tags(tag_id);
@@ -496,20 +496,47 @@ CREATE FUNCTION collection_documents(cid uuid) RETURNS SETOF uuid LANGUAGE sql S
 $$;
 
 -- ---------------------------------------------------------------- derived (per blob)
-CREATE TABLE blob_processing (
-    sha256     bytea PRIMARY KEY REFERENCES blobs ON DELETE CASCADE,
-    status     text NOT NULL CHECK (status IN ('pending', 'processing', 'done', 'ocr_pending', 'unsupported', 'failed')),
-    -- pdf-ocred: scan with someone else's OCR layer; pdf-tildoc-ocr: tildoc's
-    -- own OCR output (a searchable_pdf variant) used as content again
-    kind       text NOT NULL DEFAULT '' CHECK (kind IN ('', 'text', 'pdf', 'pdf-digital', 'pdf-scanned', 'pdf-mixed', 'pdf-ocred', 'pdf-tildoc-ocr')),
-    pages      integer CHECK (pages >= 0),
-    error      text NOT NULL DEFAULT '',
-    updated_at timestamptz NOT NULL DEFAULT now()
+-- Processing plugins. Installed on the server (built in, or a manifest in the
+-- plugin directory); an admin enables them.
+CREATE TABLE instance_plugins (
+    plugin             text PRIMARY KEY CHECK (plugin ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+    installed          boolean NOT NULL DEFAULT false,
+    enabled            boolean NOT NULL DEFAULT false,
+    priority           integer NOT NULL DEFAULT 100, -- lower runs first
+    spaces_may_opt_out boolean NOT NULL DEFAULT true,
+    updated_at         timestamptz NOT NULL DEFAULT now()
 );
+INSERT INTO instance_plugins(plugin, installed, enabled, priority) VALUES ('tildoc-ocr', true, true, 100);
+
+-- One plugin's work on one content. waiting: not its turn; partial: results
+-- usable, the rest needs a tool that is missing (OCR).
+CREATE TABLE blob_steps (
+    id          uuid PRIMARY KEY DEFAULT uuidv7(),
+    sha256      bytea NOT NULL REFERENCES blobs ON DELETE CASCADE,
+    plugin      text NOT NULL CHECK (plugin ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+    version     text NOT NULL DEFAULT '',
+    status      text NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'pending', 'processing', 'partial', 'done', 'unsupported', 'failed')),
+    access      text NOT NULL DEFAULT 'open' CHECK (access IN ('open', 'held', 'blocked')),
+    reason      text NOT NULL DEFAULT '',
+    result      jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(result) = 'object'),
+    error       text NOT NULL DEFAULT '',
+    attempts    integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    lease_until timestamptz,
+    updated_at  timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (sha256, plugin)
+);
+CREATE INDEX blob_steps_ready ON blob_steps(plugin, updated_at) WHERE status IN ('pending', 'processing');
+CREATE INDEX blob_steps_restricted ON blob_steps(sha256) WHERE access <> 'open';
+
+-- what the UI and search show as the state of a file
+CREATE VIEW blob_ocr AS
+    SELECT sha256, CASE status WHEN 'waiting' THEN 'pending' ELSE status END AS status,
+           coalesce(result->>'kind', '') AS kind, (result->>'pages')::integer AS pages, error, updated_at
+    FROM blob_steps WHERE plugin = 'tildoc-ocr';
 
 CREATE TABLE blob_texts (
     sha256     bytea PRIMARY KEY REFERENCES blobs ON DELETE CASCADE,
-    method     text NOT NULL CHECK (method IN ('text', 'pdftotext', 'ocr')),
+    method     text NOT NULL CHECK (method IN ('text', 'pdftotext', 'ocr', 'plugin')),
     content    text NOT NULL,
     tsv        tsvector NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
@@ -549,7 +576,7 @@ $$;
 -- ---------------------------------------------------------------- jobs
 CREATE TABLE jobs (
     id           uuid PRIMARY KEY DEFAULT uuidv7(),
-    kind         text NOT NULL CHECK (kind IN ('process_blob', 'purge_trash', 'gc_blobs', 'transfer', 'backup')),
+    kind         text NOT NULL CHECK (kind IN ('process_step', 'purge_trash', 'gc_blobs', 'transfer', 'backup')),
     payload      jsonb NOT NULL DEFAULT '{}',
     dedup_key    text,
     status       text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'done', 'failed')),
@@ -718,13 +745,13 @@ BEGIN
 END $$;
 CREATE TRIGGER document_tags_event AFTER INSERT OR DELETE ON document_tags FOR EACH ROW EXECUTE FUNCTION document_tags_event();
 
-CREATE FUNCTION blob_processing_event() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION blob_steps_event() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     PERFORM pg_notify('tildoc_events', json_build_object('t', 'blob', 'sha', encode(NEW.sha256, 'hex'))::text);
     RETURN NULL;
 END $$;
-CREATE TRIGGER blob_processing_event AFTER INSERT OR UPDATE OF status ON blob_processing FOR EACH ROW
-    EXECUTE FUNCTION blob_processing_event();
+CREATE TRIGGER blob_steps_event AFTER INSERT OR UPDATE OF status, access ON blob_steps FOR EACH ROW
+    EXECUTE FUNCTION blob_steps_event();
 
 CREATE FUNCTION transfers_event() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -809,6 +836,26 @@ CREATE TABLE external_refs (
     FOREIGN KEY (document_id, space_id) REFERENCES documents (id, space_id) ON DELETE CASCADE
 );
 CREATE INDEX external_refs_document ON external_refs(document_id);
+
+-- a space's choice not to use a plugin; only counts where the server allows it
+CREATE TABLE space_plugin_opt_outs (
+    space_id uuid NOT NULL REFERENCES spaces ON DELETE CASCADE,
+    plugin   text NOT NULL REFERENCES instance_plugins ON DELETE CASCADE,
+    PRIMARY KEY (space_id, plugin)
+);
+
+CREATE FUNCTION plugin_applies(sid uuid, name text) RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT NOT EXISTS (SELECT 1 FROM space_plugin_opt_outs o JOIN instance_plugins p USING (plugin)
+                       WHERE o.space_id = sid AND o.plugin = name AND p.spaces_may_opt_out)
+$$;
+
+-- Whether content can be read in a space: only enabled plugins that apply to
+-- that space count. sid NULL: in any space.
+CREATE FUNCTION blob_access(sha bytea, sid uuid) RETURNS text LANGUAGE sql STABLE AS $$
+    SELECT CASE WHEN bool_or(b.access = 'blocked') THEN 'blocked' WHEN bool_or(b.access = 'held') THEN 'held' ELSE 'open' END
+    FROM blob_steps b JOIN instance_plugins p ON p.plugin = b.plugin AND p.enabled AND p.installed
+    WHERE b.sha256 = sha AND b.access <> 'open' AND (sid IS NULL OR plugin_applies(sid, b.plugin))
+$$;
 
 -- a URL giving access to a space or file. The token is stored hashed.
 -- login: signed-in users; public: anyone; drop: anyone may only upload.

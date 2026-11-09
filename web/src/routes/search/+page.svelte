@@ -100,7 +100,7 @@
     <select bind:value={status} aria-label={tx('search_text_status')} onchange={() => (offset = 0)}>
       <option value="">{tx('search_any_text_status')}</option>
       <option value="done">{tx('search_indexed')}</option>
-      <option value="ocr_pending">{tx('search_waiting_for_ocr')}</option>
+      <option value="partial">{tx('search_waiting_for_ocr')}</option>
       <option value="pending">{tx('search_queued')}</option>
       <option value="unsupported">{tx('search_stored_only')}</option>
       <option value="failed">{tx('search_failed')}</option>

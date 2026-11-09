@@ -48,7 +48,7 @@ export function shortType(mime, name = '') {
   return ext || base.split('/').pop();
 }
 
-export const statusLabel = labels({ pending: 'status_pending', processing: 'status_processing', done: 'status_done', ocr_pending: 'status_ocr_pending', unsupported: 'status_unsupported', failed: 'status_failed' });
+export const statusLabel = labels({ pending: 'status_pending', processing: 'status_processing', done: 'status_done', partial: 'status_ocr_pending', unsupported: 'status_unsupported', failed: 'status_failed' });
 
 export function iconFor(row) {
   if (row.kind === 'folder') return 'folder';

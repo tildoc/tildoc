@@ -73,7 +73,7 @@ func (s *Service) createStaged(ctx context.Context, p *Principal, folder *Folder
 		if err := c.commit(ctx, tx); err != nil {
 			return err
 		}
-		if err := registerBlobTx(ctx, tx, st); err != nil {
+		if err := s.registerBlobTx(ctx, tx, st); err != nil {
 			return err
 		}
 		if _, err := lockFolder(ctx, tx, folder.ID); err != nil {
@@ -94,7 +94,7 @@ func (s *Service) createStaged(ctx context.Context, p *Principal, folder *Folder
 			ext := path.Ext(name)
 			final = fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(name, ext), i, ext)
 		}
-		docID, err := createDocTx(ctx, tx, p, folder.SpaceID, st.SHA256, source, nil)
+		docID, err := s.createDocTx(ctx, tx, p, folder.SpaceID, st.SHA256, source, nil)
 		if err != nil {
 			return err
 		}

@@ -33,6 +33,30 @@
       errorToast(e);
     }
   }
+  let plugins = $state([]);
+  async function loadPlugins() {
+    plugins = await get('/admin/plugins');
+  }
+  $effect(() => {
+    if (can('plugins.manage')) loadPlugins().catch(errorToast);
+  });
+  async function savePlugin(pl, change) {
+    try {
+      await patch(`/admin/plugins/${pl.name}`, change);
+      toast(tx('admin_plugin_saved'), 'success');
+    } catch (e) {
+      errorToast(e);
+    }
+    loadPlugins().catch(errorToast);
+  }
+  async function rerunPlugin(pl) {
+    try {
+      const r = await post(`/admin/plugins/${pl.name}/rerun`, {});
+      toast(tx('admin_plugin_rerun_done', { queued: r.queued }), 'success');
+    } catch (e) {
+      errorToast(e);
+    }
+  }
   async function deleteBackup(b) {
     if (!(await askConfirm({ title: tx('dialog_confirm_title'), message: tx('admin_delete_the_x_backup_x_the', { mode: b.mode, backup: b.file || b.id }), confirm: tx('common_delete'), danger: true }))) return;
     try {
@@ -129,6 +153,30 @@
         <dt>{tx('common_spaces')}</dt><dd>{stats.spaces}</dd>
       </dl>
     </section>
+    {#if can('plugins.manage')}
+      <section class="section">
+        <h2>{tx('admin_plugins')}</h2>
+        <p class="muted">{tx('admin_plugins_help')}</p>
+        <div class="table-wrap">
+          <table class="plain">
+            <thead><tr><th>{tx('admin_plugin')}</th><th>{tx('admin_plugin_access')}</th><th>{tx('admin_plugin_changes')}</th><th>{tx('admin_plugin_enabled')}</th><th>{tx('admin_plugin_priority')}</th><th>{tx('admin_plugin_opt_out')}</th><th></th></tr></thead>
+            <tbody>
+              {#each plugins as pl (pl.name)}
+                <tr>
+                  <td>{pl.name}{#if pl.version} <span class="muted small">{pl.version}</span>{/if}</td>
+                  <td>{pl.access === 'hold' ? tx('admin_plugin_hold') : tx('admin_plugin_open')}</td>
+                  <td class="muted small">{(pl.changes ?? []).join(', ')}</td>
+                  <td><input type="checkbox" checked={pl.enabled} aria-label={tx('admin_plugin_enabled')} onchange={(e) => savePlugin(pl, { enabled: e.currentTarget.checked })} /></td>
+                  <td><input type="number" style="width:80px" value={pl.priority} aria-label={tx('admin_plugin_priority')} onchange={(e) => savePlugin(pl, { priority: +e.currentTarget.value })} /></td>
+                  <td><input type="checkbox" checked={pl.spaces_may_opt_out} aria-label={tx('admin_plugin_opt_out')} onchange={(e) => savePlugin(pl, { spaces_may_opt_out: e.currentTarget.checked })} /></td>
+                  <td class="actions"><button class="small" onclick={() => rerunPlugin(pl)}>{tx('admin_plugin_rerun')}</button></td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    {/if}
     <section class="section">
       <h2>{tx('admin_text_extraction')}</h2>
       <div class="row">
@@ -137,7 +185,7 @@
       </div>
       <div class="row" style="margin-top:12px">
         <button onclick={() => reprocess(['failed'])}>{tx('admin_retry_failed')}</button>
-        <button onclick={() => reprocess(['ocr_pending'])}>{tx('admin_run_ocr_again_where_pending')}</button>
+        <button onclick={() => reprocess(['partial'])}>{tx('admin_run_ocr_again_where_pending')}</button>
         <button class="ghost" onclick={() => reprocess([])}>{tx('admin_process_everything_again')}</button>
       </div>
       {#if stats.failed_jobs.length}

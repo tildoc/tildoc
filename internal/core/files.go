@@ -69,7 +69,7 @@ SELECT l.id::text, l.document_id::text, l.space_id::text, l.parent_id::text, l.n
 FROM entries l
 JOIN document_heads d ON d.id = l.document_id
 JOIN blobs b ON b.sha256 = d.sha256
-LEFT JOIN blob_processing bp ON bp.sha256 = d.sha256`
+LEFT JOIN blob_ocr bp ON bp.sha256 = d.sha256`
 
 func scanFile(row pgx.Row) (*FileInfo, error) {
 	f := &FileInfo{}

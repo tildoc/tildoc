@@ -1525,12 +1525,116 @@ closing a tab can't be replaced.
 - [x] 34.4 Rights overlay with groups; "Manage the space" instead of the misleading "Rename space"
 - [x] 34.5 Browser test: create by preset and custom, edit, a replaced dialog
 
+### Phase 35 — Processing plugins
+
+**Goal:** further processing can be added to files through one interface: classification,
+virus scanning, anything else. tildoc's own OCR is the first plugin and follows the
+same definition. Each plugin declares for itself what it does. No antivirus or other new
+plugin ships now; a fake plugin in the tests proves the interface.
+
+#### What a plugin declares
+
+```
+name, version
+priority     lower runs first, one after the other per file (the admin can change it)
+access       open: file readable meanwhile / hold: unreadable until done
+changes      what its results may touch
+concurrency  a slow plugin must not hold up others
+```
+
+Priority exists so that a scanner can run before anything else opens the file. Suggested:
+scanners 10, `tildoc-ocr` 100, classification 200 (it can then use the OCR text).
+
+| Plugin `tildoc-ocr` | |
+|---|---|
+| access | open: the file is readable before |
+| changes | search text; variants (searchable PDF, image-only PDF, with their new blobs); file facts (kind, pages, status shown in the details) |
+
+Other possible changes: readable or blocked, tags, fields, a real new document
+version, name or folder. Results are typed and applied by `core`; a plugin never gets the
+database. OCR does not create document versions today: its PDFs are variants.
+
+#### Install and enable
+
+- **Install: only the real server administrator**, on the host: built into the binary, or a manifest in a mounted plugin directory with the plugin's address and token. Nothing can be installed from the UI or API.
+- **Enable: only an admin**, new instance permission `plugins.manage` (Administrator role).
+- `tildoc-ocr` is preinstalled and preenabled.
+
+#### How plugins talk to tildoc: REST
+
+Built-in plugins run in the worker; external ones use the same job and result format.
+
+```
+POST /api/v1/plugin/jobs/claim            polling: next job, with a lease
+(tildoc POSTs the same job to the plugin) pushing: for plugins with an address
+GET  <content and text URLs in the job>   valid for this job only
+POST /api/v1/plugin/jobs/{id}/complete    { changes }
+POST /api/v1/plugin/jobs/{id}/fail        { error, retry }
+```
+
+Each plugin has its own token. An expired lease puts the job back in the queue.
+
+#### Data model
+
+```sql
+blob_steps(sha256, plugin, version,
+           status,        -- pending, running, partial, done, unsupported, failed
+           access,        -- open, held, blocked
+           reason, result jsonb, error, updated_at)   -- PK (sha256, plugin)
+instance_plugins(plugin, installed, enabled, priority, spaces_may_opt_out)
+space_plugin_opt_outs(space_id, plugin)              -- replaces spaces.no_ocr
+document_tags.source                                  -- 'user' or the plugin
+```
+
+`blob_processing` goes away: its status and error move to the `tildoc-ocr` row, kind and
+pages to its result. `partial` replaces `ocr_pending` (text there, OCR still running).
+Breaking change. In backups, as today.
+
+#### Readable or not
+
+- One SQL function `blob_access(sha, space)`: only enabled plugins count that apply to that space.
+- Rows are written in the ingest transaction, so there is no moment before the hold exists; also for copies, moves into another space and imports.
+- The check is in `core` and applies to every principal, also `SystemPrincipal`: `OpenDocument`, `OpenFile`, `PreviewFile`, `office.go`, ZIP export, bundle export. WebDAV, S3, SFTP, REST and share links go through these.
+- Text too: `DocumentText`, document details, the three queries in `search.go`. Name, size and status stay visible.
+- Plugins and server backups read past the check.
+- `ErrHeld`: REST and WebDAV 423, S3 503 `SlowDown`, SFTP permission denied. `ErrBlocked`: 403. The UI says so.
+- A holding plugin that fails keeps the file held; whoever has `manage` can release it, audited. Disabling the plugin releases it.
+- Enabling a holding plugin: existing files are processed but stay readable; only new content is held.
+
+#### Changes through the normal rules
+
+Results are applied under a principal `Via: "plugin"` holding exactly what the plugin
+declares. A frozen space gets no new tags, an append-only space no new version. The audit log
+names the plugin. Results are stored per content and applied per document; a later copy of
+the same content gets them without a new run.
+
+#### Steps
+
+- [x] 35.1 Schema: `blob_steps`, `instance_plugins`, `plugins.manage`, `document_tags.source`, `blob_access()`; `blob_processing` removed; backup and bundle
+- [x] 35.2 Plugin registry, manifests, ordering by priority, job kind `process_step`, concurrency, rerun one plugin
+- [x] 35.3 `tildoc-ocr` moved onto the interface, same behaviour
+- [x] 35.4 Readability check on content and text; `ErrHeld`, `ErrBlocked` in all adapters
+- [x] 35.5 Applying changes under the plugin principal
+- [x] 35.6 REST for external plugins: claim, complete, fail, push; own tokens
+- [x] 35.7 Admin page: plugins, what they declare, enable, priority; status in the UI
+- [x] 35.8 Tests with a fake plugin: polling and pushing, held over REST, WebDAV, S3, SFTP and search, released, blocked, frozen space; OCR suite unchanged
+
+Decided: whether spaces may opt out of a plugin is a server setting per plugin (`spaces_may_opt_out`); where it is enforced, the switch in the space is read-only.
+
+Not done: external plugins cannot add variants, set fields, rename or move yet. Those changes are declared in the same way when a first plugin needs them.
+
 ## Open Topics
 
 Collected 2026-11-08; each becomes a phase or step when picked up.
 
 **Planned, not started**
 
+- [ ] **`tildoc-ocr` as a separate program** (`cmd/tildoc-ocr`, same repository,
+  own container, talking only through the plugin REST API): untrusted PDFs are
+  parsed without database credentials or master key. Needs REST results for
+  variants and file facts, `partial` and forced reruns in the job format, the
+  "does any space allow OCR" decision made by tildoc, and an answer for
+  single-binary setups. Not a git submodule.
 - [ ] **Reducing damage after a leak** (later): intrusion detection, irregular
   behaviour of keys and accounts. Permissions describe what someone may do; they
   are not the protection against a leaked key.

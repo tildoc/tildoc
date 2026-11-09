@@ -246,7 +246,7 @@ func (p *Processor) processPDF(ctx context.Context, sha blob.SHA256, path string
 		if !allowed { // switched off for this content: nothing is waiting
 			return p.Svc.SetProcessing(ctx, sha, core.StatusDone, kind, &pages, "")
 		}
-		return p.Svc.SetProcessing(ctx, sha, core.StatusOCRPending, kind, &pages, "")
+		return p.Svc.SetProcessing(ctx, sha, core.StatusPartial, kind, &pages, "")
 	}
 	return p.ocr(ctx, sha, path, kind, pages)
 }

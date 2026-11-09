@@ -173,7 +173,9 @@ func statusFor(err error) int {
 	switch core.KindOf(err) {
 	case core.ErrNotFound:
 		return http.StatusConflict // missing parent
-	case core.ErrForbidden, core.ErrUnauthorized:
+	case core.ErrHeld:
+		return http.StatusLocked
+	case core.ErrForbidden, core.ErrUnauthorized, core.ErrBlocked:
 		return http.StatusForbidden
 	case core.ErrConflict, core.ErrIsFolder, core.ErrNotFolder:
 		return http.StatusMethodNotAllowed
@@ -313,7 +315,7 @@ func toOS(op, name string, err error) error {
 		target = os.ErrNotExist
 	case core.ErrConflict:
 		target = os.ErrExist
-	case core.ErrForbidden, core.ErrUnauthorized:
+	case core.ErrForbidden, core.ErrUnauthorized, core.ErrHeld, core.ErrBlocked:
 		target = os.ErrPermission
 	default:
 		return err

@@ -18,11 +18,12 @@ import (
 
 // Service is the core domain service.
 type Service struct {
-	DB    *pgxpool.Pool
-	Blobs blob.Store
-	Cfg   *config.Config
-	Log   *slog.Logger
-	now   func() time.Time
+	DB      *pgxpool.Pool
+	Blobs   blob.Store
+	Cfg     *config.Config
+	Log     *slog.Logger
+	Plugins *PluginRegistry
+	now     func() time.Time
 }
 
 // New creates a Service.
@@ -30,7 +31,7 @@ func New(pool *pgxpool.Pool, blobs blob.Store, cfg *config.Config, log *slog.Log
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{DB: pool, Blobs: blobs, Cfg: cfg, Log: log, now: time.Now}
+	return &Service{DB: pool, Blobs: blobs, Cfg: cfg, Log: log, Plugins: NewPluginRegistry(), now: time.Now}
 }
 
 func (s *Service) tx(ctx context.Context, fn func(tx pgx.Tx) error) error {
@@ -45,7 +46,8 @@ type Principal struct {
 	// Restrictions coming from an access key.
 	ScopeSpaceID string
 	ReadOnly     bool
-	Via          string // session | accesskey | ssh | system
+	Via          string // session | accesskey | ssh | system | apikey | plugin
+	Plugin       string // Via plugin: which one
 	KeyID        string
 	KeyCaps      Cap      // Via apikey: at most these
 	KeySpaces    []string // Via apikey: only these spaces, unless KeyAllSpaces

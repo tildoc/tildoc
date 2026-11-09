@@ -27,3 +27,7 @@ deploy/nginx/certs/
 # your client certificate CA, see docs/client-certificates.md
 /deploy/client-ca/*
 !/deploy/client-ca/.gitkeep
+
+# installed plugins hold their tokens, see docs/plugins.md
+/deploy/plugins/*
+!/deploy/plugins/.gitkeep

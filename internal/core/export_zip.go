@@ -142,6 +142,14 @@ func (s *Service) ExportZip(ctx context.Context, p *Principal, scope ExportScope
 		return err
 	}
 
+	for _, it := range items {
+		if strings.HasSuffix(it.path, "/") {
+			continue
+		}
+		if err := s.requireReadable(ctx, s.DB, it.sha, ""); err != nil {
+			return errf(KindOf(err), "%s: %v", it.path, err)
+		}
+	}
 	release, err := s.holdBlobs(ctx)
 	if err != nil {
 		return err

@@ -16,7 +16,7 @@ import (
 
 // userRef returns the user id for created_by columns (nil for system jobs).
 func (p *Principal) userRef() *string {
-	if p == nil || p.Via == "system" || p.UserID == "" {
+	if p == nil || p.Via == "system" || p.Via == "plugin" || p.UserID == "" {
 		return nil
 	}
 	return &p.UserID
@@ -90,7 +90,7 @@ func (s *Service) PutStaged(ctx context.Context, p *Principal, spaceID string, s
 			return err
 		}
 		*res = PutResult{NewBlob: c.isNew}
-		if err := registerBlobTx(ctx, tx, st); err != nil {
+		if err := s.registerBlobTx(ctx, tx, st); err != nil {
 			return err
 		}
 		dirSegs, name := segs[:len(segs)-1], segs[len(segs)-1]
@@ -147,7 +147,7 @@ func (s *Service) PutStaged(ctx context.Context, p *Principal, spaceID string, s
 			return err
 		}
 		if docID == "" {
-			docID, err = createDocTx(ctx, tx, p, spaceID, st.SHA256, opt.Protocol, opt.Meta)
+			docID, err = s.createDocTx(ctx, tx, p, spaceID, st.SHA256, opt.Protocol, opt.Meta)
 			if err != nil {
 				return err
 			}
@@ -197,24 +197,13 @@ func (s *Service) checkPreconditions(ctx context.Context, tx pgx.Tx, linkID stri
 }
 
 // registerBlobTx records blob metadata and schedules processing for new content.
-func registerBlobTx(ctx context.Context, tx pgx.Tx, st *blob.Staged) error {
+func (s *Service) registerBlobTx(ctx context.Context, tx pgx.Tx, st *blob.Staged) error {
 	_, err := tx.Exec(ctx, `INSERT INTO blobs(sha256, md5, size, mime) VALUES($1,$2,$3,$4)
 		ON CONFLICT (sha256) DO NOTHING`, st.SHA256[:], st.MD5[:], st.Size, DetectMIME(st.Head))
 	if err != nil {
 		return err
 	}
-	return ensureProcessingTx(ctx, tx, st.SHA256)
-}
-
-func ensureProcessingTx(ctx context.Context, tx pgx.Tx, sha blob.SHA256) error {
-	tag, err := tx.Exec(ctx, `INSERT INTO blob_processing(sha256, status) VALUES($1, 'pending') ON CONFLICT DO NOTHING`, sha[:])
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() > 0 {
-		return enqueueProcess(ctx, tx, sha.Hex(), false)
-	}
-	return nil
+	return s.ensureStepsTx(ctx, tx, st.SHA256)
 }
 
 func findDocBySHA(ctx context.Context, tx pgx.Tx, spaceID string, sha blob.SHA256) (string, error) {
@@ -229,7 +218,7 @@ func findDocBySHA(ctx context.Context, tx pgx.Tx, spaceID string, sha blob.SHA25
 	return id, err
 }
 
-func createDocTx(ctx context.Context, tx pgx.Tx, p *Principal, spaceID string, sha blob.SHA256, source string, meta map[string]string) (string, error) {
+func (s *Service) createDocTx(ctx context.Context, tx pgx.Tx, p *Principal, spaceID string, sha blob.SHA256, source string, meta map[string]string) (string, error) {
 	var id string
 	if meta == nil {
 		meta = map[string]string{}
@@ -239,9 +228,11 @@ func createDocTx(ctx context.Context, tx pgx.Tx, p *Principal, spaceID string, s
 	if err != nil {
 		return "", err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO document_versions(document_id, version, sha256, created_by, source, meta)
-		VALUES($1,1,$2,$3,$4,$5)`, id, sha[:], p.userRef(), source, meta)
-	return id, err
+	if _, err = tx.Exec(ctx, `INSERT INTO document_versions(document_id, version, sha256, created_by, source, meta)
+		VALUES($1,1,$2,$3,$4,$5)`, id, sha[:], p.userRef(), source, meta); err != nil {
+		return "", err
+	}
+	return id, s.applyStoredResultsTx(ctx, tx, id, spaceID, sha)
 }
 
 func createLinkTx(ctx context.Context, tx pgx.Tx, p *Principal, docID, folderID, name string, importID *string, origPath string) (string, error) {
@@ -423,7 +414,7 @@ func (s *Service) AddDocumentVersion(ctx context.Context, p *Principal, docID st
 		if err := c.commit(ctx, tx); err != nil {
 			return err
 		}
-		if err := registerBlobTx(ctx, tx, st); err != nil {
+		if err := s.registerBlobTx(ctx, tx, st); err != nil {
 			return err
 		}
 		var cur []byte

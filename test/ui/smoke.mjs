@@ -869,7 +869,7 @@ await step('sharing: restricted viewer, public link, drop link', async () => {
   const f = await api('POST', '/folders', { parent_id: mine.root_folder_id, name: 'Geteilt' });
   const up = await api('PUT', `/folders/${f.id}/files?path=vertraulich.txt`, 'Vertrauliche Zeilen');
   await api('PATCH', '/admin/settings', { public_links: true });
-  const allow = { allow_login_links: true, allow_public_links: true, allow_drop_links: true, allow_file_shares: true, write_policy: 'open', no_ocr: false };
+  const allow = { allow_login_links: true, allow_public_links: true, allow_drop_links: true, allow_file_shares: true, write_policy: 'open' };
   await api('PATCH', `/spaces/${mine.id}/settings`, allow);
 
   // restricted viewer: can read, nothing offers the file
@@ -930,7 +930,7 @@ await step('sharing: restricted viewer, public link, drop link', async () => {
 await step('transfer a space, shared with me', async () => {
   const sp = await api('POST', '/spaces', { slug: 'uebergabe', name: 'Übergabe' });
   const up = await api('PUT', `/folders/${sp.root_folder_id}/files?path=akte.txt`, 'Aktentext');
-  await api('PATCH', `/spaces/${sp.id}/settings`, { allow_login_links: false, allow_public_links: false, allow_drop_links: false, allow_file_shares: true, write_policy: 'open', no_ocr: false });
+  await api('PATCH', `/spaces/${sp.id}/settings`, { allow_login_links: false, allow_public_links: false, allow_drop_links: false, allow_file_shares: true, write_policy: 'open' });
   await api('POST', `/documents/${up.file.document_id}/grants`, { user: 'mia', role: 'viewer' });
   const mc = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const mp = await mc.newPage();
@@ -976,7 +976,7 @@ await step('space settings: off by default, write protection', async () => {
 
 await step('Drop-In token and waiting accounts', async () => {
   const sp = await api('POST', '/spaces', { slug: 'eingang', name: 'Eingang' });
-  await api('PATCH', `/spaces/${sp.id}/settings`, { allow_login_links: false, allow_public_links: false, allow_drop_links: false, allow_file_shares: false, allow_drop_in: true, write_policy: 'open', no_ocr: false });
+  await api('PATCH', `/spaces/${sp.id}/settings`, { allow_login_links: false, allow_public_links: false, allow_drop_links: false, allow_file_shares: false, allow_drop_in: true, write_policy: 'open' });
   await page.goto(`${BASE}/f/${sp.root_folder_id}`);
   await page.getByRole('button', { name: 'Share', exact: true }).click();
   const dlg = page.getByRole('dialog');
@@ -1098,6 +1098,22 @@ await step('text editor: one editor at a time, live hand-over', async () => {
   const doc = await api('GET', `/documents/${up.file.document_id}`);
   if (doc.version !== 3 || doc.versions[0].source !== 'editor' || doc.versions[1].source !== 'web') throw new Error('versions');
   await ctx2.close();
+});
+
+await step('plugins: listed for admins, enforced in the space', async () => {
+  await page.goto(`${BASE}/admin`);
+  const row = page.locator('tr', { hasText: 'tildoc-ocr' });
+  await row.waitFor();
+  if (!(await row.getByLabel('Enabled').isChecked())) throw new Error('OCR plugin is not enabled');
+  await api('PATCH', '/admin/plugins/tildoc-ocr', { spaces_may_opt_out: false });
+  const [sp] = await api('GET', '/spaces');
+  await page.goto(`${BASE}/f/${sp.root_folder_id}`);
+  await page.getByRole('button', { name: 'Space settings' }).click();
+  const dlg = page.getByRole('dialog');
+  await dlg.getByLabel('No tildoc OCR').waitFor();
+  if (await dlg.getByLabel('No tildoc OCR').isEnabled()) throw new Error('an enforced plugin can be switched off');
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
+  await api('PATCH', '/admin/plugins/tildoc-ocr', { spaces_may_opt_out: true });
 });
 
 await step('API key: custom rights, extended later', async () => {

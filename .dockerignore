@@ -15,3 +15,4 @@ deploy/.env
 deploy/nginx/certs
 web/static/vendor
 deploy/client-ca
+deploy/plugins

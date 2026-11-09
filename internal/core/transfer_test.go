@@ -181,7 +181,7 @@ func TestBundleRoundTrip(t *testing.T) {
 		t.Fatalf("collections: %+v", cols)
 	}
 	var jobs int
-	env2.Pool.QueryRow(f.ctx, `SELECT count(*) FROM jobs WHERE kind='process_blob' AND payload->>'sha256' = $1`, v2.File.SHA256.Hex()).Scan(&jobs)
+	env2.Pool.QueryRow(f.ctx, `SELECT count(*) FROM jobs WHERE kind='process_step' AND payload->>'sha256' = $1`, v2.File.SHA256.Hex()).Scan(&jobs)
 	if jobs != 0 {
 		t.Fatal("imported results must not be processed again")
 	}

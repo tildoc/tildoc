@@ -565,9 +565,16 @@ func (s *Service) importBlobsTx(ctx context.Context, tx pgx.Tx, br *bundleReader
 				return err
 			}
 		}
-		if pr := mb.Processing; pr != nil && (pr.Status == StatusDone || pr.Status == StatusUnsupported || pr.Status == StatusOCRPending) {
-			if _, err := tx.Exec(ctx, `INSERT INTO blob_processing(sha256, status, kind, pages, error) VALUES($1,$2,$3,$4,$5)
-				ON CONFLICT (sha256) DO NOTHING`, h[:], pr.Status, pr.Kind, pr.Pages, pr.Error); err != nil {
+		for _, st := range mb.Steps {
+			if st.Status != StatusDone && st.Status != StatusUnsupported && st.Status != StatusPartial {
+				continue
+			}
+			if st.Access == "held" {
+				st.Access = "open"
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO blob_steps(sha256, plugin, version, status, access, reason, result, error)
+				VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (sha256, plugin) DO NOTHING`,
+				h[:], st.Plugin, st.Version, st.Status, st.Access, st.Reason, stepResult(st.Result), st.Error); err != nil {
 				return err
 			}
 		}
@@ -584,7 +591,7 @@ func (s *Service) importBlobsTx(ctx context.Context, tx pgx.Tx, br *bundleReader
 	}
 	// everything else is processed like a fresh upload
 	for _, sha := range shas {
-		if err := ensureProcessingTx(ctx, tx, shaOf(sha)); err != nil {
+		if err := s.ensureStepsTx(ctx, tx, shaOf(sha)); err != nil {
 			return err
 		}
 	}

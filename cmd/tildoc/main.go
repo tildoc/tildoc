@@ -148,6 +148,9 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger, serve, work 
 		return err
 	}
 	defer svc.DB.Close()
+	if err := svc.LoadPlugins(ctx, cfg.PluginDir); err != nil {
+		return fmt.Errorf("plugins: %w", err)
+	}
 	errc := make(chan error, 4)
 
 	if work {

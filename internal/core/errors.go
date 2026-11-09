@@ -19,6 +19,8 @@ var (
 	ErrTooMany      = errors.New("too many requests")
 	ErrPrecondition = errors.New("precondition failed")
 	ErrChecksum     = errors.New("checksum mismatch")
+	ErrHeld         = errors.New("held by processing")
+	ErrBlocked      = errors.New("blocked by processing")
 )
 
 // Error carries a kind plus a human readable message.
@@ -37,7 +39,7 @@ func errf(kind error, format string, args ...any) error {
 // KindOf returns the error kind of err, or nil if it has none.
 func KindOf(err error) error {
 	for _, k := range []error{ErrNotFound, ErrForbidden, ErrUnauthorized, ErrConflict, ErrInvalid,
-		ErrNotEmpty, ErrIsFolder, ErrNotFolder, ErrTooLarge, ErrTooMany, ErrPrecondition, ErrChecksum} {
+		ErrNotEmpty, ErrIsFolder, ErrNotFolder, ErrTooLarge, ErrTooMany, ErrPrecondition, ErrChecksum, ErrHeld, ErrBlocked} {
 		if errors.Is(err, k) {
 			return k
 		}

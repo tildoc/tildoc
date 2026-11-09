@@ -37,7 +37,7 @@ An API key can do what is ticked on it, and only while its user holds that permi
 Errors are JSON: {"error": message, "code": code}. JSON GET responses carry an ETag and answer 304 to a matching If-None-Match.`
 
 // errorCodes are the values of Error.code (see StatusFor).
-var errorCodes = []string{"not_found", "forbidden", "unauthorized", "conflict", "invalid", "too_large", "too_many", "precondition_failed", "checksum_mismatch", "internal"}
+var errorCodes = []string{"held", "blocked", "not_found", "forbidden", "unauthorized", "conflict", "invalid", "too_large", "too_many", "precondition_failed", "checksum_mismatch", "internal"}
 
 // errorResponses describes the shared error answers by status.
 var errorResponses = map[int]string{
@@ -49,6 +49,7 @@ var errorResponses = map[int]string{
 	412: "An upload condition failed (code precondition_failed).",
 	413: "Larger than the upload limit (code too_large).",
 	422: "The upload does not match X-Content-SHA256 (code checksum_mismatch).",
+	423: "A processing plugin holds this file (code held).",
 	429: "Too many requests (code too_many).",
 	500: "Internal error (code internal).",
 }
@@ -123,6 +124,8 @@ func generateOpenAPI() ([]byte, error) {
 			"securitySchemes": map[string]any{
 				"bearer": map[string]any{"type": "http", "scheme": "bearer",
 					"description": "A session token or an API key (tildoc_...)."},
+				"pluginToken": map[string]any{"type": "http", "scheme": "bearer",
+					"description": "The token from the plugin's manifest on the server."},
 				"cookieSession": map[string]any{"type": "apiKey", "in": "cookie", "name": SessionCookie,
 					"description": "The session cookie. Unsafe methods also need the header " + CSRFHeader + "."},
 			},
@@ -173,9 +176,12 @@ func (b *specBuilder) operation(method, path string, d routeDoc) (map[string]any
 	if desc := d.description(); desc != "" {
 		op["description"] = desc
 	}
-	if d.Auth == authPublic || d.Auth == authShare {
+	switch d.Auth {
+	case authPublic, authShare:
 		op["security"] = []map[string][]string{}
-	} else {
+	case authPlugin:
+		op["security"] = []map[string][]string{{"pluginToken": {}}}
+	default:
 		op["security"] = []map[string][]string{{"bearer": {}}, {"cookieSession": {}}}
 	}
 	params := []any{}
@@ -297,6 +303,8 @@ func (d routeDoc) errorStatuses(method, path string) []int {
 	set := map[int]bool{500: true}
 	unsafe := !safeMethod(method)
 	switch d.Auth {
+	case authPlugin:
+		set[401] = true
 	case authSessionOrKey, authSession, authDropKey:
 		set[401] = true
 		if unsafe || d.Auth != authSessionOrKey || d.Inst != "" {

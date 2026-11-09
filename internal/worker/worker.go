@@ -3,10 +3,12 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"strconv"
 	"sync"
@@ -22,6 +24,10 @@ type Worker struct {
 	Log  *slog.Logger
 	ID   string
 	Proc *Processor
+	// Steps are the plugins built into tildoc that run here.
+	Steps map[string]core.Step
+	// PushInterval is how often jobs are offered to plugins with an address.
+	PushInterval time.Duration
 	// PollInterval is the fallback polling interval (NOTIFY wakes earlier).
 	PollInterval time.Duration
 	// MaintenanceInterval controls periodic maintenance jobs.
@@ -31,9 +37,12 @@ type Worker struct {
 // New creates a worker.
 func New(svc *core.Service, log *slog.Logger) *Worker {
 	host, _ := os.Hostname()
+	proc := NewProcessor(svc, log)
 	return &Worker{
 		Svc: svc, Log: log, ID: host + "-" + strconv.Itoa(os.Getpid()),
-		Proc:                NewProcessor(svc, log),
+		Proc:                proc,
+		Steps:               map[string]core.Step{core.PluginOCR: ocrStep{proc}},
+		PushInterval:        2 * time.Second,
 		PollInterval:        5 * time.Second,
 		MaintenanceInterval: 15 * time.Minute,
 	}
@@ -43,6 +52,7 @@ func New(svc *core.Service, log *slog.Logger) *Worker {
 func (w *Worker) Run(ctx context.Context) error {
 	w.Log.Info("worker started", "id", w.ID, "concurrency", w.Svc.Cfg.WorkerConcurrency,
 		"pdftotext", w.Proc.HavePdftotext(), "ocr", w.Proc.HaveOCR())
+	go w.pushLoop(ctx)
 	wake := make(chan struct{}, 1)
 	signal := func() {
 		select {
@@ -170,7 +180,7 @@ func (w *Worker) RunOne(ctx context.Context) bool {
 
 func (w *Worker) execute(ctx context.Context, j *core.Job) error {
 	switch j.Kind {
-	case core.JobProcessBlob:
+	case core.JobProcessStep:
 		var p core.ProcessPayload
 		if err := json.Unmarshal(j.Payload, &p); err != nil {
 			return err
@@ -179,7 +189,14 @@ func (w *Worker) execute(ctx context.Context, j *core.Job) error {
 		if err != nil {
 			return err
 		}
-		return w.Proc.Process(ctx, sha, p.Force)
+		step, ok := w.Steps[p.Plugin]
+		if !ok {
+			return fmt.Errorf("plugin %q does not run here", p.Plugin)
+		}
+		if err := step.Run(ctx, core.StepRun{SHA256: sha, Force: p.Force}); err != nil {
+			return err
+		}
+		return w.Svc.FinishStep(ctx, sha, p.Plugin)
 	case core.JobPurgeTrash:
 		n, err := w.Svc.PurgeExpired(ctx)
 		if err != nil {
@@ -215,4 +232,55 @@ func (w *Worker) execute(ctx context.Context, j *core.Job) error {
 		return w.Svc.RunBackup(ctx, p.ID)
 	}
 	return fmt.Errorf("unknown job kind %q", j.Kind)
+}
+
+// pushLoop offers work to the external plugins that have an address.
+func (w *Worker) pushLoop(ctx context.Context) {
+	t := time.NewTicker(w.PushInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			w.PushOnce(ctx)
+		}
+	}
+}
+
+// PushOnce hands waiting jobs to push plugins. An unreachable plugin gets the
+// job again when its lease has run out, up to the limit of attempts.
+func (w *Worker) PushOnce(ctx context.Context) {
+	client := &http.Client{Timeout: 30 * time.Second}
+	for _, m := range w.Svc.Plugins.List() {
+		if m.URL == "" {
+			continue
+		}
+		jobs, err := w.Svc.ClaimSteps(ctx, m.Name, 0)
+		if err != nil {
+			w.Log.Error("claim plugin jobs", "plugin", m.Name, "err", err)
+			continue
+		}
+		for _, j := range jobs {
+			body, err := json.Marshal(j)
+			if err != nil {
+				continue
+			}
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.URL, bytes.NewReader(body))
+			if err != nil {
+				continue
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+m.Token)
+			resp, err := client.Do(req)
+			if err != nil {
+				w.Log.Warn("push to plugin", "plugin", m.Name, "err", err)
+				continue
+			}
+			resp.Body.Close()
+			if resp.StatusCode >= 300 {
+				w.Log.Warn("push to plugin", "plugin", m.Name, "status", resp.StatusCode)
+			}
+		}
+	}
 }

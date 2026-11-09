@@ -3,7 +3,7 @@
   // Settings of one space: all off by default.
   import { untrack } from 'svelte';
   import Modal from './Modal.svelte';
-  import { patch } from '../api.js';
+  import { get, put, patch } from '../api.js';
   import { errorToast, refreshSpaces, toast } from '../state.svelte.js';
 
   let { space, onclose } = $props();
@@ -17,9 +17,19 @@
       ['allow_drop_in', tx('spacesettings_drop_in_tokens'), tx('spacesettings_keys_that_scripts_and_devices_use')]
     ]],
     [tx('spacesettings_protection'), [
-      ['no_ocr', tx('spacesettings_no_tildoc_ocr'), tx('spacesettings_tildoc_adds_no_ocr_version_and')]
     ]]
   ];
+  // plugins enabled on the server; a space can leave one out only if the server allows it
+  let plugins = $state([]);
+  let original = {};
+  $effect(() => {
+    get(`/spaces/${space.id}/plugins`).then((l) => {
+      plugins = l;
+      original = Object.fromEntries(l.map((p) => [p.name, p.opted_out]));
+    }).catch(errorToast);
+  });
+  const pluginLabel = (name) => (name === 'tildoc-ocr' ? tx('spacesettings_no_tildoc_ocr') : tx('spacesettings_plugin_no', { plugin: name }));
+  const pluginHelp = (p) => (!p.may_opt_out ? tx('spacesettings_plugin_enforced') : p.name === 'tildoc-ocr' ? tx('spacesettings_tildoc_adds_no_ocr_version_and') : '');
   const policies = [
     ['open', tx('spacesettings_policy_open'), tx('spacesettings_policy_open_help')],
     ['append_only', tx('spacesettings_policy_append_only'), tx('spacesettings_policy_append_only_help')],
@@ -30,6 +40,9 @@
     e.preventDefault();
     try {
       await patch(`/spaces/${space.id}/settings`, st);
+      for (const p of plugins) {
+        if (p.may_opt_out && p.opted_out !== original[p.name]) await put(`/spaces/${space.id}/plugins/${p.name}`, { opted_out: p.opted_out });
+      }
       await refreshSpaces();
       toast(tx('spacesettings_saved_the_settings_of_the_space'), 'success');
       onclose();
@@ -46,6 +59,11 @@
       {#if title === tx('spacesettings_protection')}
         {#each policies as [value, label, help] (value)}
           <label class="inline opt"><input type="radio" name="write_policy" {value} bind:group={st.write_policy} aria-label={label} /><span><strong>{label}</strong><small>{help}</small></span></label>
+        {/each}
+      {/if}
+      {#if title === tx('spacesettings_protection')}
+        {#each plugins as p (p.name)}
+          <label class="inline opt"><input type="checkbox" bind:checked={p.opted_out} disabled={!p.may_opt_out} aria-label={pluginLabel(p.name)} /><span><strong>{pluginLabel(p.name)}</strong><small>{pluginHelp(p)}</small></span></label>
         {/each}
       {/if}
       {#each items as [key, label, help] (key)}

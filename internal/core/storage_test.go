@@ -96,7 +96,7 @@ func TestCrossSpaceMoveRemapsReferenceOnly(t *testing.T) {
 
 	files := blobFiles(t, f)
 	blobs := f.count(t, `SELECT count(*) FROM blobs`)
-	jobs := f.count(t, `SELECT count(*) FROM jobs WHERE kind='process_blob'`)
+	jobs := f.count(t, `SELECT count(*) FROM jobs WHERE kind='process_step'`)
 
 	// sole link: document moves with identity and full history
 	m := ck(f.svc.MoveLink(f.ctx, f.alice, r.File.LinkID, tdir.ID, "", false))
@@ -107,7 +107,7 @@ func TestCrossSpaceMoveRemapsReferenceOnly(t *testing.T) {
 		t.Fatalf("history after move: %+v", d.Versions)
 	}
 	sameFiles(t, "move into team space", files, blobFiles(t, f))
-	if f.count(t, `SELECT count(*) FROM blobs`) != blobs || f.count(t, `SELECT count(*) FROM jobs WHERE kind='process_blob'`) != jobs {
+	if f.count(t, `SELECT count(*) FROM blobs`) != blobs || f.count(t, `SELECT count(*) FROM jobs WHERE kind='process_step'`) != jobs {
 		t.Fatal("a move must neither store nor reprocess content")
 	}
 
@@ -285,7 +285,7 @@ func TestPurgeDeletesContentAtOnce(t *testing.T) {
 	if n := ck(f.svc.EmptyTrash(f.ctx, f.alice, f.home.ID)); n != 1 {
 		t.Fatalf("emptied %d", n)
 	}
-	for _, tbl := range []string{"blobs", "blob_processing", "blob_texts", "blob_derivatives"} {
+	for _, tbl := range []string{"blobs", "blob_steps", "blob_texts", "blob_derivatives"} {
 		if n := f.count(t, `SELECT count(*) FROM `+tbl); n != 0 {
 			t.Fatalf("%s: %d rows left after emptying the trash", tbl, n)
 		}
@@ -303,7 +303,7 @@ func TestPurgeDeletesContentAtOnce(t *testing.T) {
 	if d.Status != core.StatusPending || d.HasText || len(d.Variants) != 0 {
 		t.Fatalf("re-upload reuses old data: status %s text %v variants %d", d.Status, d.HasText, len(d.Variants))
 	}
-	if f.count(t, `SELECT count(*) FROM jobs WHERE kind='process_blob' AND status='queued'`) == 0 {
+	if f.count(t, `SELECT count(*) FROM jobs WHERE kind='process_step' AND status='queued'`) == 0 {
 		t.Fatal("re-upload not queued for processing")
 	}
 
@@ -313,7 +313,7 @@ func TestPurgeDeletesContentAtOnce(t *testing.T) {
 	f.put(t, f.alice, ts.ID, "/scan.pdf", "%PDF same bytes")
 	noErr(t, f.svc.DeleteLink(f.ctx, f.alice, r2.File.LinkID))
 	ck(f.svc.EmptyTrash(f.ctx, f.alice, f.home.ID))
-	if !f.env.Blobs.Exists(sha) || f.count(t, `SELECT count(*) FROM blob_processing`) != 1 {
+	if !f.env.Blobs.Exists(sha) || f.count(t, `SELECT count(*) FROM blob_steps`) != 1 {
 		t.Fatal("content still used in the team space was deleted")
 	}
 }

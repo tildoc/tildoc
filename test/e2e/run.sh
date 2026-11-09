@@ -39,6 +39,10 @@ export TILDOC_MASTER_KEY="$(head -c 32 /dev/urandom | base64)"
 export TILDOC_DATA_DIR="$WORK/data"
 export TILDOC_HTTP_ADDR=$HTTP TILDOC_S3_ADDR=$S3 TILDOC_SFTP_ADDR=$SFTP
 export TILDOC_COOKIE_SECURE=false TILDOC_LOG_LEVEL=debug
+export TILDOC_PLUGIN_DIR="$WORK/plugins"
+PLUGIN_TOKEN=e2e-plugin-token-with-enough-characters
+mkdir -p "$TILDOC_PLUGIN_DIR"
+printf '{"name":"e2e-hold","priority":10,"access":"hold","changes":["access"],"concurrency":1000,"token":"%s"}\n' "$PLUGIN_TOKEN" >"$TILDOC_PLUGIN_DIR/e2e.json"
 
 step "start tildoc"
 echo "$PASS" | "$WORK/tildoc" user create -username alice -admin >/dev/null
@@ -165,6 +169,23 @@ echo new >"$WORK/ao-new.txt"; echo changed >"$WORK/ao-changed.txt"
 "${RC1[@]}" moveto sftp:alice/ao-sftp.txt sftp:alice/ao-moved.txt 2>/dev/null && fail "sftp renamed in append-only"
 policy open
 "${AWS[@]}" s3 cp s3://alice/ao-s3.txt - | grep -q new || fail "append-only file changed"
+
+step "a plugin that holds: no protocol reads the file until it is done"
+curl -sf -X PATCH "http://$HTTP/api/v1/admin/plugins/e2e-hold" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"enabled":true}' >/dev/null || fail "enable plugin"
+finish_jobs() {
+  for id in $(curl -sf -X POST "http://$HTTP/api/v1/plugin/jobs/claim?limit=1000" -H "Authorization: Bearer $PLUGIN_TOKEN" | grep -oE '"id":"[^"]+"' | cut -d'"' -f4); do
+    curl -sf -X POST "http://$HTTP/api/v1/plugin/jobs/$id/complete" -H "Authorization: Bearer $PLUGIN_TOKEN" -H 'Content-Type: application/json' -d '{}' || fail "complete job"
+  done
+}
+finish_jobs
+echo "held content" >"$WORK/held.txt"
+"${AWS[@]}" s3 cp /w/held.txt s3://alice/held.txt >/dev/null || fail "upload held file"
+"${AWS[@]}" s3 cp s3://alice/held.txt - >/dev/null 2>&1 && fail "s3 read a held file"
+"${RC1[@]}" cat dav:alice/held.txt 2>/dev/null && fail "webdav read a held file"
+"${RC1[@]}" cat sftp:alice/held.txt 2>/dev/null && fail "sftp read a held file"
+finish_jobs
+"${AWS[@]}" s3 cp s3://alice/held.txt - | grep -q "held content" || fail "released file not readable"
+curl -sf -X PATCH "http://$HTTP/api/v1/admin/plugins/e2e-hold" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"enabled":false}' >/dev/null || fail "disable plugin"
 
 step "collections are read-only folders in WebDAV and SFTP"
 DOC=$(curl -sf "http://$HTTP/api/v1/search?q=ver.txt" -H "Authorization: Bearer $TOKEN" | sed -E 's/.*"document_id":"([^"]+)".*/\1/')

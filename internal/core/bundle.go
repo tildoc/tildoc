@@ -21,7 +21,7 @@ import (
 // text). See docs/bundle-format.md.
 const (
 	BundleFormat  = "tildoc-bundle"
-	BundleVersion = 4
+	BundleVersion = 5
 	manifestName  = "manifest.json"
 	maxManifest   = 1 << 30
 )
@@ -39,6 +39,7 @@ type Manifest struct {
 	Users       []MUser       `json:"users,omitempty"`
 	Identities  []MIdentity   `json:"identities,omitempty"`
 	TeamLinks   []MTeamLink   `json:"team_links,omitempty"`
+	Plugins     []MPlugin     `json:"plugins,omitempty"` // server backups
 	PurgeLog    []MPurge      `json:"purge_log,omitempty"`
 	AuditEvents []MAuditEvent `json:"audit_events,omitempty"`
 	Teams       []MTeam       `json:"teams,omitempty"`
@@ -199,15 +200,16 @@ type MTag struct {
 
 // MSpace is a space with its folder tree and documents.
 type MSpace struct {
-	ID          string         `json:"id"`
-	Slug        string         `json:"slug"`
-	Name        string         `json:"name"`
-	OwnerUserID *string        `json:"owner_user_id"`
-	OwnerTeamID *string        `json:"owner_team_id"`
-	CreatedAt   time.Time      `json:"created_at"`
-	Settings    *SpaceSettings `json:"settings,omitempty"` // server backups
-	Folders     []MFolder      `json:"folders"`
-	Documents   []MDocument    `json:"documents"`
+	ID            string         `json:"id"`
+	Slug          string         `json:"slug"`
+	Name          string         `json:"name"`
+	OwnerUserID   *string        `json:"owner_user_id"`
+	OwnerTeamID   *string        `json:"owner_team_id"`
+	CreatedAt     time.Time      `json:"created_at"`
+	Settings      *SpaceSettings `json:"settings,omitempty"`        // server backups
+	PluginOptOuts []string       `json:"plugin_opt_outs,omitempty"` // server backups
+	Folders       []MFolder      `json:"folders"`
+	Documents     []MDocument    `json:"documents"`
 }
 
 // MFolder is a folder; the root has no parent and an empty name.
@@ -338,22 +340,33 @@ type MSSHKey struct {
 // MBlob is a stored content. Included tells whether its bytes are in this
 // archive (a differential backup omits those of its base).
 type MBlob struct {
-	SHA256     string       `json:"sha256"`
-	MD5        string       `json:"md5"`
-	Size       int64        `json:"size"`
-	MIME       string       `json:"mime"`
-	CreatedAt  time.Time    `json:"created_at"`
-	Included   bool         `json:"included"`
-	Processing *MProcessing `json:"processing"`
-	TextMethod string       `json:"text_method,omitempty"` // text/<sha> present
+	SHA256     string    `json:"sha256"`
+	MD5        string    `json:"md5"`
+	Size       int64     `json:"size"`
+	MIME       string    `json:"mime"`
+	CreatedAt  time.Time `json:"created_at"`
+	Included   bool      `json:"included"`
+	Steps      []MStep   `json:"steps,omitempty"`
+	TextMethod string    `json:"text_method,omitempty"` // text/<sha> present
 }
 
-// MProcessing is the processing state of a blob.
-type MProcessing struct {
-	Status string `json:"status"`
-	Kind   string `json:"kind"`
-	Pages  *int   `json:"pages"`
-	Error  string `json:"error"`
+// MPlugin is the server's setting for one plugin.
+type MPlugin struct {
+	Plugin          string `json:"plugin"`
+	Enabled         bool   `json:"enabled"`
+	Priority        int    `json:"priority"`
+	SpacesMayOptOut bool   `json:"spaces_may_opt_out"`
+}
+
+// MStep is one plugin's work on a blob.
+type MStep struct {
+	Plugin  string         `json:"plugin"`
+	Version string         `json:"version"`
+	Status  string         `json:"status"`
+	Access  string         `json:"access"`
+	Reason  string         `json:"reason,omitempty"`
+	Result  map[string]any `json:"result,omitempty"`
+	Error   string         `json:"error,omitempty"`
 }
 
 // MDerivative is a derived variant (OCR PDF, image-only PDF).
@@ -506,11 +519,14 @@ func (b *manifestBuilder) space(id string, withTrash bool) (*MSpace, error) {
 	}
 	if withTrash { // server backup
 		st := &SpaceSettings{}
-		if err := b.tx.QueryRow(b.ctx, `SELECT allow_login_links, allow_public_links, allow_drop_links, allow_file_shares, allow_drop_in, write_policy, no_ocr FROM spaces WHERE id=$1`, id).
-			Scan(&st.AllowLoginLinks, &st.AllowPublicLinks, &st.AllowDropLinks, &st.AllowFileShares, &st.AllowDropIn, &st.WritePolicy, &st.NoOCR); err != nil {
+		if err := b.tx.QueryRow(b.ctx, `SELECT allow_login_links, allow_public_links, allow_drop_links, allow_file_shares, allow_drop_in, write_policy FROM spaces WHERE id=$1`, id).
+			Scan(&st.AllowLoginLinks, &st.AllowPublicLinks, &st.AllowDropLinks, &st.AllowFileShares, &st.AllowDropIn, &st.WritePolicy); err != nil {
 			return nil, err
 		}
 		sp.Settings = st
+		if err := b.tx.QueryRow(b.ctx, `SELECT coalesce(array_agg(plugin ORDER BY plugin), '{}') FROM space_plugin_opt_outs WHERE space_id=$1`, id).Scan(&sp.PluginOptOuts); err != nil {
+			return nil, err
+		}
 	}
 	rows, err := b.tx.Query(b.ctx, `SELECT id::text, parent_id::text, name, created_at, created_by::text
 		FROM entries WHERE space_id=$1 AND kind='folder' ORDER BY created_at, id`, id)
@@ -620,9 +636,27 @@ func (b *manifestBuilder) finish(exclude map[string]bool) error {
 	}
 	drows.Close()
 
-	brows, err := b.tx.Query(b.ctx, `SELECT b.sha256, b.md5, b.size, b.mime, b.created_at,
-		bp.status, coalesce(bp.kind,''), bp.pages, coalesce(bp.error,''), coalesce(t.method,'')
-		FROM blobs b LEFT JOIN blob_processing bp ON bp.sha256 = b.sha256 LEFT JOIN blob_texts t ON t.sha256 = b.sha256
+	steps := map[string][]MStep{}
+	srows, err := b.tx.Query(b.ctx, `SELECT sha256, plugin, version, status, access, reason, result, error
+		FROM blob_steps WHERE sha256 = ANY($1) ORDER BY sha256, plugin`, hexList(keys(b.blobs)))
+	if err != nil {
+		return err
+	}
+	for srows.Next() {
+		var sha []byte
+		var st MStep
+		if err := srows.Scan(&sha, &st.Plugin, &st.Version, &st.Status, &st.Access, &st.Reason, &st.Result, &st.Error); err != nil {
+			srows.Close()
+			return err
+		}
+		steps[hex.EncodeToString(sha)] = append(steps[hex.EncodeToString(sha)], st)
+	}
+	srows.Close()
+	if err := srows.Err(); err != nil {
+		return err
+	}
+	brows, err := b.tx.Query(b.ctx, `SELECT b.sha256, b.md5, b.size, b.mime, b.created_at, coalesce(t.method,'')
+		FROM blobs b LEFT JOIN blob_texts t ON t.sha256 = b.sha256
 		WHERE b.sha256 = ANY($1) ORDER BY b.sha256`, hexList(keys(b.blobs)))
 	if err != nil {
 		return err
@@ -630,18 +664,13 @@ func (b *manifestBuilder) finish(exclude map[string]bool) error {
 	for brows.Next() {
 		var mb MBlob
 		var sha, md5 []byte
-		var status *string
-		var pr MProcessing
-		if err := brows.Scan(&sha, &md5, &mb.Size, &mb.MIME, &mb.CreatedAt, &status, &pr.Kind, &pr.Pages, &pr.Error, &mb.TextMethod); err != nil {
+		if err := brows.Scan(&sha, &md5, &mb.Size, &mb.MIME, &mb.CreatedAt, &mb.TextMethod); err != nil {
 			brows.Close()
 			return err
 		}
 		mb.SHA256, mb.MD5 = hex.EncodeToString(sha), hex.EncodeToString(md5)
 		mb.Included = !exclude[mb.SHA256]
-		if status != nil {
-			pr.Status = *status
-			mb.Processing = &pr
-		}
+		mb.Steps = steps[mb.SHA256]
 		b.m.Blobs = append(b.m.Blobs, mb)
 	}
 	brows.Close()
@@ -812,6 +841,11 @@ func (s *Service) writeBundle(ctx context.Context, m *Manifest, w io.Writer, sea
 	}
 	if _, err := tw.Write(data); err != nil {
 		return 0, err
+	}
+	for _, mb := range m.Blobs {
+		if err := s.requireReadable(ctx, s.DB, shaOf(mb.SHA256), ""); mb.Included && err != nil {
+			return 0, err
+		}
 	}
 	n := 0
 	for _, mb := range m.Blobs {

@@ -41,6 +41,7 @@ type Config struct {
 
 	WorkerConcurrency int
 	OCREnabled        bool
+	PluginDir         string // manifests of installed plugins (optional)
 	OCRLangs          string
 	PdftotextBin      string
 	OcrmypdfBin       string
@@ -88,6 +89,7 @@ func Load() (*Config, error) {
 	c.OfficeInternalURL = strings.TrimRight(env("TILDOC_OFFICE_INTERNAL_URL", c.OfficeURL), "/")
 	var errs []error
 	c.CookieSecure = boolEnv("TILDOC_COOKIE_SECURE", true, &errs)
+	c.PluginDir = env("TILDOC_PLUGIN_DIR", "")
 	c.OCREnabled = boolEnv("TILDOC_OCR_ENABLED", true, &errs)
 	c.OCRRedoForeign = boolEnv("TILDOC_OCR_REDO_FOREIGN", true, &errs)
 	c.TrashRetention = durEnv("TILDOC_TRASH_RETENTION", 30*24*time.Hour, &errs)

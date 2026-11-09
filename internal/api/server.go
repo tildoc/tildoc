@@ -208,6 +208,10 @@ func StatusFor(err error) (int, string) {
 		return http.StatusBadRequest, "invalid"
 	case core.ErrTooLarge:
 		return http.StatusRequestEntityTooLarge, "too_large"
+	case core.ErrHeld:
+		return http.StatusLocked, "held"
+	case core.ErrBlocked:
+		return http.StatusForbidden, "blocked"
 	case core.ErrPrecondition:
 		return http.StatusPreconditionFailed, "precondition_failed"
 	case core.ErrChecksum:

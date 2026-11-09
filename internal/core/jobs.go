@@ -10,7 +10,7 @@ import (
 
 // Job kinds.
 const (
-	JobProcessBlob = "process_blob"
+	JobProcessStep = "process_step"
 	JobPurgeTrash  = "purge_trash"
 	JobGCBlobs     = "gc_blobs"
 )
@@ -34,12 +34,18 @@ func Enqueue(ctx context.Context, q db.Querier, kind string, payload any, dedupK
 	return err
 }
 
-// ProcessPayload is the payload of JobProcessBlob.
+// ProcessPayload is the payload of JobProcessStep.
 type ProcessPayload struct {
 	SHA256 string `json:"sha256"`
+	Plugin string `json:"plugin"`
 	Force  bool   `json:"force,omitempty"`
 }
 
+func enqueueStep(ctx context.Context, q db.Querier, shaHex, plugin string, force bool) error {
+	return Enqueue(ctx, q, JobProcessStep, ProcessPayload{SHA256: shaHex, Plugin: plugin, Force: force}, JobProcessStep+":"+plugin+":"+shaHex, time.Time{})
+}
+
+// enqueueProcess runs tildoc's own OCR plugin for content again.
 func enqueueProcess(ctx context.Context, q db.Querier, shaHex string, force bool) error {
-	return Enqueue(ctx, q, JobProcessBlob, ProcessPayload{SHA256: shaHex, Force: force}, JobProcessBlob+":"+shaHex, time.Time{})
+	return enqueueStep(ctx, q, shaHex, PluginOCR, force)
 }

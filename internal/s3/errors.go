@@ -74,7 +74,9 @@ func toS3(err error, keyContext bool) *Error {
 			return errNoSuchKey()
 		}
 		return errNoSuchBucket()
-	case core.ErrForbidden, core.ErrUnauthorized:
+	case core.ErrHeld:
+		return &Error{Status: 503, Code: "SlowDown", Message: msg}
+	case core.ErrForbidden, core.ErrUnauthorized, core.ErrBlocked:
 		return errAccessDenied(msg)
 	case core.ErrInvalid:
 		return errInvalidArg(msg)

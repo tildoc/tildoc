@@ -19,7 +19,7 @@ const (
 	StatusPending     = "pending"
 	StatusProcessing  = "processing"
 	StatusDone        = "done"
-	StatusOCRPending  = "ocr_pending"
+	StatusPartial     = "partial"
 	StatusUnsupported = "unsupported"
 	StatusFailed      = "failed"
 )
@@ -91,7 +91,7 @@ func (s *Service) PruneJobs(ctx context.Context, age time.Duration) error {
 // ProcessingState returns the processing status of a blob.
 func (s *Service) ProcessingState(ctx context.Context, sha blob.SHA256) (string, error) {
 	var st string
-	err := s.DB.QueryRow(ctx, `SELECT status FROM blob_processing WHERE sha256=$1`, sha[:]).Scan(&st)
+	err := s.DB.QueryRow(ctx, `SELECT status FROM blob_ocr WHERE sha256=$1`, sha[:]).Scan(&st)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
@@ -111,9 +111,10 @@ func (s *Service) SetProcessing(ctx context.Context, sha blob.SHA256, status, ki
 	if len(errMsg) > 2000 {
 		errMsg = errMsg[:2000]
 	}
-	_, err := s.DB.Exec(ctx, `INSERT INTO blob_processing(sha256, status, kind, pages, error) VALUES($1,$2,$3,$4,$5)
-		ON CONFLICT (sha256) DO UPDATE SET status=EXCLUDED.status, kind=EXCLUDED.kind, pages=EXCLUDED.pages,
-		error=EXCLUDED.error, updated_at=now()`, sha[:], status, kind, pages, errMsg)
+	_, err := s.DB.Exec(ctx, `INSERT INTO blob_steps(sha256, plugin, status, result, error)
+		VALUES($1, $2, $3, jsonb_strip_nulls(jsonb_build_object('kind', $4::text, 'pages', $5::integer)), $6)
+		ON CONFLICT (sha256, plugin) DO UPDATE SET status=EXCLUDED.status, result=EXCLUDED.result, error=EXCLUDED.error, updated_at=now()`,
+		sha[:], PluginOCR, status, kind, pages, errMsg)
 	return err
 }
 

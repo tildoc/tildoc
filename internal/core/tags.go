@@ -233,6 +233,14 @@ func (s *Service) writableDocument(ctx context.Context, p *Principal, docID stri
 }
 
 // TagDocument attaches a tag to a document (write permission on its space).
+// tagSource says where a tag came from.
+func (p *Principal) tagSource() string {
+	if p.Via == "plugin" {
+		return p.Plugin
+	}
+	return "user"
+}
+
 func (s *Service) TagDocument(ctx context.Context, p *Principal, docID, tagID string) error {
 	if _, err := s.writableDocument(ctx, p, docID); err != nil {
 		return err
@@ -240,8 +248,8 @@ func (s *Service) TagDocument(ctx context.Context, p *Principal, docID, tagID st
 	if _, err := s.getTag(ctx, s.DB, tagID); err != nil {
 		return err
 	}
-	_, err := s.DB.Exec(ctx, `INSERT INTO document_tags(document_id, tag_id, added_by) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,
-		docID, tagID, p.userRef())
+	_, err := s.DB.Exec(ctx, `INSERT INTO document_tags(document_id, tag_id, added_by, source) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
+		docID, tagID, p.userRef(), p.tagSource())
 	return err
 }
 

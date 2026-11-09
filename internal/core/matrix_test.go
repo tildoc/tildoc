@@ -592,11 +592,11 @@ func TestSpaceSettings(t *testing.T) {
 	if !ck(f.svc.OCRAllowed(f.ctx, same.File.SHA256)) {
 		t.Fatal("OCR on by default")
 	}
-	ck(f.svc.UpdateSpaceSettings(f.ctx, f.alice, f.home.ID, core.SpaceSettings{NoOCR: true}))
+	noErr(t, f.svc.SetSpacePluginOptOut(f.ctx, f.alice, f.home.ID, core.PluginOCR, true))
 	if !ck(f.svc.OCRAllowed(f.ctx, same.File.SHA256)) {
 		t.Fatal("the other space still allows it")
 	}
-	ck(f.svc.UpdateSpaceSettings(f.ctx, f.alice, other.ID, core.SpaceSettings{NoOCR: true}))
+	noErr(t, f.svc.SetSpacePluginOptOut(f.ctx, f.alice, other.ID, core.PluginOCR, true))
 	if ck(f.svc.OCRAllowed(f.ctx, same.File.SHA256)) {
 		t.Fatal("no space allows it")
 	}
@@ -759,7 +759,7 @@ func TestBackupCoversEveryColumn(t *testing.T) {
 	for rows.Next() {
 		var table, col string
 		noErr(t, rows.Scan(&table, &col))
-		if notBackedUp[table] || col == "singleton" || (table == "blob_texts" && col == "tsv") || strings.HasSuffix(col, "_kind") {
+		if notBackedUp[table] || (table == "blob_steps" && (col == "attempts" || col == "lease_until")) || (table == "instance_plugins" && col == "installed") || col == "singleton" || (table == "blob_texts" && col == "tsv") || strings.HasSuffix(col, "_kind") {
 			continue
 		}
 		if !strings.Contains(code, table) {

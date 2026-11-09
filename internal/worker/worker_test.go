@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -148,7 +150,7 @@ func TestDigitalPDF(t *testing.T) {
 	// corrupt PDF is recorded as failed, the job itself succeeds (no retry storm)
 	bad := f.put(t, "/broken.pdf", []byte("%PDF-1.4\nthis is not a pdf at all"))
 	f.drain(t)
-	if d := f.doc(t, bad.DocumentID); d.Status != core.StatusFailed && d.Status != core.StatusOCRPending {
+	if d := f.doc(t, bad.DocumentID); d.Status != core.StatusFailed && d.Status != core.StatusPartial {
 		t.Fatalf("broken pdf: %+v", d)
 	}
 }
@@ -167,8 +169,8 @@ func TestScannedPDF(t *testing.T) {
 		t.Fatalf("kind: %+v", d)
 	}
 	if _, err := exec.LookPath("ocrmypdf"); err != nil || !f.env.Cfg.OCREnabled {
-		if d.Status != core.StatusOCRPending {
-			t.Fatalf("without OCR expected ocr_pending: %s", d.Status)
+		if d.Status != core.StatusPartial {
+			t.Fatalf("without OCR expected partial: %s", d.Status)
 		}
 		if f.search(t, "deckblatt") != 1 {
 			t.Fatal("digital page text should be indexed while OCR is pending")
@@ -223,20 +225,20 @@ func TestScannedPDF(t *testing.T) {
 
 func TestJobRetryAndMaintenance(t *testing.T) {
 	f := newFx(t)
-	if err := core.Enqueue(f.ctx, f.env.Pool, core.JobProcessBlob, map[string]any{"sha256": "not-a-hash"}, "", time.Time{}); err != nil {
+	if err := core.Enqueue(f.ctx, f.env.Pool, core.JobProcessStep, map[string]any{"sha256": "not-a-hash"}, "", time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	f.env.Pool.Exec(f.ctx, `UPDATE jobs SET max_attempts=2`)
 	f.w.RunOne(f.ctx)
 	var status string
 	var attempts int
-	f.env.Pool.QueryRow(f.ctx, `SELECT status, attempts FROM jobs WHERE kind='process_blob'`).Scan(&status, &attempts)
+	f.env.Pool.QueryRow(f.ctx, `SELECT status, attempts FROM jobs WHERE kind='process_step'`).Scan(&status, &attempts)
 	if status != "queued" || attempts != 1 {
 		t.Fatalf("after first failure: %s %d", status, attempts)
 	}
-	f.env.Pool.Exec(f.ctx, `UPDATE jobs SET run_after=now() WHERE kind='process_blob'`)
+	f.env.Pool.Exec(f.ctx, `UPDATE jobs SET run_after=now() WHERE kind='process_step'`)
 	f.w.RunOne(f.ctx)
-	f.env.Pool.QueryRow(f.ctx, `SELECT status, attempts FROM jobs WHERE kind='process_blob'`).Scan(&status, &attempts)
+	f.env.Pool.QueryRow(f.ctx, `SELECT status, attempts FROM jobs WHERE kind='process_step'`).Scan(&status, &attempts)
 	if status != "failed" || attempts != 2 {
 		t.Fatalf("after max attempts: %s %d", status, attempts)
 	}
@@ -292,7 +294,7 @@ func TestWorkerRunLoop(t *testing.T) {
 func TestNoOCRSetting(t *testing.T) {
 	requireTool(t, "pdftotext")
 	f := newFx(t)
-	if _, err := f.env.Svc.UpdateSpaceSettings(f.ctx, f.p, f.sp.ID, core.SpaceSettings{NoOCR: true}); err != nil {
+	if err := f.env.Svc.SetSpacePluginOptOut(f.ctx, f.p, f.sp.ID, core.PluginOCR, true); err != nil {
 		t.Fatal(err)
 	}
 	scan := f.put(t, "/scan.pdf", testutil.MakePDF(testutil.PDFPage{Text: "Deckblatt digital"}, testutil.PDFPage{Image: "SCANNED PAGE"}))
@@ -412,5 +414,38 @@ func TestForeignOCRVariantTree(t *testing.T) {
 	f.env.Pool.QueryRow(f.ctx, `SELECT count(*) FROM blobs`).Scan(&left)
 	if left != 0 {
 		t.Fatalf("%d blobs left after purging the only document", left)
+	}
+}
+
+func TestPushPlugin(t *testing.T) {
+	f := newFx(t)
+	got := make(chan core.StepJob, 1)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var j core.StepJob
+		if r.Header.Get("Authorization") == "Bearer a-plugin-token-of-sufficient-length-1234" && json.NewDecoder(r.Body).Decode(&j) == nil {
+			got <- j
+		}
+	}))
+	t.Cleanup(ts.Close)
+	if err := f.env.Svc.Plugins.Register(core.PluginManifest{Name: "push", Priority: 10, Access: core.AccessOpen, Token: "a-plugin-token-of-sufficient-length-1234", URL: ts.URL}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.env.Svc.SyncPlugins(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.env.Pool.Exec(f.ctx, `UPDATE instance_plugins SET enabled=true WHERE plugin='push'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.env.Svc.PutFile(f.ctx, f.p, f.sp.ID, []string{"p.txt"}, strings.NewReader("pushed"), core.PutOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	f.w.PushOnce(f.ctx)
+	select {
+	case j := <-got:
+		if j.Plugin != "push" || j.ContentPath == "" {
+			t.Fatalf("job %+v", j)
+		}
+	default:
+		t.Fatal("no job pushed")
 	}
 }

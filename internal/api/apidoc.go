@@ -17,6 +17,7 @@ const (
 	authPublic                       // no authentication
 	authShare                        // the cookie of a share link
 	authDropKey                      // only a Drop-In API key
+	authPlugin                       // the token of an installed plugin
 )
 
 // param is a query or header parameter.
@@ -63,11 +64,13 @@ func (d routeDoc) description() string {
 	}
 	switch {
 	case d.Inst != "":
-		parts = append(parts, "Needs the instance permission "+d.Inst+", which API keys never hold.")
+		parts = append(parts, "Needs the instance permission "+d.Inst+"; an API key needs it ticked.")
 	case d.Auth == authSession:
 		parts = append(parts, "Session only: API keys are rejected.")
 	case d.Auth == authDropKey:
 		parts = append(parts, "Only a Drop-In API key is accepted.")
+	case d.Auth == authPlugin:
+		parts = append(parts, "Authenticated by the plugin's own token.")
 	case d.Auth == authShare:
 		parts = append(parts, "Authenticated by the cookie set by POST /api/v1/public/open for this link.")
 	}
@@ -119,6 +122,7 @@ var (
 const (
 	tagSystem      = "System"
 	tagAuth        = "Authentication"
+	tagPlugins     = "Plugins"
 	tagAccount     = "Account"
 	tagUsers       = "Users"
 	tagTeams       = "Teams"
@@ -184,6 +188,20 @@ var apiDocs = map[string]routeDoc{
 	"DELETE /api/v1/me/ssh-keys/{id}":    {Summary: "Remove an SSH key.", Tag: tagKeys},
 	"GET /api/v1/me/api-keys":            {Summary: "List the caller's API keys.", Tag: tagKeys, Auth: authSession, Resp: typ[[]core.APIKey]()},
 	"POST /api/v1/me/api-keys":           {Summary: "Create an API key.", Tag: tagKeys, Auth: authSession, Body: typ[createAPIKeyBody](), Resp: typ[apiKeyCreated](), Status: 201, Note: "The token is returned only here.", Errs: []int{404}},
+	"GET /api/v1/admin/plugins":                {Summary: "List the installed plugins.", Tag: tagPlugins, Inst: "plugins.manage", Resp: typ[[]core.PluginInfo]()},
+	"PATCH /api/v1/admin/plugins/{name}":       {Summary: "Enable a plugin, set its priority, or whether spaces may opt out.", Tag: tagPlugins, Inst: "plugins.manage", Body: typ[pluginUpdateBody](), Errs: []int{404}},
+	"POST /api/v1/admin/plugins/{name}/rerun":  {Summary: "Run a plugin again on everything it has seen.", Tag: tagPlugins, Inst: "plugins.manage", Resp: typ[queuedResponse](), Errs: []int{404}},
+	"GET /api/v1/spaces/{id}/plugins":          {Summary: "List the plugins enabled for a space.", Tag: tagPlugins, Resp: typ[[]core.SpacePlugin](), Errs: []int{404}},
+	"PUT /api/v1/spaces/{id}/plugins/{plugin}": {Summary: "Opt a space out of a plugin, where the server allows it.", Tag: tagPlugins, Body: typ[spacePluginBody](), Errs: []int{403, 404}},
+	"GET /api/v1/documents/{id}/steps":         {Summary: "List what plugins did with a document's current content.", Tag: tagPlugins, Resp: typ[[]core.StepInfo](), Errs: []int{404}},
+	"POST /api/v1/documents/{id}/release":      {Summary: "Release a file a plugin holds.", Tag: tagPlugins, Note: "Needs manage on the space. Blocked files stay blocked.", Errs: []int{400, 403, 404}},
+	"POST /api/v1/plugin/jobs/claim":           {Summary: "Take the next jobs (polling).", Tag: tagPlugins, Auth: authPlugin, Query: []param{{Name: "limit", Desc: "Jobs to take; default 1."}}, Resp: typ[[]core.StepJob]()},
+	"GET /api/v1/plugin/jobs/{id}/content":     {Summary: "Read the file of a job.", Tag: tagPlugins, Auth: authPlugin, Content: contentStream, Errs: []int{404}},
+	"GET /api/v1/plugin/jobs/{id}/text":        {Summary: "Read the extracted text of a job.", Tag: tagPlugins, Auth: authPlugin, Resp: typ[jobTextResponse](), Errs: []int{404}},
+	"PUT /api/v1/plugin/jobs/{id}/version":     {Summary: "Store the plugin's output as a new document version.", Tag: tagPlugins, Auth: authPlugin, RawBody: "application/octet-stream", Note: "The plugin must declare version.", Errs: []int{403, 404, 413}},
+	"POST /api/v1/plugin/jobs/{id}/complete":   {Summary: "Finish a job with its results.", Tag: tagPlugins, Auth: authPlugin, Body: typ[stepChangesBody](), Note: "Only what the plugin declared is accepted.", Errs: []int{400, 403, 404}},
+	"POST /api/v1/plugin/jobs/{id}/fail":       {Summary: "Report that a job could not be finished.", Tag: tagPlugins, Auth: authPlugin, Body: typ[jobFailBody](), Errs: []int{404}},
+
 	"PATCH /api/v1/me/api-keys/{id}":     {Summary: "Replace the permissions of an API key.", Tag: tagKeys, Auth: authSession, Body: typ[updateAPIKeyBody](), Resp: typ[core.APIKey](), Note: "A key never gains permissions on its own. Newly added ones must be held by the user.", Errs: []int{404}},
 	"DELETE /api/v1/me/api-keys/{id}":    {Summary: "Revoke an API key.", Tag: tagKeys, Auth: authSession},
 	"POST /api/v1/me/drop-in-keys":       {Summary: "Create a Drop-In key for one space or folder.", Tag: tagKeys, Auth: authSession, Body: typ[createDropInKeyBody](), Resp: typ[dropInKeyCreated](), Status: 201, Note: "The token is returned only here.", Errs: []int{404}},
@@ -507,6 +525,39 @@ type createAccessKeyBody struct {
 type addSSHKeyBody struct {
 	PublicKey string `json:"public_key" doc:"required"`
 	Label     string `json:"label"`
+}
+
+type pluginUpdateBody struct {
+	Enabled         *bool `json:"enabled"`
+	Priority        *int  `json:"priority"`
+	SpacesMayOptOut *bool `json:"spaces_may_opt_out"`
+}
+
+type spacePluginBody struct {
+	OptedOut bool `json:"opted_out" doc:"required"`
+}
+
+type jobTextResponse struct {
+	Text string `json:"text"`
+}
+
+type jobFailBody struct {
+	Error string `json:"error"`
+	Retry bool   `json:"retry"`
+}
+
+type stepTagsBody struct {
+	Add    []string `json:"add"`
+	Remove []string `json:"remove"`
+}
+
+type stepChangesBody struct {
+	Status string         `json:"status"`
+	Access string         `json:"access"`
+	Reason string         `json:"reason"`
+	Tags   stepTagsBody   `json:"tags"`
+	Text   *string        `json:"text"`
+	Result map[string]any `json:"result"`
 }
 
 type updateAPIKeyBody struct {
