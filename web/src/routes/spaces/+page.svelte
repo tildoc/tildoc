@@ -62,6 +62,21 @@
     <p>{tx('spaces_a_space_holds_folders_and_documents')}</p>
     <div class="row" style="margin-top:12px"><button onclick={() => (importing = true)}><Icon name="upload" size={16} /> {tx('importdialog_import_a_space')}</button></div>
   </header>
+  <form class="section" onsubmit={create}>
+    <h2>{tx('spaces_new_space')}</h2>
+    <p>{tx('spaces_only_empty_spaces_can_be_deleted')}</p>
+    <div class="section-grid">
+      <label>{tx('common_name')}<input bind:value={name} required /></label>
+      <label>{tx('importdialog_short_name')}<input bind:value={slug} placeholder={tx('importdialog_made_from_the_name')} /><span class="hint">{tx('importdialog_optional_lowercase_letters_digits_and_dashes')}</span></label>
+      <label>{tx('common_belongs_to')}
+        <select bind:value={team}>
+          <option value="">{tx('common_just_me')}</option>
+          {#each manageable as t}<option value={t.id}>{tx('common_team_x', { name: t.name })}</option>{/each}
+        </select>
+      </label>
+    </div>
+    <button class="primary">{tx('spaces_create_space')}</button>
+  </form>
   <div class="table-wrap">
     <table class="plain">
       <thead><tr><th>{tx('common_name')}</th><th>{tx('importdialog_short_name')}</th><th>{tx('common_belongs_to')}</th><th>{tx('spaces_your_role')}</th><th>{tx('common_created')}</th><th></th></tr></thead>
@@ -89,21 +104,6 @@
       </tbody>
     </table>
   </div>
-  <form class="section" style="margin-top:28px" onsubmit={create}>
-    <h2>{tx('spaces_new_space')}</h2>
-    <p>{tx('spaces_only_empty_spaces_can_be_deleted')}</p>
-    <div class="section-grid">
-      <label>{tx('common_name')}<input bind:value={name} required /></label>
-      <label>{tx('importdialog_short_name')}<input bind:value={slug} placeholder={tx('importdialog_made_from_the_name')} /><span class="hint">{tx('importdialog_optional_lowercase_letters_digits_and_dashes')}</span></label>
-      <label>{tx('common_belongs_to')}
-        <select bind:value={team}>
-          <option value="">{tx('common_just_me')}</option>
-          {#each manageable as t}<option value={t.id}>{tx('common_team_x', { name: t.name })}</option>{/each}
-        </select>
-      </label>
-    </div>
-    <button class="primary">{tx('spaces_create_space')}</button>
-  </form>
 </div>
 
 {#if sharing}<ShareDialog space={sharing} onclose={() => (sharing = null)} />{/if}
@@ -111,7 +111,7 @@
 {#if transferring}<TransferDialog space={transferring} onclose={() => (transferring = null)} />{/if}
 {#if importing}<ImportDialog onclose={() => (importing = false)} />{/if}
 {#if confirm}
-  <Confirm title={tx('spaces_delete_space')} danger confirm="Delete" message={tx('spaces_delete_the_space_x_this_only', { confirm: confirm.name })}
+  <Confirm title={tx('spaces_delete_space')} danger confirm={tx('common_delete')} message={tx('spaces_delete_the_space_x_this_only', { confirm: confirm.name })}
     onconfirm={() => remove(confirm)} onclose={() => (confirm = null)} />
 {/if}
 

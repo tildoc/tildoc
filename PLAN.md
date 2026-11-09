@@ -1808,6 +1808,33 @@ flowchart LR
 - [x] 44.3 Signatures only as "present", with a note that they are not checked; restrictions labelled as the author's requests
 - [x] 44.4 pdf.js 6.5 and Vite 8.3.7; Docker build and pipeline on Node 26
 
+### Phase 45 — UI corrections
+
+- [x] 45.1 Tag merge button shows a plain label instead of the sentence with markup and placeholder
+- [x] 45.2 Teams page built like the Spaces page: one table, members and team spaces in a dialog, new team below
+- [x] 45.3 Escape closes only the top dialog when dialogs are stacked
+
+### Phase 46 — New start page (trial)
+
+Saved before this trial: `git stash list`, "Phase 45 UI corrections, before the new start page trial".
+
+**Goal:** the start page is search and Collections. The left side lists Spaces and Team spaces in the look of the navigation buttons.
+
+**Steps**
+
+- [x] 46.1 `SearchBox` extracted from `QuickSearch`: one component used both inline and in the Ctrl+K palette.
+- [x] 46.2 `/` becomes the start page instead of redirecting to the personal space: search field centred at the top, results open below it.
+- [x] 46.3 Ctrl+K keeps working on every page; on the start page it focuses the field instead of opening the palette over it.
+- [x] 46.4 Collections below the search, built like the Spaces page: table (name, belongs to, tag rule, documents, created, actions Edit and Delete), "New collection" form below it.
+- [x] 46.5 Sidebar: search button removed; groups "Spaces" and "Team spaces", each space as a row in the `.nav` button style with icon and active state.
+- [x] 46.6 "All documents" removed from the navigation.
+- [x] 46.7 UI test updated to the new start page and navigation; run only on the owner's command.
+- [x] 46.8 Sidebar: field to find a space by name; each group limited in height, no scroll bar, the edges fade out when there is more.
+- [x] 46.9 Spaces and Teams: the creation form above the list; "New team space" as an action of each team.
+- [x] 46.10 Start page: new collection form below the search and above the list; the search field has one colour in the dark theme.
+
+**Decided:** the folder tree stays under each space row; Collections leave the sidebar; `/search` stays without a navigation entry, reached from the last row of the search and with Ctrl+Enter in the search field.
+
 ## Open Topics
 
 Collected 2026-11-08; each becomes a phase or step when picked up.

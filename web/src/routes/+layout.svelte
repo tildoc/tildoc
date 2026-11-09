@@ -11,11 +11,10 @@
   import Icon from '#lib/components/Icon.svelte';
   import FolderTree from '#lib/components/FolderTree.svelte';
   import QuickSearch from '#lib/components/QuickSearch.svelte';
-  import CollectionForm from '#lib/components/CollectionForm.svelte';
+  import { fadeEdges } from '#lib/fadeEdges.js';
   import { moveKeys } from '#lib/actions.js';
 
   let { children } = $props();
-  let newCollection = $state(false);
   const publicRoutes = ['/login', '/setup', '/s'];
 
   onMount(async () => {
@@ -71,12 +70,16 @@
     if (e.defaultPrevented) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && session.user && !isPublic) {
       e.preventDefault();
-      ui.palette = !ui.palette;
+      if (path === '/') ui.searchFocus++; // the start page has the field itself
+      else ui.palette = !ui.palette;
     }
   }
 
+  let spaceFilter = $state('');
+  const matches = (s) => s.name.toLocaleLowerCase().includes(spaceFilter.trim().toLocaleLowerCase());
+  const ownSpaces = $derived(session.spaces.filter((s) => !s.owner_team_id));
+  const teamSpaces = $derived(session.spaces.filter((s) => s.owner_team_id));
   const nav = [
-    ['/search', 'search', tx('layout_all_documents')],
     ['/shared', 'link', tx('layout_shared_with_me')],
     ['/trash', 'trash', tx('layout_trash')],
     ['/spaces', 'space', tx('common_spaces')],
@@ -102,35 +105,31 @@
 
     <nav class="rail" aria-label={tx('layout_spaces_and_settings')} onclick={(e) => e.target.closest('a,button.lbl') && (ui.sidebarOpen = false)} role="presentation">
       <div class="brand"><a href="/" class="home" aria-label="Home"><img src="/icon-64.png" alt="" width="22" height="22" /></a><a href={SOURCE_URL} target="_blank" rel="noopener noreferrer" title={tx('common_source_code_on_github')}>tildoc</a><span class="ver" title={tx('history_version', { version: session.user?.version })}>{session.user?.version}</span></div>
-      <button class="searchbtn" onclick={() => (ui.palette = true)}>
-        <Icon name="search" size={16} /><span>{tx('layout_search')}</span><kbd>Ctrl K</kbd>
-      </button>
+      <input class="findspace" type="search" bind:value={spaceFilter} placeholder={tx('layout_find_space')} aria-label={tx('layout_find_space')}
+        onkeydown={(e) => { if (e.key === 'Escape' && spaceFilter) { e.preventDefault(); spaceFilter = ''; } }} />
 
-      <h2 class="group">{tx('common_spaces')}</h2>
-      <div class="scrollpart">
-        <ul class="tree" role="tree" aria-label={tx('layout_folders')}>
-          {#each session.spaces as s (s.id)}
-            <FolderTree space={s} current={currentFolder} ondropon={dropOnTree} />
-          {/each}
-        </ul>
-
-        <div class="grouprow">
-          <h2 class="group">{tx('docdetails_collections')}</h2>
-          <button class="icon add" onclick={() => (newCollection = true)} aria-label={tx('common_new_collection')} title={tx('common_new_collection')}><Icon name="plus" size={15} /></button>
-        </div>
-        <ul class="colls">
-          {#each session.collections as c (c.id)}
-            <li>
-              <a class="nav coll" class:active={path === `/c/${c.id}`} href={`/c/${c.id}`} aria-current={path === `/c/${c.id}` ? 'page' : undefined}>
-                <Icon name="collection" size={16} /><span class="cn">{c.name}</span>
-                {#if c.team_name}<small class="team">{c.team_name}</small>{/if}
-                <small class="cnt">{c.count}</small>
-              </a>
-            </li>
-          {:else}
-            <li class="none">{tx('layout_group_documents_from_several_spaces_for')}</li>
-          {/each}
-        </ul>
+      <div class="groups">
+        {#if !spaceFilter.trim() || ownSpaces.some(matches)}
+          <section>
+            <h2 class="group">{tx('common_spaces')}</h2>
+            <ul class="tree" role="tree" aria-label={tx('common_spaces')} use:fadeEdges>
+              {#each ownSpaces as s (s.id)}
+                <FolderTree space={s} current={currentFolder} ondropon={dropOnTree} hidden={!matches(s)} />
+              {/each}
+            </ul>
+          </section>
+        {/if}
+        {#if teamSpaces.some(matches)}
+          <section>
+            <h2 class="group">{tx('teams_team_spaces')}</h2>
+            <ul class="tree" role="tree" aria-label={tx('teams_team_spaces')} use:fadeEdges>
+              {#each teamSpaces as s (s.id)}
+                <FolderTree space={s} current={currentFolder} ondropon={dropOnTree} hidden={!matches(s)} />
+              {/each}
+            </ul>
+          </section>
+        {/if}
+        {#if spaceFilter.trim() && !session.spaces.some(matches)}<p class="none">{tx('layout_no_space_found')}</p>{/if}
       </div>
 
       <div class="foot">
@@ -152,7 +151,6 @@
 {/if}
 
 {#if ui.palette && session.user}<QuickSearch onclose={() => (ui.palette = false)} />{/if}
-{#if newCollection}<CollectionForm onsaved={(c) => { newCollection = false; goto(`/c/${c.id}`); }} onclose={() => (newCollection = false)} />{/if}
 
 <DialogHost />
 <div class="toasts" role="status" aria-live="polite">
@@ -182,23 +180,17 @@
   .brand a { color: inherit; }
   .brand .home { display: flex; }
   .ver { font-size: 0.72rem; font-weight: 300; color: var(--ink-2); letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .searchbtn { justify-content: flex-start; width: 100%; color: var(--ink-2); background: var(--paper); margin-bottom: 14px; }
-  :global(:root[data-theme='dark']) .searchbtn { background: var(--board); }
-  @media (prefers-color-scheme: dark) { :global(:root:not([data-theme='light'])) .searchbtn { background: var(--board); } }
-  .searchbtn span { flex: 1; text-align: left; }
   .group { font-size: var(--t-sm); font-weight: 600; color: var(--ink-2); margin: 4px 8px 6px; }
-  .scrollpart { flex: 1; min-height: 80px; overflow: auto; }
-  .tree { list-style: none; margin: 0; padding: 0; }
-  .grouprow { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; }
-  .grouprow .group { margin-bottom: 2px; }
-  .add { min-height: 26px; min-width: 26px; }
-  .colls { list-style: none; margin: 0; padding: 0; }
-  .coll { padding: 4px 8px 4px 10px; font-size: var(--t-base); }
-  .coll :global(svg) { color: var(--ink-2); flex: none; }
-  .cn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .team { color: var(--ink-2); font-size: 0.75rem; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .cnt { color: var(--ink-2); font-size: 0.75rem; min-width: 1.5em; text-align: right; }
-  .none { color: var(--ink-2); font-size: var(--t-sm); padding: 2px 10px 6px; }
+  .findspace { margin: 0 2px 12px; width: calc(100% - 4px); font-size: var(--t-sm); padding: 5px 10px; }
+  .groups { flex: 1; min-height: 80px; display: flex; flex-direction: column; gap: 14px; overflow: hidden; }
+  .groups section { display: flex; flex-direction: column; min-height: 72px; flex: 0 1 auto; }
+  .none { color: var(--ink-2); font-size: var(--t-sm); padding: 2px 10px 6px; margin: 0; }
+  .tree { list-style: none; margin: 0; padding: 0; min-height: 0; overflow-y: auto; scrollbar-width: none; --fade-top: 0px; --fade-bottom: 0px;
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent);
+    mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent); }
+  .tree::-webkit-scrollbar { display: none; }
+  .tree:global(.fade-top) { --fade-top: 28px; }
+  .tree:global(.fade-bottom) { --fade-bottom: 28px; }
   .foot { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; display: flex; flex-direction: column; gap: 1px; }
   .nav { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: var(--r-control); color: var(--ink); font-size: var(--t-base); }
   .nav:hover { background: var(--surface-2); text-decoration: none; }

@@ -1,9 +1,19 @@
+<script module>
+  const open = []; // the dialogs on screen, the top one last
+</script>
+
 <script>
+  import { onMount } from 'svelte';
   import { tx } from '#lib/i18n/index.js';
   import Icon from './Icon.svelte';
   let { title, onclose, children, footer, wide = false } = $props();
+  const me = {};
+  onMount(() => {
+    open.push(me);
+    return () => open.splice(open.indexOf(me), 1);
+  });
   function key(e) {
-    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (e.key !== 'Escape' || e.defaultPrevented || open.at(-1) !== me) return; // only the top dialog closes
     e.preventDefault(); // handlers underneath (the viewer) must not close too
     onclose?.();
   }

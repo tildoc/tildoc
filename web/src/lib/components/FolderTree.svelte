@@ -6,7 +6,7 @@
   import { goto } from '$app/navigation';
 
   // Tree of one space; current = active folder id. ondropon(keys, folderId).
-  let { space, current, ondropon } = $props();
+  let { space, current, ondropon, hidden = false } = $props(); // hidden keeps what was expanded
   let open = $state(false);
   let tree = $state([]);
   let expanded = $state({});
@@ -68,7 +68,7 @@
 
 {#snippet node(f, depth)}
   <li>
-    <div class="row-node" class:active={current === f.id} class:over={over === f.id} style="padding-left:{6 + depth * 14}px"
+    <div class="row-node" class:active={current === f.id} class:over={over === f.id} style="padding-left:{depth * 14}px"
       role="treeitem" aria-selected={current === f.id} tabindex="-1"
       ondragover={(e) => dragover(e, f.id)} ondragleave={() => (over = null)} ondrop={(e) => drop(e, f.id)}>
       {#if children[f.id]}
@@ -82,18 +82,18 @@
   </li>
 {/snippet}
 
-<li class="space">
+<li class="space" {hidden}>
   <div class="row-node top" class:active={root && current === root.id} class:over={root && over === root.id}
     role="treeitem" aria-selected={root && current === root.id} tabindex="-1"
     ondragover={(e) => root && dragover(e, root.id)} ondragleave={() => (over = null)} ondrop={(e) => root && drop(e, root.id)}>
-    <button class="tw" class:openned={open} onclick={() => (open = !open)} aria-label={tx('foldertree_toggle')}><Icon name="chevron" size={14} /></button>
     <button class="lbl" onclick={() => goto(`/f/${space.root_folder_id}`)}>
-      <Icon name="space" size={16} /> <span>{space.name}</span>
-      {#if space.team_name}<small class="team">{space.team_name}</small>{/if}
+      <Icon name={space.owner_team_id ? 'users' : space.shared ? 'link' : 'space'} size={17} /> <span>{space.name}</span>
+      {#if space.team_name && space.team_name !== space.name}<small class="team">{space.team_name}</small>{/if}
     </button>
+    <button class="tw" class:openned={open} onclick={() => (open = !open)} aria-label={tx('foldertree_toggle')}><Icon name="chevron" size={14} /></button>
   </div>
   {#if open && root && children[root.id]}
-    <ul>{#each children[root.id] as c (c.id)}{@render node(c, 1)}{/each}</ul>
+    <ul class="branch">{#each children[root.id] as c (c.id)}{@render node(c, 0)}{/each}</ul>
   {/if}
 </li>
 
@@ -111,9 +111,14 @@
   .lbl { flex: 1; min-width: 0; min-height: 0; justify-content: flex-start; display: flex; align-items: center; gap: 7px; border: 0; background: none; padding: 4px 4px; text-align: left; color: inherit; }
   .lbl:hover:not(:disabled) { background: none; }
   .lbl :global(svg) { flex: none; color: var(--manila); }
-  .top .lbl :global(svg) { color: var(--ink-2); }
+  .top .lbl :global(svg) { color: inherit; }
   .lbl span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .top .lbl { font-weight: 600; }
+  .top { min-height: 32px; padding-right: 4px; }
+  .top .lbl { gap: 10px; padding: 6px 10px; font-size: var(--t-base); }
+  .top .tw { opacity: 0; transition: opacity 120ms; }
+  .top:hover .tw, .top .tw:focus-visible, .top .tw.openned { opacity: 1; }
+  @media (hover: none) { .top .tw { opacity: 1; } }
+  .branch { margin: 1px 0 4px 18px; padding-left: 4px; border-left: 1px solid var(--line-soft); }
   .team { margin-left: auto; color: var(--ink-2); font-weight: 400; font-size: var(--t-sm); }
-  @media (prefers-reduced-motion: reduce) { .tw { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .tw, .top .tw { transition: none; } }
 </style>

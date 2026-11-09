@@ -72,6 +72,12 @@ async function viewerHistory() {
 }
 const row = (name) => page.locator('tbody tr', { hasText: name }).first();
 const toast = (text) => page.locator('.toast', { hasText: text }).first().waitFor();
+// the start page is search and collections; most steps work in the own space
+const homeSpace = async () => {
+  const spaces = await (await page.request.get(BASE + '/api/v1/spaces')).json();
+  const own = spaces.find((s) => !s.owner_team_id && !s.shared);
+  await page.goto(`${BASE}/f/${own.root_folder_id}`);
+};
 
 await step('setup admin', async () => {
   await page.goto(BASE + '/');
@@ -81,7 +87,8 @@ await step('setup admin', async () => {
   await page.getByLabel(/^Password/).fill('supersecret');
   await page.getByLabel('Repeat password').fill('supersecret');
   await page.getByRole('button', { name: 'Create administrator' }).click();
-  await page.waitForURL('**/f/**');
+  await page.locator('.search').waitFor();
+  await homeSpace();
   await page.locator('.titlerow h1').waitFor();
 });
 
@@ -196,8 +203,10 @@ await step('collection across documents', async () => {
   await page.getByRole('dialog').getByLabel('Name').fill('Steuer 2025');
   await page.getByRole('button', { name: 'Create collection' }).click();
   await toast('Added 2 documents to Steuer 2025');
-  await page.locator('nav.rail a.coll', { hasText: 'Steuer 2025' }).locator('.cnt', { hasText: '2' }).waitFor();
-  await page.locator('nav.rail a.coll', { hasText: 'Steuer 2025' }).click();
+  await page.goto(BASE);
+  const collection = page.locator('table.plain tbody tr', { hasText: 'Steuer 2025' });
+  await collection.locator('td').nth(3).filter({ hasText: '2' }).waitFor();
+  await collection.getByRole('button', { name: 'Steuer 2025' }).click();
   await page.waitForURL('**/c/**');
   await row('Handbuch.pdf').waitFor();
   await row('Quartalsbericht.pdf').waitFor();
@@ -232,7 +241,7 @@ await step('search by tag', async () => {
   await page.locator('.total', { hasText: /^\s*1 document\s*$/ }).waitFor();
   await page.locator('.results').getByRole('button', { name: 'Handbuch.pdf' }).waitFor();
   if ((await page.locator('.results li').count()) !== 1) throw new Error('tag filter returned more than one document');
-  await page.goto(BASE + '/');
+  await homeSpace();
   await row('Handbuch.pdf').waitFor();
 });
 
@@ -336,8 +345,28 @@ await step('search page', async () => {
   await page.waitForURL('**/search?**');
 });
 
+await step('start page: search and collections', async () => {
+  await page.goto(BASE);
+  const box = page.locator('.search').getByRole('combobox', { name: 'Search names and contents' });
+  await box.fill('Umsatz');
+  await page.locator('.search').getByRole('option', { name: /Show/ }).waitFor();
+  await box.press('Control+Enter');
+  await page.waitForURL('**/search?**');
+  await page.goto(BASE);
+  await page.locator('table.plain tbody tr', { hasText: 'Steuer 2025' }).waitFor();
+  await page.getByRole('button', { name: 'Create collection' }).waitFor();
+  await page.getByLabel('Find a space').fill('no such space');
+  await page.locator('nav.rail .none').waitFor();
+  await page.getByLabel('Find a space').fill('');
+  await page.locator('nav.rail .row-node.top').first().waitFor();
+  await page.locator('body').click();
+  await page.keyboard.press('Control+k');
+  await page.locator('.search input:focus').waitFor();
+  if (await page.locator('.palette').count()) throw new Error('Ctrl+K opened the palette over the start page');
+});
+
 await step('move via dialog', async () => {
-  await page.goto(BASE + '/');
+  await homeSpace();
   await row('Quartalsbericht.pdf').click();
   await page.getByRole('button', { name: 'Move', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Rechnungen' }).click();
@@ -365,7 +394,7 @@ await step('original place', async () => {
 });
 
 await step('delete and restore', async () => {
-  await page.goto(BASE + '/');
+  await homeSpace();
   await row('Quartalsbericht.pdf').click();
   await page.getByRole('button', { name: 'Delete' }).click();
   await page.getByRole('button', { name: 'Move to trash' }).click();
@@ -388,7 +417,7 @@ await step('access key', async () => {
 await step('prefer browser pdf viewer', async () => {
   await page.getByRole('radio', { name: /Browser’s built-in viewer/ }).check();
   await toast('browser’s own viewer');
-  await page.goto(BASE + '/');
+  await homeSpace();
   await row('Handbuch.pdf').click();
   const frame = page.locator('aside.peek iframe.native');
   await frame.waitFor();
@@ -413,9 +442,9 @@ await step('prefer browser pdf viewer', async () => {
 
 await step('teams and team space', async () => {
   await page.getByRole('link', { name: 'Teams' }).click();
-  await page.getByPlaceholder('New team name').fill('Buchhaltung');
-  await page.getByRole('button', { name: 'Create', exact: true }).click();
-  await page.getByRole('heading', { name: 'Buchhaltung' }).waitFor();
+  await page.getByLabel('Name', { exact: true }).fill('Buchhaltung');
+  await page.getByRole('button', { name: 'Create team' }).click();
+  await page.getByRole('button', { name: 'Buchhaltung' }).waitFor();
   await page.getByRole('link', { name: 'Spaces' }).click();
   await page.getByLabel('Name', { exact: true }).fill('Belege');
   await page.getByLabel('Belongs to').selectOption({ label: 'Team Buchhaltung' });
@@ -425,7 +454,7 @@ await step('teams and team space', async () => {
 });
 
 await step('embedded text is named as such', async () => {
-  await page.goto(BASE + '/');
+  await homeSpace();
   await row('Handbuch.pdf').locator('td').nth(2).click();
   await page.locator('aside.peek').getByText('embedded directly in the file').waitFor();
 });
@@ -487,7 +516,7 @@ await step('server backup', async () => {
 });
 
 await step('columns customization', async () => {
-  await page.goto(BASE + '/');
+  await homeSpace();
   await page.getByRole('button', { name: 'Columns' }).click();
   await page.locator('.menu label', { hasText: 'SHA-256' }).locator('input').check();
   await page.getByRole('button', { name: 'Done' }).click();
@@ -498,7 +527,7 @@ await step('columns customization', async () => {
 
 await step('mobile layout', async () => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(BASE + '/');
+  await homeSpace();
   await row('notes.txt').waitFor();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
   if (overflow) throw new Error('horizontal overflow on mobile');
@@ -508,7 +537,7 @@ await step('mobile layout', async () => {
 });
 
 await step('mobile viewer', async () => {
-  await page.goto(BASE + '/');
+  await homeSpace();
   await row('Handbuch.pdf').locator('button.link').click();
   await page.waitForURL('**/view/**');
   await page.locator('.viewer .stage .pg canvas').first().waitFor();
@@ -519,7 +548,7 @@ await step('mobile viewer', async () => {
 await step('dark mode', async () => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ colorScheme: 'dark' });
-  await page.goto(BASE + '/');
+  await homeSpace();
   await row('Handbuch.pdf').click();
   await page.locator('aside.peek .pg canvas').first().waitFor();
 });
@@ -580,7 +609,7 @@ await step('large folder renders only visible rows', async () => {
 });
 
 await step('revisit renders from cache', async () => {
-  await page.goto(BASE + '/');
+  await homeSpace();
   await row('Handbuch.pdf').waitFor();
   const folderId = new URL(page.url()).pathname.split('/')[2];
   await row('Handbuch.pdf').locator('button.link').click();
@@ -1096,7 +1125,7 @@ await step('text editor: one editor at a time, live hand-over', async () => {
   await p2.goto(`${BASE}/view/${up.file.link_id}`);
   await p2.locator('.editor .note', { hasText: 'Ada Admin is editing' }).waitFor();
   // admin leaves: the lease is released, mia can edit at once
-  await page.goto(BASE + '/');
+  await homeSpace();
   await p2.locator('.editor .bar .state', { hasText: 'Saved' }).waitFor();
   await p2.locator('.toast', { hasText: 'You can edit this document now' }).first().waitFor();
   // a version arrives meanwhile from another channel (e.g. WebDAV): warned, last save wins

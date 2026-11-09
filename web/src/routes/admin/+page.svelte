@@ -274,7 +274,7 @@
                 <td>{t.count}</td>
                 <td class="actions">
                   <button class="small" onclick={() => renameTag(t)}>{tx('common_rename')}</button>
-                  <button class="small" onclick={() => { mergeFrom = t; mergeInto = ''; }} disabled={tags.length < 2}>{tx('admin_merge_into')}</button>
+                  <button class="small" onclick={() => { mergeFrom = t; mergeInto = ''; }} disabled={tags.length < 2}>{tx('admin_merge')}</button>
                   <button class="small ghost" onclick={() => deleteTag(t)}>{tx('common_delete')}</button>
                 </td>
               </tr>

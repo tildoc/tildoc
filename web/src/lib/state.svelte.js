@@ -6,7 +6,7 @@ import { setLocale, matchLocale, SOURCE_LOCALE } from './i18n/index.js';
 import { loaders, availableLocales } from './i18n/locales.js';
 
 export const session = $state({ user: null, ready: false, spaces: [], info: null, teams: [], collections: [], tags: [], office: { extensions: [], editable: [], create: [] } });
-export const ui = $state({ toasts: [], uploads: [], sidebarOpen: false, treeVersion: 0, palette: false, returnTo: null, currentSpace: null });
+export const ui = $state({ toasts: [], uploads: [], sidebarOpen: false, treeVersion: 0, searchFocus: 0, palette: false, returnTo: null, currentSpace: null });
 
 setUnauthorizedHandler(() => {
   session.user = null;
