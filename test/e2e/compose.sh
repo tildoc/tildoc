@@ -175,4 +175,25 @@ curl -skI "$B/" | grep -qi "content-security-policy: frame-src 'self'" || fail "
 CODE=$(curl -sk -o /dev/null -w '%{http_code}' --resolve "office.localhost:$HTTPS:127.0.0.1" "https://office.localhost:$HTTPS/")
 [ "$CODE" = 502 ] || fail "office host without the profile returned $CODE, not 502"
 
+step "client certificates: required once a CA is provided"
+CA="$WORK/client-ca"; mkdir -p "$CA"
+openssl req -x509 -newkey rsa:2048 -sha256 -days 2 -nodes -keyout "$WORK/ca.key" -out "$CA/ca.pem" -subj /CN=tildoc-test-ca 2>/dev/null
+openssl req -newkey rsa:2048 -nodes -keyout "$WORK/client.key" -out "$WORK/client.csr" -subj /CN=tester 2>/dev/null
+openssl x509 -req -in "$WORK/client.csr" -CA "$CA/ca.pem" -CAkey "$WORK/ca.key" -CAserial "$WORK/ca.srl" -CAcreateserial -days 2 -out "$WORK/client.pem" 2>/dev/null
+openssl req -x509 -newkey rsa:2048 -sha256 -days 2 -nodes -keyout "$WORK/other.key" -out "$WORK/other.pem" -subj /CN=stranger 2>/dev/null
+chmod -R a+rX "$CA"
+printf 'TILDOC_CLIENT_CA_DIR=%s\nTILDOC_CLIENT_CERT_S3=on\n' "$CA" >>"$ENVF"
+"${DC[@]}" up -d --no-deps --force-recreate nginx >/dev/null || fail "recreate nginx with a CA"
+MINE=(--cert "$WORK/client.pem" --key "$WORK/client.key")
+for i in $(seq 1 60); do curl -skf "${MINE[@]}" "$B/api/v1/health" 2>/dev/null | grep -q ok && break; sleep 0.5; done
+code() { curl -sk -o /dev/null -w '%{http_code}' "$@"; }
+OFF=(--resolve "office.localhost:$HTTPS:127.0.0.1" "https://office.localhost:$HTTPS/")
+[ "$(code "$B/api/v1/health")" = 400 ] || fail "API without a certificate"
+[ "$(code "${MINE[@]}" "$B/api/v1/health")" = 200 ] || fail "API with a certificate"
+[ "$(code --cert "$WORK/other.pem" --key "$WORK/other.key" "$B/api/v1/health")" = 400 ] || fail "API with a foreign certificate"
+[ "$(code "${OFF[@]}")" = 400 ] || fail "office host without a certificate"
+[ "$(code "${MINE[@]}" "${OFF[@]}")" = 502 ] || fail "office host with a certificate"
+[ "$(code "https://localhost:$S3P/")" = 400 ] || fail "S3 without a certificate"
+[ "$(code "${MINE[@]}" "https://localhost:$S3P/")" != 400 ] || fail "S3 with a certificate"
+
 printf '\n\033[1;32mCOMPOSE E2E PASSED\033[0m\n'

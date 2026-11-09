@@ -14,3 +14,4 @@ test/ui/screenshots
 deploy/.env
 deploy/nginx/certs
 web/static/vendor
+deploy/client-ca

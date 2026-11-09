@@ -13,3 +13,28 @@ if [ ! -s "$dir/fullchain.pem" ] || [ ! -s "$dir/privkey.pem" ]; then
     -subj "/CN=$name" -addext "subjectAltName=DNS:$name,DNS:${TILDOC_OFFICE_SERVER_NAME:-office.localhost},DNS:localhost,IP:127.0.0.1" 2>/dev/null
   chmod 600 "$dir/privkey.pem"
 fi
+
+# Client certificates: required as soon as a CA is provided, see
+# docs/client-certificates.md. A directory with other files but no ca.pem is a
+# mistake: stop rather than start without the gate.
+ca=/etc/nginx/client-ca
+inc=/etc/nginx/conf.d/client-cert.inc
+inc_s3=/etc/nginx/conf.d/client-cert-s3.inc
+: >"$inc"
+: >"$inc_s3"
+if [ -s "$ca/ca.pem" ]; then
+  {
+    echo "ssl_client_certificate $ca/ca.pem;"
+    if [ -s "$ca/crl.pem" ]; then echo "ssl_crl $ca/crl.pem;"; fi
+    echo "ssl_verify_client on;"
+    echo "ssl_verify_depth 2;"
+  } >"$inc"
+  echo "tildoc: client certificates are required"
+  if [ "${TILDOC_CLIENT_CERT_S3:-off}" = on ]; then
+    cp "$inc" "$inc_s3"
+    echo "tildoc: client certificates are required on the S3 port too"
+  fi
+elif [ -n "$(ls -A "$ca" 2>/dev/null | grep -v '^\.gitkeep$' || true)" ] || [ "${TILDOC_CLIENT_CERT_S3:-off}" = on ]; then
+  echo "tildoc: client certificates are configured, but $ca/ca.pem is missing or empty" >&2
+  exit 1
+fi

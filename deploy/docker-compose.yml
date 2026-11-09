@@ -80,8 +80,10 @@ services:
       TILDOC_OFFICE_SERVER_NAME: ${TILDOC_OFFICE_SERVER_NAME:-office.localhost}
       TILDOC_OFFICE_URL: ${TILDOC_OFFICE_URL:-}
       TILDOC_OFFICE_UPSTREAM: ${TILDOC_OFFICE_UPSTREAM:-onlyoffice:80}
+      TILDOC_CLIENT_CERT_S3: ${TILDOC_CLIENT_CERT_S3:-off}
     volumes:
       - certs:/etc/nginx/certs
+      - ${TILDOC_CLIENT_CA_DIR:-./client-ca}:/etc/nginx/client-ca:ro # see docs/client-certificates.md
     ports:
       - "${TILDOC_HTTPS_PORT:-8443}:443"
       - "${TILDOC_S3_PORT:-9443}:9443"
