@@ -136,12 +136,6 @@ func TestManifestKinds(t *testing.T) {
 	if err := validateManifest(validManifest(), true); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("a space bundle is no server backup: %v", err)
 	}
-	c := validManifest()
-	c.Kind, c.Spaces = "collection", nil
-	c.Collections = []MCollection{{ID: bID1, Name: "c"}}
-	if err := validateManifest(c, false); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // tarOf builds an archive of name, content pairs.

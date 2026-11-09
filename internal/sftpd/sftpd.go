@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -18,7 +19,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -111,17 +111,19 @@ func limitKeys(meta ssh.ConnMetadata) []string {
 func (s *Server) allowed(meta ssh.ConnMetadata) bool { return s.Limiter.Allowed(limitKeys(meta)...) }
 
 func perms(p *core.Principal) *ssh.Permissions {
+	limit, _ := json.Marshal(p.Limit) // plain numbers and strings, can't fail
 	return &ssh.Permissions{Extensions: map[string]string{
-		"user_id": p.UserID, "username": p.Username, "via": p.Via, "key_id": p.KeyID,
-		"scope": p.ScopeSpaceID, "read_only": strconv.FormatBool(p.ReadOnly),
+		"user_id": p.UserID, "username": p.Username, "via": p.Via, "key_id": p.KeyID, "limit": string(limit),
 	}}
 }
 
 func principalFrom(pm *ssh.Permissions) *core.Principal {
 	e := pm.Extensions
-	ro, _ := strconv.ParseBool(e["read_only"])
-	return &core.Principal{UserID: e["user_id"], Username: e["username"], Via: e["via"], KeyID: e["key_id"],
-		ScopeSpaceID: e["scope"], ReadOnly: ro}
+	var limit *core.KeyLimit
+	if err := json.Unmarshal([]byte(e["limit"]), &limit); err != nil {
+		limit = &core.KeyLimit{} // never more than was granted
+	}
+	return &core.Principal{UserID: e["user_id"], Username: e["username"], Via: e["via"], KeyID: e["key_id"], Limit: limit}
 }
 
 // Serve accepts connections until the listener is closed.

@@ -119,7 +119,7 @@ func (s *Service) createKey(ctx context.Context, p *Principal, label string, per
 // lost; it has no effect until the user holds it again.
 func (s *Service) checkKeyPerms(ctx context.Context, p *Principal, perms, spaces, kept []string) error {
 	var onSpace []string
-	allInst := InstCap(^uint16(0)).Names()
+	allInst := grantableInst.Names()
 	for _, x := range perms {
 		switch {
 		case !slices.Contains(allInst, x):
@@ -241,10 +241,10 @@ func (s *Service) RevokeAPIKey(ctx context.Context, p *Principal, id string) err
 // DropIn stores an upload through a Drop-In key: always a new file. The key
 // needs nothing else, in particular no right to see what is there.
 func (s *Service) DropIn(ctx context.Context, p *Principal, name string, r io.Reader) error {
-	if p == nil || p.Via != "apikey" || len(p.KeySpaces) != 1 || p.KeyCaps != CapDropIn {
+	if p == nil || p.Via != "apikey" || p.Limit == nil || len(p.Limit.Spaces) != 1 || p.Limit.Caps != CapDropIn {
 		return errf(ErrForbidden, "this needs a Drop-In key")
 	}
-	spaceID := p.KeySpaces[0]
+	spaceID := p.Limit.Spaces[0]
 	caps, err := s.spaceCaps(ctx, s.DB, p, spaceID)
 	if err != nil {
 		return err
@@ -287,14 +287,15 @@ func (s *Service) APIKeyPrincipal(ctx context.Context, token string) (*Principal
 	}
 	p := &Principal{Via: "apikey", KeyID: id}
 	var hash []byte
-	var perms, held []string
+	var perms, held, spaces []string
+	var allSpaces bool
 	err := s.DB.QueryRow(ctx, `SELECT k.secret_hash, u.id::text, u.username,
 		ARRAY(SELECT permission FROM api_key_permissions WHERE key_id = k.id),
 		ARRAY(SELECT space_id::text FROM api_key_spaces WHERE key_id = k.id),
 		(SELECT folder_id::text FROM api_key_spaces WHERE key_id = k.id AND folder_id IS NOT NULL LIMIT 1), k.all_spaces, instance_permissions(u.id)
 		FROM api_keys k JOIN users u ON u.id = k.user_id
 		WHERE k.id = $1 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now()) AND u.status = 'active'`, id).
-		Scan(&hash, &p.UserID, &p.Username, &perms, &p.KeySpaces, &p.KeyFolder, &p.KeyAllSpaces, &held)
+		Scan(&hash, &p.UserID, &p.Username, &perms, &spaces, &p.KeyFolder, &allSpaces, &held)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errf(ErrUnauthorized, "invalid API key")
 	}
@@ -304,7 +305,7 @@ func (s *Service) APIKeyPrincipal(ctx context.Context, token string) (*Principal
 	if subtle.ConstantTimeCompare(hash, tokenHash(secret)) != 1 {
 		return nil, errf(ErrUnauthorized, "invalid API key")
 	}
-	p.KeyCaps = capsFromNames(perms)
+	p.Limit = &KeyLimit{Caps: capsFromNames(perms), AllSpaces: allSpaces, Spaces: spaces}
 	p.Inst = instFromNames(perms) & instFromNames(held)                                                                                                   // what is ticked, and only while the user holds it
 	s.DB.Exec(ctx, `UPDATE api_keys SET last_used_at = now() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')`, id) //nolint:errcheck // only a usage hint
 	return p, nil

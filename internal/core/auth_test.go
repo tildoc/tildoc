@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"slices"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -88,7 +89,7 @@ func TestSetupAndUsers(t *testing.T) {
 
 	// personal space created automatically
 	spaces := ck(svc.ListSpaces(ctx, alp))
-	if len(spaces) != 1 || spaces[0].Slug != "alice" || spaces[0].Perm != core.PermManage {
+	if len(spaces) != 1 || spaces[0].Slug != "alice" || !slices.Contains(spaces[0].Caps, "manage") {
 		t.Fatalf("spaces: %+v", spaces)
 	}
 
@@ -153,8 +154,8 @@ func TestAccessKeysAndSSH(t *testing.T) {
 	rk, rsec := ck2(svc.CreateAccessKey(ctx, alp, "ro", home.ID, true, nil))
 	_, rp := ck2(svc.AccessKeySecret(ctx, rk.ID))
 	sp := ck(svc.GetSpace(ctx, rp, home.ID))
-	if sp.Perm != core.PermRead {
-		t.Fatalf("scoped perm: %v", sp.Perm)
+	if slices.Contains(sp.Caps, "write") || !slices.Contains(sp.Caps, "view") {
+		t.Fatalf("scoped caps: %v", sp.Caps)
 	}
 	_ = rsec
 
@@ -209,7 +210,7 @@ func TestTeamsAndSpaces(t *testing.T) {
 	wantKind(t, err, core.ErrConflict)
 
 	ts := ck(svc.CreateSpace(ctx, alp, "finance", "Finance Docs", team.ID))
-	if ts.OwnerTeamID == nil || ts.Perm != core.PermManage {
+	if ts.OwnerTeamID == nil || !slices.Contains(ts.Caps, "manage") {
 		t.Fatalf("team space: %+v", ts)
 	}
 	// bob not a member: not visible
@@ -222,12 +223,12 @@ func TestTeamsAndSpaces(t *testing.T) {
 	if err := svc.SetMember(ctx, alp, team.ID, carol.ID, "member"); err != nil {
 		t.Fatal(err)
 	}
-	if sp := ck(svc.GetSpace(ctx, bp, "finance")); sp.Perm != core.PermWrite {
-		t.Fatalf("bob perm %v", sp.Perm)
+	if sp := ck(svc.GetSpace(ctx, bp, "finance")); !slices.Contains(sp.Caps, "write") || slices.Contains(sp.Caps, "manage") {
+		t.Fatalf("bob caps %v", sp.Caps)
 	}
 	ck(svc.SetGrant(ctx, alp, ts.ID, "", team.ID, "viewer"))
-	if sp := ck(svc.GetSpace(ctx, cp, ts.ID)); sp.Perm != core.PermRead {
-		t.Fatalf("carol perm %v", sp.Perm)
+	if sp := ck(svc.GetSpace(ctx, cp, ts.ID)); slices.Contains(sp.Caps, "write") {
+		t.Fatalf("carol caps %v", sp.Caps)
 	}
 	// member cannot manage members or create team spaces
 	wantKind(t, svc.SetMember(ctx, bp, team.ID, carol.ID, "manager"), core.ErrForbidden)

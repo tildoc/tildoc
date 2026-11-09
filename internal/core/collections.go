@@ -22,7 +22,8 @@ type Collection struct {
 	TagID       *string   `json:"tag_id"`
 	TagName     string    `json:"tag_name,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
-	Count       int       `json:"count"` // visible live documents
+	Exportable  int       `json:"exportable"` // of Count: those the caller may get as a ZIP
+	Count       int       `json:"count"`      // visible live documents
 	CanEdit     bool      `json:"can_edit"`
 	CanManage   bool      `json:"can_manage"`
 }
@@ -76,7 +77,7 @@ func scanCollection(row pgx.Row, p *Principal) (*Collection, int, error) {
 		return nil, 0, err
 	}
 	lvl := collectionLevel(role)
-	if p.ReadOnly && lvl > collView {
+	if p.readOnly() && lvl > collView {
 		lvl = collView
 	}
 	c.CanEdit, c.CanManage = lvl >= collEdit, lvl >= collManage
@@ -118,7 +119,7 @@ func (s *Service) ListCollections(ctx context.Context, p *Principal) ([]Collecti
 	if p == nil || p.UserID == "" {
 		return nil, ErrUnauthorized
 	}
-	spaces, err := s.readableSpaceIDs(ctx, p)
+	spaces, exportable, err := s.readableAndExportable(ctx, p)
 	if err != nil {
 		return nil, err
 	}
@@ -146,6 +147,9 @@ func (s *Service) ListCollections(ctx context.Context, p *Principal) ([]Collecti
 		if out[i].Count, err = s.visibleCount(ctx, out[i].ID, spaces); err != nil {
 			return nil, err
 		}
+		if out[i].Exportable, err = s.visibleCount(ctx, out[i].ID, exportable); err != nil {
+			return nil, err
+		}
 	}
 	if out == nil {
 		out = []Collection{}
@@ -159,11 +163,14 @@ func (s *Service) GetCollection(ctx context.Context, p *Principal, id string) (*
 	if err != nil {
 		return nil, err
 	}
-	spaces, err := s.readableSpaceIDs(ctx, p)
+	spaces, exportable, err := s.readableAndExportable(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	c.Count, err = s.visibleCount(ctx, c.ID, spaces)
+	if c.Count, err = s.visibleCount(ctx, c.ID, spaces); err != nil {
+		return nil, err
+	}
+	c.Exportable, err = s.visibleCount(ctx, c.ID, exportable)
 	return c, err
 }
 
@@ -191,7 +198,7 @@ func (s *Service) CreateCollection(ctx context.Context, p *Principal, name, team
 	if err := requireLoginOrKey(p); err != nil {
 		return nil, err
 	}
-	if p.Via == "apikey" && !p.KeyCaps.Has(CapTag) {
+	if p.Via == "apikey" && p.Limit != nil && !p.Limit.Caps.Has(CapTag) {
 		return nil, errf(ErrForbidden, "this API key does not have the permission")
 	}
 	name, err := normalizeCollectionName(name)

@@ -404,7 +404,7 @@ func (s *Service) CreateAccessKey(ctx context.Context, p *Principal, label, spac
 	}
 	var space *string
 	if spaceID != "" {
-		if err := s.requirePerm(ctx, s.DB, p, spaceID, PermRead); err != nil {
+		if err := s.requireCap(ctx, s.DB, p, spaceID, CapView); err != nil {
 			return nil, "", err
 		}
 		space = &spaceID
@@ -463,19 +463,26 @@ func (s *Service) AccessKeySecret(ctx context.Context, keyID string) (string, *P
 	var enc []byte
 	var space *string
 	p := &Principal{Via: "accesskey", KeyID: keyID}
+	var readOnly bool
 	err := s.DB.QueryRow(ctx, `
 		SELECT k.secret_enc, k.space_id::text, k.read_only, u.id::text, u.username
 		FROM access_keys k JOIN users u ON u.id = k.user_id
 		WHERE k.id=$1 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now()) AND u.status = 'active'`, keyID).
-		Scan(&enc, &space, &p.ReadOnly, &p.UserID, &p.Username)
+		Scan(&enc, &space, &readOnly, &p.UserID, &p.Username)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil, errf(ErrUnauthorized, "unknown access key")
 	}
 	if err != nil {
 		return "", nil, err
 	}
-	if space != nil {
-		p.ScopeSpaceID = *space
+	if readOnly || space != nil {
+		p.Limit = &KeyLimit{Caps: capAll, AllSpaces: true}
+		if readOnly {
+			p.Limit.Caps = capRead
+		}
+		if space != nil {
+			p.Limit.AllSpaces, p.Limit.Spaces = false, []string{*space}
+		}
 	}
 	secret, err := s.openSecret(enc, keyID)
 	if err != nil {

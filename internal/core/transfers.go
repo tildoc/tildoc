@@ -40,7 +40,7 @@ func (s *Service) CreateTransfer(ctx context.Context, p *Principal, kind string,
 	if err := requireLoginOrKey(p); err != nil {
 		return nil, err
 	}
-	if p.ReadOnly {
+	if p.readOnly() {
 		return nil, errf(ErrForbidden, "read-only access")
 	}
 	// the worker runs it as the user, so what the key may do is decided here

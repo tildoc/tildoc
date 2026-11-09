@@ -117,10 +117,9 @@ CREATE TABLE permissions (
 );
 INSERT INTO permissions(name, scope)
 SELECT n, 'space' FROM unnest(ARRAY['view', 'download', 'export', 'write', 'add', 'tag', 'move', 'delete', 'purge', 'manage', 'transfer', 'drop_in',
-    'share.space.people', 'share.space.login_link', 'share.space.public_link', 'share.space.drop_link',
-    'share.file.people', 'share.file.login_link', 'share.file.public_link']) n
+    'share.people', 'share.links', 'share.drop']) n
 UNION ALL
-SELECT n, 'instance' FROM unnest(ARRAY['users.manage', 'teams.manage', 'teams.create', 'roles.manage', 'spaces.create',
+SELECT n, 'instance' FROM unnest(ARRAY['administrator', 'users.manage', 'teams.manage', 'teams.create', 'roles.manage', 'spaces.create',
     'spaces.recover', 'tags.manage', 'backups.manage', 'settings.manage', 'audit.view', 'plugins.manage']) n;
 
 CREATE TABLE roles (
@@ -156,8 +155,7 @@ SELECT r.id, x.p FROM roles r JOIN (VALUES
     ('viewer', ARRAY['view', 'download', 'export']),
     ('editor', ARRAY['view', 'download', 'export', 'write', 'add', 'tag', 'drop_in']),
     ('manager', ARRAY['view', 'download', 'export', 'write', 'add', 'tag', 'drop_in', 'move', 'delete', 'purge', 'manage',
-        'share.space.people', 'share.space.login_link', 'share.space.public_link', 'share.space.drop_link',
-        'share.file.people', 'share.file.login_link', 'share.file.public_link']),
+        'share.people', 'share.links', 'share.drop']),
     ('user', ARRAY['spaces.create', 'teams.create'])
 ) AS v(slug, ps) ON v.slug = r.slug CROSS JOIN LATERAL unnest(v.ps) AS x(p);
 INSERT INTO role_permissions(role_id, permission)
@@ -232,17 +230,35 @@ CREATE FUNCTION space_permissions_held(sid uuid, uid uuid) RETURNS text[] LANGUA
     END
 $$;
 
+-- what a write policy leaves of a permission: the one place for this rule
+CREATE FUNCTION write_policy_allows(policy text, perm text) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
+    SELECT CASE WHEN perm IN ('write', 'move', 'delete', 'purge') THEN policy = 'open'
+                WHEN perm IN ('add', 'drop_in') THEN policy IN ('open', 'append_only')
+                WHEN perm = 'tag' THEN policy <> 'frozen'
+                ELSE true END
+$$;
+
 -- what can be done now: the space's settings take away what they switch off
+CREATE FUNCTION space_settings_allow(s spaces, held text[]) RETURNS text[] LANGUAGE sql STABLE AS $$
+    SELECT ARRAY(SELECT h FROM unnest(held) h WHERE write_policy_allows(s.write_policy, h) AND NOT (
+        (NOT s.allow_drop_in AND h = 'drop_in')
+        OR (NOT (s.allow_login_links OR s.allow_public_links) AND h = 'share.links')
+        OR (NOT s.allow_drop_links AND h = 'share.drop')))
+$$;
+
 CREATE FUNCTION space_permissions(sid uuid, uid uuid) RETURNS text[] LANGUAGE sql STABLE AS $$
-    SELECT ARRAY(SELECT h FROM spaces s, unnest(space_permissions_held(sid, uid)) h WHERE s.id = sid AND NOT (
-        (s.write_policy <> 'open' AND h IN ('write', 'move', 'delete', 'purge'))
-        OR (s.write_policy IN ('read_only', 'frozen') AND h IN ('add', 'drop_in'))
-        OR (s.write_policy = 'frozen' AND h = 'tag')
-        OR (NOT s.allow_drop_in AND h = 'drop_in')
-        OR (NOT s.allow_login_links AND h IN ('share.space.login_link', 'share.file.login_link'))
-        OR (NOT s.allow_public_links AND h IN ('share.space.public_link', 'share.file.public_link'))
-        OR (NOT s.allow_drop_links AND h = 'share.space.drop_link')
-        OR (NOT s.allow_file_shares AND h = 'share.file.people')))
+    SELECT space_settings_allow(s, space_permissions_held(sid, uid)) FROM spaces s WHERE s.id = sid
+$$;
+
+-- the spaces a user has any rights on: what listings start from, so that their
+-- cost doesn't grow with the number of spaces on the server
+CREATE FUNCTION spaces_of(uid uuid) RETURNS SETOF uuid LANGUAGE sql STABLE AS $$
+    SELECT id FROM spaces WHERE owner_user_id = uid
+    UNION
+    SELECT s.id FROM spaces s JOIN team_members m ON m.team_id = s.owner_team_id WHERE m.user_id = uid AND m.is_manager
+    UNION
+    SELECT space_id FROM grants WHERE space_id IS NOT NULL
+        AND (user_id = uid OR team_id IN (SELECT team_id FROM team_members WHERE user_id = uid))
 $$;
 
 CREATE FUNCTION instance_permissions(uid uuid) RETURNS text[] LANGUAGE sql STABLE AS $$
@@ -251,8 +267,8 @@ CREATE FUNCTION instance_permissions(uid uuid) RETURNS text[] LANGUAGE sql STABL
 $$;
 
 CREATE FUNCTION is_administrator(uid uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
-    SELECT EXISTS (SELECT 1 FROM grants g JOIN roles r ON r.id = g.role_id
-        WHERE g.user_id = uid AND g.space_id IS NULL AND g.document_id IS NULL AND r.slug = 'administrator')
+    SELECT EXISTS (SELECT 1 FROM grant_effective e
+        WHERE e.user_id = uid AND e.space_id IS NULL AND e.document_id IS NULL AND e.permission = 'administrator')
 $$;
 
 CREATE TABLE access_keys (
@@ -803,7 +819,7 @@ CREATE FUNCTION document_permissions(doc uuid, uid uuid) RETURNS text[] LANGUAGE
         SELECT e.permission FROM grant_effective e
         JOIN documents d ON d.id = e.document_id JOIN spaces s ON s.id = d.space_id
         WHERE e.document_id = doc AND s.allow_file_shares AND e.permission IN ('view', 'download', 'write')
-          AND NOT (s.write_policy <> 'open' AND e.permission = 'write') AND (
+          AND write_policy_allows(s.write_policy, e.permission) AND (
             e.user_id = uid OR e.team_id IN (SELECT team_id FROM team_members WHERE user_id = uid)))
 $$;
 
@@ -815,7 +831,7 @@ BEGIN
             IS NOT DISTINCT FROM (NEW.parent_id, NEW.name, NEW.document_id, NEW.deleted_at) THEN
         RETURN NEW;
     END IF;
-    IF EXISTS (SELECT 1 FROM spaces WHERE id = OLD.space_id AND write_policy <> 'open') THEN
+    IF EXISTS (SELECT 1 FROM spaces WHERE id = OLD.space_id AND NOT write_policy_allows(write_policy, 'write')) THEN
         RAISE EXCEPTION 'the write policy of this space does not allow this' USING ERRCODE = 'check_violation';
     END IF;
     RETURN COALESCE(NEW, OLD);
@@ -827,7 +843,7 @@ CREATE FUNCTION versions_write_policy() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE doc uuid := COALESCE(NEW.document_id, OLD.document_id);
 BEGIN
     IF (TG_OP = 'DELETE' OR NEW.version > 1) AND EXISTS (SELECT 1 FROM documents d JOIN spaces s ON s.id = d.space_id
-            WHERE d.id = doc AND s.write_policy <> 'open') THEN
+            WHERE d.id = doc AND NOT write_policy_allows(s.write_policy, 'write')) THEN
         RAISE EXCEPTION 'the write policy of this space does not allow this' USING ERRCODE = 'check_violation';
     END IF;
     RETURN COALESCE(NEW, OLD);

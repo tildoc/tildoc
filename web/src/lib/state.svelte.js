@@ -5,7 +5,7 @@ import { pluginLabels } from './pluginLabels.js';
 import { setLocale, matchLocale, SOURCE_LOCALE } from './i18n/index.js';
 import { loaders, availableLocales } from './i18n/locales.js';
 
-export const session = $state({ user: null, ready: false, spaces: [], info: null, teams: [], collections: [], tags: [], office: { extensions: [], editable: [], create: [] } });
+export const session = $state({ user: null, ready: false, spaces: [], sharedSpaces: [], info: null, teams: [], collections: [], tags: [], office: { extensions: [], editable: [], create: [] } });
 export const ui = $state({ toasts: [], uploads: [], sidebarOpen: false, treeVersion: 0, searchFocus: 0, palette: false, returnTo: null, currentSpace: null });
 
 setUnauthorizedHandler(() => {
@@ -42,6 +42,7 @@ export async function loadSession() {
   if (me.status === 'fulfilled') {
     session.user = me.value;
     session.spaces = spaces.status === 'fulfilled' ? spaces.value : [];
+    session.sharedSpaces = await get('/shared/spaces', nr).catch(() => []);
     session.collections = colls.status === 'fulfilled' ? colls.value : [];
     if (office.status === 'fulfilled') session.office = office.value;
     startEvents();
@@ -70,7 +71,7 @@ onEvent((ev) => {
 });
 
 export async function refreshSpaces() {
-  session.spaces = await get('/spaces');
+  [session.spaces, session.sharedSpaces] = await Promise.all([get('/spaces'), get('/shared/spaces').catch(() => [])]);
 }
 
 export async function refreshCollections() {

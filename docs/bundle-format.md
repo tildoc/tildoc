@@ -1,6 +1,6 @@
-# tildoc bundle format, version 6
+# tildoc bundle format, version 7
 
-A bundle moves spaces, collections or a whole server between tildoc
+A bundle moves a space or a whole server between tildoc
 instances. It is a POSIX tar stream (PAX headers); exports use the file
 extension `.tildoc`, server backups `.dtbackup`.
 
@@ -17,8 +17,8 @@ name, and treat the whole bundle as untrusted input.
 
 | Field | Content |
 |-------|---------|
-| `format`, `version` | `"tildoc-bundle"`, `6` |
-| `kind` | `space` (one space), `collection` (one collection, documents without folders), `server` (backup) |
+| `format`, `version` | `"tildoc-bundle"`, `7` |
+| `kind` | `space` (one space), `server` (backup) |
 | `created_at`, `instance` | time and UUID of the exporting instance |
 | `backup` | server backups: `{id, mode: full\|differential, base_id}` |
 | `settings` | server backups: instance id, backup retention |
@@ -26,8 +26,7 @@ name, and treat the whole bundle as untrusted input.
 | `users`, `identities`, `teams`, `team_links`, `roles`, `grants`, `share_links`, `api_keys`, `purge_log`, `audit_events`, `imports`, `access_keys`, `ssh_keys` | server backups only (passwords, link tokens and API keys only as hashes; access key secrets stay encrypted with the master key) |
 | `tags` | `{id, name, color, created_by, created_at}` |
 | `spaces` | `{id, slug, name, owner_user_id, owner_team_id, created_at, folders, documents}` |
-| `documents` | collection bundles: documents with one place each |
-| `collections` | `{id, name, owner_user_id, owner_team_id, tag_id, items: [{document_id, added_by, added_at}]}` |
+| `collections` | server backups only: `{id, name, owner_user_id, owner_team_id, tag_id, items: [{document_id, added_by, added_at}]}` |
 | `blobs` | `{sha256, md5, size, mime, created_at, included, processing, text_method}`; `included=false` = bytes not in this archive (differential backups) |
 | `derivatives` | `{source, kind: searchable_pdf\|image_only_pdf, derived, input, engine, meta, created_at}`; `input` makes the variant tree |
 
@@ -47,11 +46,14 @@ UUIDs (remapping); `tildoc restore` keeps them.
 
 ## What goes where
 
-| | Files export (ZIP) | Space/collection bundle | Server backup |
+A ZIP is always the latest version of each file. Importing a space bundle can leave out old versions and metadata (`latest_only`, `no_metadata`).
+
+| | ZIP | Space bundle (Export) | Server backup |
 |--|--|--|--|
 | Current files in the shown structure | yes | yes | yes |
 | All versions, places, original paths | – | yes | yes |
-| Tags, collections | – | yes (the exporter's collections) | yes (all) |
+| Tags | – | yes | yes |
+| Collections | – | – | yes |
 | Extracted text, plugin variants | – | yes | yes |
 | Trash | – | – | yes |
 | Users, teams, shares, keys | – | – | yes |

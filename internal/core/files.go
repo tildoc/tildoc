@@ -222,7 +222,7 @@ func (s *Service) GetFolder(ctx context.Context, p *Principal, id string) (*Fold
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requirePerm(ctx, s.DB, p, f.SpaceID, PermRead); err != nil {
+	if err := s.requireCap(ctx, s.DB, p, f.SpaceID, CapView); err != nil {
 		return nil, errf(ErrNotFound, "folder not found")
 	}
 	return f, nil
@@ -230,7 +230,7 @@ func (s *Service) GetFolder(ctx context.Context, p *Principal, id string) (*Fold
 
 // FolderByPath resolves a folder inside a space.
 func (s *Service) FolderByPath(ctx context.Context, p *Principal, spaceID string, segs []string) (*FolderInfo, error) {
-	if err := s.requirePerm(ctx, s.DB, p, spaceID, PermRead); err != nil {
+	if err := s.requireCap(ctx, s.DB, p, spaceID, CapView); err != nil {
 		return nil, err
 	}
 	id, n, err := resolveFolder(ctx, s.DB, spaceID, segs)
@@ -248,7 +248,7 @@ func (s *Service) FileByPath(ctx context.Context, p *Principal, spaceID string, 
 	if len(segs) == 0 {
 		return nil, errf(ErrIsFolder, "path is a folder")
 	}
-	if err := s.requirePerm(ctx, s.DB, p, spaceID, PermRead); err != nil {
+	if err := s.requireCap(ctx, s.DB, p, spaceID, CapView); err != nil {
 		return nil, err
 	}
 	return s.fileByPath(ctx, s.DB, spaceID, segs)
@@ -275,7 +275,7 @@ func (s *Service) GetFile(ctx context.Context, p *Principal, linkID string) (*Fi
 	if err := s.requireDocCap(ctx, s.DB, p, f.DocumentID, f.SpaceID, CapView); err != nil {
 		return nil, errf(ErrNotFound, "file not found")
 	}
-	if s.requirePerm(ctx, s.DB, p, f.SpaceID, PermRead) != nil { // shared as a single file: no folder path
+	if s.requireCap(ctx, s.DB, p, f.SpaceID, CapView) != nil { // shared as a single file: no folder path
 		f.FolderID, f.Path, f.OriginalPath = "", "/"+f.Name, ""
 	}
 	return f, nil
@@ -309,7 +309,7 @@ func (s *Service) ListFolder(ctx context.Context, p *Principal, folderID string)
 
 // ListFolderTree returns all folders of a space (for tree views / pickers).
 func (s *Service) ListFolderTree(ctx context.Context, p *Principal, spaceID string) ([]FolderInfo, error) {
-	if err := s.requirePerm(ctx, s.DB, p, spaceID, PermRead); err != nil {
+	if err := s.requireCap(ctx, s.DB, p, spaceID, CapView); err != nil {
 		return nil, err
 	}
 	rows, err := s.DB.Query(ctx, `
@@ -548,7 +548,7 @@ func (s *Service) DeleteFolder(ctx context.Context, p *Principal, folderID strin
 	if f.ParentID == nil {
 		return errf(ErrInvalid, "cannot delete the root folder")
 	}
-	if err := s.requirePerm(ctx, s.DB, p, f.SpaceID, PermDelete); err != nil {
+	if err := s.requireCap(ctx, s.DB, p, f.SpaceID, CapDelete); err != nil {
 		return err
 	}
 	return s.tx(ctx, func(tx pgx.Tx) error {

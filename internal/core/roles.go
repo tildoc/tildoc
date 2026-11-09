@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,11 +28,17 @@ type PermissionCatalogue struct {
 	Space    []string `json:"space"`
 	File     []string `json:"file"` // what a grant on a single file can give
 	Instance []string `json:"instance"`
+	// Requires: what a permission is useless without.
+	Requires map[string]string `json:"requires"`
 }
 
 // Catalogue returns the permission catalogue.
 func Catalogue() PermissionCatalogue {
-	return PermissionCatalogue{Space: capAll.Names(), File: capFile.Names(), Instance: InstCap(^uint16(0)).Names()}
+	requires := map[string]string{}
+	for _, r := range capRequires {
+		requires[r.c.Names()[0]] = r.needs.Names()[0]
+	}
+	return PermissionCatalogue{Space: capAll.Names(), File: capFile.Names(), Instance: grantableInst.Names(), Requires: requires}
 }
 
 const roleSelect = `SELECT r.id::text, r.slug, r.name, r.scope, r.built_in, r.created_at,
@@ -83,10 +90,13 @@ func roleByRefTx(ctx context.Context, q db.Querier, ref, scope string) (*Role, e
 	return r, nil
 }
 
+// grantableInst: administrator stays with the built-in role.
+const grantableInst = InstCap(^uint16(0)) &^ InstAdministrator
+
 func validRolePerms(scope string, perms []string) error {
 	known := capAll.Names()
 	if scope == "instance" {
-		known = InstCap(^uint16(0)).Names()
+		known = grantableInst.Names()
 	}
 	for _, x := range perms {
 		ok := false
@@ -95,6 +105,14 @@ func validRolePerms(scope string, perms []string) error {
 		}
 		if !ok {
 			return errf(ErrInvalid, "unknown permission %q", x)
+		}
+	}
+	if scope == "space" {
+		have := capsFromNames(perms)
+		for _, r := range capRequires {
+			if have.Has(r.c) && !have.Has(r.needs) {
+				return errf(ErrInvalid, "the permission %s needs %s", r.c.Names()[0], r.needs.Names()[0])
+			}
 		}
 	}
 	return nil
@@ -177,7 +195,7 @@ func (s *Service) UpdateRole(ctx context.Context, p *Principal, id string, name 
 		if err != nil {
 			return err
 		}
-		if r.Slug == "administrator" {
+		if slices.Contains(r.Permissions, "administrator") {
 			return errf(ErrInvalid, "the Administrator role cannot be changed")
 		}
 		if r.Scope == "instance" {

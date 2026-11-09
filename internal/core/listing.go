@@ -21,7 +21,7 @@ type KeyEntry struct {
 // "dir/" markers so clients can see them. Only keys > after that start with
 // prefix are returned.
 func (s *Service) ListKeys(ctx context.Context, p *Principal, spaceID, startFolder, prefix, after string, limit int) ([]KeyEntry, error) {
-	if err := s.requirePerm(ctx, s.DB, p, spaceID, PermRead); err != nil {
+	if err := s.requireCap(ctx, s.DB, p, spaceID, CapView); err != nil {
 		return nil, err
 	}
 	rows, err := s.DB.Query(ctx, `

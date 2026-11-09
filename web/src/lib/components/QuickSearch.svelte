@@ -1,6 +1,6 @@
 <script>
   import { tx } from '#lib/i18n/index.js';
-  // The Ctrl+K palette around the search box.
+  // The Ctrl+Enter palette around the search box.
   import SearchBox from './SearchBox.svelte';
 
   let { onclose } = $props();

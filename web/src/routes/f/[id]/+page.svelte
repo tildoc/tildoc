@@ -20,7 +20,6 @@
   import Confirm from '#lib/components/Confirm.svelte';
   import FolderPicker from '#lib/components/FolderPicker.svelte';
   import CollectionPicker from '#lib/components/CollectionPicker.svelte';
-  import ImportDialog from '#lib/components/ImportDialog.svelte';
   import { watchBusy, isBusy } from '#lib/poll.svelte.js';
   import { watchLive } from '#lib/events.svelte.js';
 
@@ -93,9 +92,13 @@
         ]
       : []
   );
-  let canWrite = $derived(data?.space?.perm >= 2);
+  let canWrite = $derived(!!data?.space?.caps?.includes('write'));
   let canAdd = $derived(!!data?.space?.caps?.includes('add'));
-  let canDelete = $derived(data?.space?.perm >= 3);
+  let canDelete = $derived(!!data?.space?.caps?.includes('delete'));
+  let selectionZip = $derived.by(() => {
+    const { link_ids, folder_ids } = splitKeys(selected);
+    return `/api/v1/folders/${folderId}/export?items=${[...link_ids, ...folder_ids].join(',')}`;
+  });
   let selRows = $derived(rows.filter((r) => selected.includes(r.key)));
   let single = $derived(selRows.length === 1 ? selRows[0] : null);
   let panelFile = $derived(peekOpen && single?.kind === 'file' ? single : null);
@@ -285,8 +288,7 @@
         {#if canShareAny(data.space.caps)}<button class="ghost" onclick={() => (dialog = { kind: 'share' })}><Icon name="link" size={16} /> {tx('common_share')}</button>{/if}
         {#if !selected.length}
           <span class="divider" aria-hidden="true"></span>
-          {#if data.space.caps?.includes('export')}<a class="btn ghost" href={`/api/v1/folders/${folderId}/export`} download title={tx('f_this_folder_with_all_subfolders_as')}><Icon name="download" size={16} /> {tx('f_export_as_zip')}</a>{/if}
-          {#if canAdd}<button class="ghost" onclick={() => (dialog = { kind: 'import' })} title={tx('f_import_a_zip_or_a_tildoc')}><Icon name="upload" size={16} /> {tx('f_import')}</button>{/if}
+          {#if data.space.caps?.includes('export')}<a class="btn ghost" href={`/api/v1/folders/${folderId}/export`} download title={tx('export_hint_zip')}><Icon name="download" size={16} /> {tx('c_zip')}</a>{/if}
         {/if}
         {#if selected.length}
           <span class="divider" aria-hidden="true"></span>
@@ -294,6 +296,7 @@
             <button class="ghost" onclick={() => open(single)}><Icon name="open" size={16} /> {tx('common_open')}</button>
             {#if data.space.caps?.includes('download')}<a class="btn ghost" href={`/api/v1/files/${single.link_id}/content`} download><Icon name="download" size={16} /> {tx('common_download')}</a>{/if}
           {/if}
+          {#if data.space.caps?.includes('export') && selected.length <= 200}<a class="btn ghost" href={selectionZip} download title={tx('export_hint_zip')}><Icon name="download" size={16} /> {tx('c_zip')}</a>{/if}
           {#if canWrite && single}<button class="ghost" onclick={() => (dialog = { kind: 'rename' })}><Icon name="edit" size={16} /> {tx('common_rename')}</button>{/if}
           {#if canWrite}<button class="ghost" onclick={() => (dialog = { kind: 'pick', mode: 'move' })}><Icon name="move" size={16} /> {tx('f_move')}</button>{/if}
           <button class="ghost" onclick={() => (dialog = { kind: 'pick', mode: 'copy' })}><Icon name="copy" size={16} /> {tx('common_copy')}</button>
@@ -335,10 +338,7 @@
   {/if}
 </div>
 
-{#if dialog?.kind === 'import'}
-  <ImportDialog folder={{ id: folderId, name: data.breadcrumbs.length === 1 ? data.space.name : data.folder.name }}
-    onclose={() => (dialog = null)} ondone={() => load(true)} />
-{:else if dialog?.kind === 'collect'}
+{#if dialog?.kind === 'collect'}
   <CollectionPicker count={selRows.filter((r) => r.kind === 'file').length} onpick={addToCollection} onclose={() => (dialog = null)} />
 {:else if dialog?.kind === 'mkdir'}
   <Prompt title={tx('f_new_folder')} confirm={tx('f_create')} onsubmit={mkdir} onclose={() => (dialog = null)} />
@@ -371,7 +371,8 @@
   .sep { color: var(--line); }
   .titlerow { display: flex; align-items: center; gap: 12px; }
   .titlerow h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .toolbar { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+  /* room for two rows: selecting a row adds buttons, and the list must not move under the pointer */
+  .toolbar { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; align-content: flex-start; min-height: 74px; margin-bottom: 10px; }
   .toolbar > .primary { margin-right: 4px; }
   .peekbtn { margin-left: auto; }
   .divider { width: 1px; align-self: stretch; background: var(--line); margin: 4px 6px; }

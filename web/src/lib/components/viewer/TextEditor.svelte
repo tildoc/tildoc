@@ -40,7 +40,7 @@
   let renewTimer = null, retryTimer = null;
   let alive = true;
 
-  const canWrite = () => (session.spaces.find((s) => s.id === doc.space_id)?.perm ?? 0) >= 2;
+  const canWrite = () => !!session.spaces.find((s) => s.id === doc.space_id)?.caps?.includes('write');
   const contentURL = (v) => `/api/v1/documents/${doc.id}/content?inline=1${v ? `&version=${v}` : ''}`;
 
   // fetch the current text; fatal decoding tells whether it is UTF-8

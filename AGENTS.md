@@ -126,9 +126,13 @@ When the user requests a programming task, **do not start coding immediately.**
   (`requireCap`, `requireDocCap`, `Principal.Can`; SQL `space_permissions()`,
   `document_permissions()`, `instance_permissions()`). The catalogue is the
   `permissions` table plus `capNames`/`instNames`; roles and grants are data.
-  Never compare role names. Permissions only add up (no deny). Instance
+  Never compare role names; an administrator holds the `administrator`
+  permission, which only the built-in role can have. What a permission requires
+  is in `capRequires`; write policy rules only in SQL `write_policy_allows`; keys
+  narrow rights through `Principal.Limit`. Listings start from `spaces_of()`. Permissions only add up (no deny). Instance
   permissions never give access to documents. Reading a file as a file needs
-  `download`; only the browser preview works with `view`.
+  `download`; only the browser preview works with `view`. `export` only counts
+  together with `download`.
 - **Sharing:** `grants` (space, document, instance), `share_links` (tokens only
   hashed and only in the URL fragment); a link never exceeds its creator's
   current rights. Everything anonymous goes through `ShareAccess` in
@@ -157,6 +161,9 @@ When the user requests a programming task, **do not start coding immediately.**
   that makes them. `audit_events` is append-only.
 - **Encryption:** instance-level only (`masterKeyVersion` prefix on secrets); no
   per-space keys, content-addressed blobs are shared across spaces.
+- **ZIP and Export:** a ZIP is always the latest version of each file. Export
+  (`.tildoc`) is for spaces only and carries everything; collections stay on
+  their server.
 - **Bundles** (`internal/core/bundle.go`, `import.go`, `backup.go`): format in
   `docs/bundle-format.md`; bump `BundleVersion` for incompatible changes and
   keep imports going through the normal ingest rules.

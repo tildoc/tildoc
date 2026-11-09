@@ -15,7 +15,7 @@
   onMount(() => {
     if (matchMedia('(pointer: fine)').matches) box?.focus(); // no keyboard popping up on phones
   });
-  // Ctrl+K on this page
+  // Ctrl+Enter on this page
   const seen = untrack(() => ui.searchFocus);
   $effect(() => {
     if (ui.searchFocus !== seen) box?.focus();
@@ -58,8 +58,7 @@
             <td>{c.count}</td>
             <td>{date(c.created_at)}</td>
             <td class="actions">
-              <a class="btn small ghost" href={`/api/v1/collections/${c.id}/export?format=zip`} download title={tx('c_the_documents_you_can_see_as')}>{tx('c_zip')}</a>
-              <a class="btn small ghost" href={`/api/v1/collections/${c.id}/export?format=bundle`} download title={tx('c_for_importing_into_a_tildoc_server')}>{tx('c_export')}</a>
+              {#if c.exportable > 0}<a class="btn small ghost" href={`/api/v1/collections/${c.id}/export?format=zip`} download title={c.exportable < c.count ? tx('c_zip_partial_hint', { exportable: c.exportable, total: c.count }) : tx('export_hint_zip')}>{c.exportable < c.count ? tx('c_zip_partial', { exportable: c.exportable, total: c.count }) : tx('c_zip')}</a>{/if}
               {#if c.can_manage}
                 <button class="small" onclick={() => (editing = c)}>{tx('c_edit')}</button>
                 <button class="small ghost" onclick={() => remove(c)}>{tx('common_delete')}</button>

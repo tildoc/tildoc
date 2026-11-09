@@ -61,7 +61,7 @@
   });
 
   const spaceSlug = (id) => session.spaces.find((s) => s.id === id)?.slug ?? '';
-  const canWrite = $derived((session.spaces.find((s) => s.id === doc.space_id)?.perm ?? 0) >= 2);
+  const canWrite = $derived(!!session.spaces.find((s) => s.id === doc.space_id)?.caps?.includes('write'));
   const canTag = $derived(!!session.spaces.find((s) => s.id === doc.space_id)?.caps?.includes('tag'));
 
   async function reprocess() {

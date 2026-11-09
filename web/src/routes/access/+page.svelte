@@ -6,7 +6,7 @@
   import { session, toast, errorToast } from '#lib/state.svelte.js';
   import { date } from '#lib/format.js';
   import GrantRows from '#lib/components/GrantRows.svelte';
-  import { permLabel, permHelp } from '#lib/perms.js';
+  import { permLabel, permHelp, togglePerm } from '#lib/perms.js';
 
   const can = (p) => session.user?.instance_permissions?.includes(p);
   let roles = $state([]), catalogue = $state({ space: [], instance: [] }), newRole = $state(''), newScope = $state('space');
@@ -16,7 +16,7 @@
   $effect(() => { loadRoles().catch(errorToast); });
   async function setRolePerm(r, p, on) {
     try {
-      await patch(`/roles/${r.id}`, { permissions: on ? [...r.permissions, p] : r.permissions.filter((x) => x !== p) });
+      await patch(`/roles/${r.id}`, { permissions: togglePerm(r.permissions, p, on, catalogue.requires ?? {}) });
     } catch (e) {
       errorToast(e);
     }
@@ -152,7 +152,7 @@
               <tr>
                 <td>{r.name}</td>
                 {#each catalogue[scope] ?? [] as p (p)}
-                  <td><input type="checkbox" aria-label={tx('access_permission_for_role', { permission: permLabel(p), role: r.name })} checked={r.permissions.includes(p)} disabled={r.slug === 'administrator'} onchange={(e) => setRolePerm(r, p, e.currentTarget.checked)} /></td>
+                  <td><input type="checkbox" aria-label={tx('access_permission_for_role', { permission: permLabel(p), role: r.name })} checked={r.permissions.includes(p)} disabled={r.permissions.includes('administrator')} onchange={(e) => setRolePerm(r, p, e.currentTarget.checked)} /></td>
                 {/each}
                 <td class="actions">{#if !r.built_in}<button class="small ghost" onclick={() => deleteRole(r)}>{tx('common_delete')}</button>{/if}</td>
               </tr>

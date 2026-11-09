@@ -589,7 +589,7 @@ func (s *Service) DeleteLink(ctx context.Context, p *Principal, linkID string) e
 	if err != nil {
 		return err
 	}
-	if err := s.requirePerm(ctx, s.DB, p, f.SpaceID, PermDelete); err != nil {
+	if err := s.requireCap(ctx, s.DB, p, f.SpaceID, CapDelete); err != nil {
 		return err
 	}
 	return s.tx(ctx, func(tx pgx.Tx) error {
@@ -609,7 +609,7 @@ func (s *Service) RestoreOriginal(ctx context.Context, p *Principal, linkIDs []s
 		if err != nil {
 			return out, err
 		}
-		if err := s.requirePerm(ctx, s.DB, p, f.SpaceID, PermWrite); err != nil {
+		if err := s.requireCap(ctx, s.DB, p, f.SpaceID, CapWrite); err != nil {
 			return out, err
 		}
 		if f.Path == f.OriginalPath {

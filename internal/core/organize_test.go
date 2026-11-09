@@ -36,7 +36,7 @@ func TestTags(t *testing.T) {
 		t.Fatalf("empty tag: %v", err)
 	}
 	ro := *f.alice
-	ro.ReadOnly = true
+	ro.Limit = &core.KeyLimit{Caps: core.CapView | core.CapDownload | core.CapExport, AllSpaces: true}
 	if _, err := f.svc.CreateTag(f.ctx, &ro, "nope", ""); err == nil {
 		t.Fatal("read-only key created a tag")
 	}

@@ -54,8 +54,8 @@ func TestGrantRowsAddUpAndCannotExceedTheGranter(t *testing.T) {
 	_ = carol
 	cp := session(t, f.svc, "carol", "carolpass")
 	// role plus individual permission
-	g := ck(f.svc.SetGrant(f.ctx, f.alice, f.home.ID, "bob", "", "viewer", "share.space.people"))
-	if g.Role != "viewer" || !slices.Equal(g.Permissions, []string{"share.space.people"}) {
+	g := ck(f.svc.SetGrant(f.ctx, f.alice, f.home.ID, "bob", "", "viewer", "share.people"))
+	if g.Role != "viewer" || !slices.Equal(g.Permissions, []string{"share.people"}) {
 		t.Fatalf("grant %+v", g)
 	}
 	// individual permissions only
@@ -297,7 +297,7 @@ func TestShareLinks(t *testing.T) {
 	wantKind(t, err, core.ErrNotFound)
 
 	// a reader can't make a link that gives more than they have
-	ck(f.svc.SetGrant(f.ctx, f.alice, f.home.ID, "bob", "", "restricted_viewer", "share.space.public_link"))
+	ck(f.svc.SetGrant(f.ctx, f.alice, f.home.ID, "bob", "", "restricted_viewer", "share.links"))
 	_, _, err = f.svc.CreateShareLink(f.ctx, f.bob, core.NewShareLink{SpaceID: f.home.ID, Kind: "public", Preset: "view"})
 	wantKind(t, err, core.ErrForbidden)
 
@@ -305,7 +305,7 @@ func TestShareLinks(t *testing.T) {
 	ck(f.svc.SetGrant(f.ctx, f.alice, f.home.ID, "bob", "", "viewer"))
 	_, err = f.svc.ListShareLinks(f.ctx, f.bob, f.home.ID, "")
 	wantKind(t, err, core.ErrForbidden)
-	ck(f.svc.SetGrant(f.ctx, f.alice, f.home.ID, "bob", "", "restricted_viewer", "share.space.public_link"))
+	ck(f.svc.SetGrant(f.ctx, f.alice, f.home.ID, "bob", "", "restricted_viewer", "share.links"))
 
 	// a link never outlives its creator's rights
 	bl, tb := ck2(f.svc.CreateShareLink(f.ctx, f.bob, core.NewShareLink{SpaceID: f.home.ID, Kind: "public", Preset: "restricted"}))

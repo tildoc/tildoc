@@ -1842,7 +1842,55 @@ Saved before this trial: `git stash list`, "Phase 45 UI corrections, before the 
   On hover they show the settings icon on their right side.
 - [x] 47.3 Both groups always get half of the available height
 - [x] 47.4 Search results: arrow keys move through the hits, Enter opens, coming back continues at the same hit
-- [ ] 47.5 Keyboard shortcut for the start page (suggested, to be decided)
+- [x] 47.5 Shortcuts: Ctrl+Enter opens the search and replaces Ctrl+K, also from text fields; Ctrl+Shift+Home start page; Ctrl+Shift+End search results list
+
+### Phase 48 — Export and ZIP cleaned up
+
+**Goal:** two things with fixed meanings. **ZIP** is always the latest version of each file, for use elsewhere. **Export** (`.tildoc`) always contains everything: all versions, variants and metadata, for moving into a tildoc. Collections offer ZIP only; their definition stays on the server.
+
+| Scope | ZIP | Export | Import |
+|---|---|---|---|
+| Single file | Download instead | – | – |
+| Selected files | new | – | – |
+| Folder | yes | – | – (API only) |
+| Space | yes | yes | Export as a new space |
+| Collection | yes | removed | removed |
+| Server | – | backup, separate | restore, separate |
+
+**Steps**
+
+- [x] 48.1 The same two names everywhere, "ZIP" and "Export", with one explanation each; shown only when allowed.
+- [x] 48.2 `export` requires `download`, in the role editor and in the database (closes the custom-role gap).
+- [x] 48.3 ZIP of a collection: says how many of its documents are included when some are in spaces without `export`, never silently partial.
+- [x] 48.4 Remove the collection archive: export route format, `kind: collection`, its import path and UI.
+- [x] 48.5 Space exports no longer carry collections; server backups still do. Bump `BundleVersion`, update `docs/bundle-format.md`.
+- [x] 48.6 Import options, both on by default: "Old versions" and "Metadata" (tags, extracted text, variants, facts). Without them only the latest version arrives and the plugins process it again.
+- [x] 48.7 ZIP of selected files, up to 200 in one folder.
+- [x] 48.8 Tests; run only on the owner's command.
+
+**Breaks:** existing `.tildoc` files can no longer be imported (development mode: only the current format is imported).
+
+**Decided:** collections are removed from space exports too; Import and Export buttons exist only on the Spaces overview; importing into a folder stays in the API.
+
+### Phase 49 — Shared files show up in their space
+
+- [x] 49.1 "Shared with me" removed. A space the user can't open, but holds single files of, appears under Spaces and shows only those files, without folders
+- [x] 49.2 Kept out of `ListSpaces`: a separate list used only for the navigation, no rights on the space
+- [x] 49.3 The file share dialog says that people also see the name of the space
+
+### Phase 50 — Permissions model cleaned up
+
+**Goal:** every rule exists once. Basics stay: fixed catalogue, roles as sets, additive only, rights per space, ownership outside grants.
+
+- [x] 50.1 One check system: `requireCap` only, the `Perm` levels go.
+- [x] 50.2 The catalogue says what each permission requires (`export` -> `download` -> `view`); one rule applies it; roles can't be saved against it.
+- [x] 50.3 Write policy rules in one place, used by SQL rights, plugins and the trigger.
+- [x] 50.4 One key restriction ("at most these permissions, in these spaces") for all key types.
+- [x] 50.5 Sharing permissions: `share.people`, `share.links`, `share.drop`; space settings remain the switches. Removes finer role distinctions, decided by the owner.
+- [x] 50.6 A real `administrator` permission instead of comparing role names.
+- [x] 50.7 One query for all spaces a user has rights on, with those rights.
+
+**Breaks:** databases are recreated; API keys and custom roles with `share.*` permissions must be set up again.
 
 ## Open Topics
 

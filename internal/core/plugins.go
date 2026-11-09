@@ -261,10 +261,10 @@ const noUser = "00000000-0000-0000-0000-000000000000"
 func pluginPrincipal(m PluginManifest) *Principal {
 	p := &Principal{Via: "plugin", Plugin: m.Name, Username: "plugin:" + m.Name, UserID: noUser}
 	if m.declares(ChangeTags) {
-		p.KeyCaps |= CapTag
+		p.PluginCaps |= CapTag
 	}
 	if m.declares(ChangeVersion) {
-		p.KeyCaps |= CapWrite | CapAdd
+		p.PluginCaps |= CapWrite | CapAdd
 	}
 	return p
 }

@@ -133,6 +133,14 @@ func (s *Server) sharedFiles(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, 200, files)
 }
 
+func (s *Server) sharedSpaces(w http.ResponseWriter, r *http.Request) error {
+	spaces, err := s.Svc.ListSharedSpaces(r.Context(), principal(r))
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, 200, spaces)
+}
+
 func (s *Server) listInstanceGrants(w http.ResponseWriter, r *http.Request) error {
 	g, err := s.Svc.ListInstanceGrants(r.Context(), principal(r))
 	if err != nil {

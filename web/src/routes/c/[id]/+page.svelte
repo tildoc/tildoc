@@ -144,8 +144,7 @@
           <button class="ghost" onclick={removeItems}><Icon name="close" size={16} /> {tx('c_remove_from_collection')}</button>
         {/if}
         <span class="spacer"></span>
-        <a class="btn ghost" href={`/api/v1/collections/${id}/export?format=zip`} download title={tx('c_the_documents_you_can_see_as')}><Icon name="download" size={16} /> {tx('c_zip')}</a>
-        <a class="btn ghost" href={`/api/v1/collections/${id}/export?format=bundle`} download title={tx('c_for_importing_into_a_tildoc_server')}><Icon name="download" size={16} /> {tx('c_export')}</a>
+        {#if c.exportable > 0}<a class="btn ghost" href={`/api/v1/collections/${id}/export?format=zip`} download title={c.exportable < c.count ? tx('c_zip_partial_hint', { exportable: c.exportable, total: c.count }) : tx('export_hint_zip')}><Icon name="download" size={16} /> {c.exportable < c.count ? tx('c_zip_partial', { exportable: c.exportable, total: c.count }) : tx('c_zip')}</a>{/if}
         {#if c.can_manage}
           <button class="ghost" onclick={() => (dialog = { kind: 'edit' })}><Icon name="edit" size={16} /> {tx('c_edit')}</button>
           <button class="ghost" onclick={() => (dialog = { kind: 'delete' })}><Icon name="trash" size={16} /> {tx('c_delete_collection')}</button>

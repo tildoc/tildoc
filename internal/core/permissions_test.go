@@ -77,7 +77,7 @@ func TestSpaceSharing(t *testing.T) {
 
 	// read-only access keys reduce capabilities
 	ro := *f.bob
-	ro.ReadOnly = true
+	ro.Limit = &core.KeyLimit{Caps: core.CapView | core.CapDownload | core.CapExport, AllSpaces: true}
 	if sp := spaceFor(t, f, &ro, f.home.ID); sp == nil || slices.Contains(sp.Caps, "write") || slices.Contains(sp.Caps, "share") {
 		t.Fatalf("read-only key caps: %+v", sp)
 	}
@@ -113,4 +113,34 @@ func TestSpaceSharing(t *testing.T) {
 		t.Fatal("carol lost access")
 	}
 	_ = carol
+}
+
+// A single shared file names its space in the navigation and gives nothing else.
+func TestSharedSpaces(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	doc := f.put(t, f.alice, f.home.ID, "/Akten/vertrag.txt", "Vertrag Zebrastreifen")
+	f.put(t, f.alice, f.home.ID, "/Akten/geheim.txt", "Geheim")
+	if got := ck(f.svc.ListSharedSpaces(f.ctx, f.bob)); len(got) != 0 {
+		t.Fatalf("before sharing: %+v", got)
+	}
+	ck(f.svc.UpdateSpaceSettings(f.ctx, f.alice, f.home.ID, core.SpaceSettings{AllowFileShares: true, WritePolicy: core.WriteOpen}))
+	ck(f.svc.SetDocumentGrant(f.ctx, f.alice, doc.File.DocumentID, "bob", "", "", "view"))
+	got := ck(f.svc.ListSharedSpaces(f.ctx, f.bob))
+	if len(got) != 1 || got[0].ID != f.home.ID || got[0].Name != f.home.Name || got[0].Files != 1 {
+		t.Fatalf("shared spaces: %+v", got)
+	}
+	if spaceFor(t, f, f.bob, f.home.ID) != nil {
+		t.Fatal("the space must not become one of the caller's spaces")
+	}
+	if _, err := f.svc.FolderByPath(f.ctx, f.bob, f.home.ID, nil); err == nil {
+		t.Fatal("folders of the space became readable")
+	}
+	files := ck(f.svc.ListSharedFiles(f.ctx, f.bob))
+	if len(files) != 1 || files[0].FolderID != "" || files[0].Path != "/vertrag.txt" {
+		t.Fatalf("the path must stay hidden: %+v", files)
+	}
+	if got := ck(f.svc.ListSharedSpaces(f.ctx, f.alice)); len(got) != 0 {
+		t.Fatalf("the owner opens the space normally: %+v", got)
+	}
 }

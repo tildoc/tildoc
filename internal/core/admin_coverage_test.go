@@ -390,7 +390,7 @@ func TestAccessKeyAuthentication(t *testing.T) {
 	}
 	for _, login := range []string{"alice", k.ID} {
 		p := ck(f.svc.AuthenticateAppPassword(f.ctx, login, secret))
-		if p.UserID != f.alice.UserID || !p.ReadOnly || p.ScopeSpaceID != f.home.ID || p.Via != "accesskey" {
+		if p.UserID != f.alice.UserID || p.Limit == nil || p.Limit.Caps.Has(core.CapWrite) || len(p.Limit.Spaces) != 1 || p.Limit.Spaces[0] != f.home.ID || p.Via != "accesskey" {
 			t.Fatalf("%s: %+v", login, p)
 		}
 	}
@@ -482,7 +482,7 @@ func TestAdministratorsAreNamedByAdministrators(t *testing.T) {
 
 	// an administrator can, but only with a login
 	ck(f.svc.CreateUser(f.ctx, admin, "second", "secondpass1", "", true))
-	key := &core.Principal{UserID: admin.UserID, Username: admin.Username, Via: "apikey", Inst: admin.Inst, KeyAllSpaces: true}
+	key := &core.Principal{UserID: admin.UserID, Username: admin.Username, Via: "apikey", Inst: admin.Inst, Limit: &core.KeyLimit{Caps: core.CapView, AllSpaces: true}}
 	_, err = f.svc.CreateUser(f.ctx, key, "third", "thirdpass1", "", true)
 	wantKind(t, err, core.ErrForbidden)
 	ck(f.svc.CreateUser(f.ctx, a, "plain", "plainpass1", "", false)) // normal accounts stay possible

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,7 +19,12 @@ import (
 type ExportScope struct {
 	Kind string // space | folder | collection
 	ID   string
+	// Items narrows a folder to these direct children (selected files and folders).
+	Items []string
 }
+
+// maxExportItems keeps a selection within what fits into a URL.
+const maxExportItems = 200
 
 // CollectionFileNames returns unique file names for collection items in
 // order: clashing names become "name (2).ext". The same names are used in
@@ -104,9 +110,43 @@ func (s *Service) exportRoot(ctx context.Context, p *Principal, scope ExportScop
 		if err != nil {
 			return "", "", err
 		}
+		if c.Exportable == 0 {
+			return "", "", errf(ErrForbidden, "no document in this collection can be exported")
+		}
 		return "", c.Name, nil
 	}
 	return "", "", errf(ErrInvalid, "unknown export scope %q", scope.Kind)
+}
+
+// onlyChildren keeps what lies in the given direct children of a folder.
+func (s *Service) onlyChildren(ctx context.Context, folderID string, ids []string, items []zipItem) ([]zipItem, error) {
+	if len(ids) > maxExportItems {
+		return nil, errf(ErrInvalid, "at most %d items can be selected for a ZIP", maxExportItems)
+	}
+	for _, id := range ids {
+		if !looksLikeUUID(id) {
+			return nil, errf(ErrInvalid, "invalid item %q", id)
+		}
+	}
+	rows, err := s.DB.Query(ctx, `SELECT name FROM entries WHERE parent_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL`, folderID, ids)
+	if err != nil {
+		return nil, err
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	var out []zipItem
+	for _, it := range items {
+		head, _, _ := strings.Cut(it.path, "/")
+		if slices.Contains(names, head) {
+			out = append(out, it)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errf(ErrNotFound, "nothing selected in this folder")
+	}
+	return out, nil
 }
 
 // ExportZip writes the current files of a space, folder or collection as a
@@ -140,6 +180,11 @@ func (s *Service) ExportZip(ctx context.Context, p *Principal, scope ExportScope
 		return err
 	}); err != nil {
 		return err
+	}
+	if len(scope.Items) > 0 {
+		if items, err = s.onlyChildren(ctx, start, scope.Items, items); err != nil {
+			return err
+		}
 	}
 
 	for _, it := range items {

@@ -174,7 +174,7 @@ func (s *Service) SetFileMeta(ctx context.Context, p *Principal, linkID string, 
 	if err != nil {
 		return err
 	}
-	if err := s.requirePerm(ctx, s.DB, p, f.SpaceID, PermWrite); err != nil {
+	if err := s.requireCap(ctx, s.DB, p, f.SpaceID, CapWrite); err != nil {
 		return err
 	}
 	if meta == nil {

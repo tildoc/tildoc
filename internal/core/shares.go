@@ -109,16 +109,10 @@ func (s *Service) CreateShareLink(ctx context.Context, p *Principal, n NewShareL
 	}
 	var perm Cap
 	switch {
-	case n.SpaceID != "" && n.Kind == "login":
-		perm = CapShareSpaceLogin
-	case n.SpaceID != "" && n.Kind == "public":
-		perm = CapShareSpacePublic
+	case n.Kind == "login" || n.Kind == "public":
+		perm = CapShareLinks
 	case n.SpaceID != "" && n.Kind == "drop":
-		perm = CapShareSpaceDrop
-	case n.DocumentID != "" && n.Kind == "login":
-		perm = CapShareFileLogin
-	case n.DocumentID != "" && n.Kind == "public":
-		perm = CapShareFilePublic
+		perm = CapShareDrop
 	default:
 		return nil, "", errf(ErrInvalid, "this link type is not available here")
 	}
@@ -126,6 +120,11 @@ func (s *Service) CreateShareLink(ctx context.Context, p *Principal, n NewShareL
 	if n.SpaceID != "" {
 		if err := s.requireCap(ctx, s.DB, p, n.SpaceID, perm|presetNeed(n.Preset)); err != nil {
 			return nil, "", err
+		}
+		if n.Kind != "drop" {
+			if err := s.sharingOn(ctx, s.DB, n.SpaceID, n.Kind); err != nil {
+				return nil, "", err
+			}
 		}
 		if n.Kind == "drop" && n.FolderID != "" {
 			f, err := s.GetFolder(ctx, p, n.FolderID)
@@ -143,6 +142,9 @@ func (s *Service) CreateShareLink(ctx context.Context, p *Principal, n NewShareL
 			return nil, "", err
 		}
 		if err := s.requireDocCap(ctx, s.DB, p, n.DocumentID, spaceID, perm|presetNeed(n.Preset)); err != nil {
+			return nil, "", err
+		}
+		if err := s.sharingOn(ctx, s.DB, spaceID, n.Kind); err != nil {
 			return nil, "", err
 		}
 	}

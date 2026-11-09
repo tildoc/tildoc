@@ -118,7 +118,7 @@
     else if (e.key === 'ArrowUp') next = Math.max(0, cursor < 0 ? 0 : cursor - 1);
     else if (e.key === 'Home') next = 0;
     else if (e.key === 'End') next = sorted.length - 1;
-    else if (e.key === 'Enter' && cursor >= 0 && (tag !== 'BUTTON' && tag !== 'A')) {
+    else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && cursor >= 0 && (tag !== 'BUTTON' && tag !== 'A')) {
       e.preventDefault();
       onopen?.(sorted[cursor]);
       return;

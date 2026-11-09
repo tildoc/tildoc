@@ -68,11 +68,21 @@
 
   function keydown(e) {
     if (e.defaultPrevented) return;
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && session.user && !isPublic) {
+    if (!(e.ctrlKey || e.metaKey) || !session.user || isPublic) return;
+    const openSearch = () => {
       e.preventDefault();
       if (path === '/') ui.searchFocus++; // the start page has the field itself
       else ui.palette = !ui.palette;
-    }
+    };
+    const go = (url) => {
+      e.preventDefault();
+      ui.palette = false;
+      goto(url);
+    };
+    if (e.key === 'Enter' && !e.shiftKey) return openSearch();
+    if (e.target.closest?.('input, select, textarea, [contenteditable]')) return; // these keys edit text there
+    if (e.shiftKey && e.key === 'Home') go('/');
+    else if (e.shiftKey && e.key === 'End') go('/search');
   }
 
   let spaceFilter = $state('');
@@ -80,7 +90,6 @@
   const ownSpaces = $derived(session.spaces.filter((s) => !s.owner_team_id));
   const teamSpaces = $derived(session.spaces.filter((s) => s.owner_team_id));
   const nav = [
-    ['/shared', 'link', tx('layout_shared_with_me')],
     ['/trash', 'trash', tx('layout_trash')]
   ];
 </script>
@@ -113,8 +122,13 @@
             {#each ownSpaces as s (s.id)}
               <FolderTree space={s} current={currentFolder} ondropon={dropOnTree} hidden={!matches(s)} />
             {/each}
+            {#each session.sharedSpaces as s (s.id)}
+              <li hidden={!matches(s)}>
+                <a class="nav" class:active={path === `/shared/${s.id}`} href={`/shared/${s.id}`} title={tx('layout_only_files_shared_with_you')}><Icon name="link" size={17} /> <span class="sn">{s.name}</span></a>
+              </li>
+            {/each}
           </ul>
-          {#if spaceFilter.trim() && !ownSpaces.some(matches)}<p class="none">{tx('layout_no_space_found')}</p>{/if}
+          {#if spaceFilter.trim() && !ownSpaces.some(matches) && !session.sharedSpaces.some(matches)}<p class="none">{tx('layout_no_space_found')}</p>{/if}
         </section>
         <section>
           <a class="nav" class:active={path === '/teams'} href="/teams" aria-current={path === '/teams' ? 'page' : undefined}><Icon name="users" size={17} /> {tx('teams_team_spaces')}<span class="cog"><Icon name="settings" size={15} /></span></a>
@@ -182,6 +196,7 @@
   .groups { flex: 1; min-height: 80px; display: flex; flex-direction: column; gap: 14px; overflow: hidden; }
   .groups section { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
   .groups .nav { flex: none; }
+  .sn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cog { display: inline-flex; margin-left: auto; color: var(--ink-2); opacity: 0; transition: opacity 120ms; }
   .nav:hover .cog, .nav:focus-visible .cog { opacity: 1; }
   @media (hover: none) { .cog { opacity: 1; } }

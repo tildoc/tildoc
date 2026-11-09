@@ -31,7 +31,7 @@ with highlighted hits (Ctrl+F), original vs. OCR version, versions and places
 in a details drawer, `[`/`]` for the previous/next document in the folder,
 Esc to close. The address bar always names the selected file
 (`/f/<folder>?sel=<file>`); sending that URL opens the same folder with the
-file selected and previewed for anyone who can read the space. Ctrl+K searches everywhere; a hit opens on the right page with
+file selected and previewed for anyone who can read the space. Ctrl+Enter searches everywhere; a hit opens on the right page with
 the terms highlighted. PDFs are rendered with pdf.js; the browser's built-in
 viewer can be chosen instead under *Settings and access → Opening documents*.
 
@@ -114,7 +114,7 @@ Sharing, each variant separately allowed through the matrix:
 
 | | Space | File |
 |---|---|---|
-| People and teams | yes | yes ("Shared with me") |
+| People and teams | yes | yes (the file shows up under its space) |
 | Link for signed-in users | yes | yes |
 | Public link, no account | yes | yes |
 | Drop link: upload only | yes | no |
@@ -173,12 +173,12 @@ team, and nobody can grant more than they have.
 
 ### Export, import, backup
 
-- **Export as ZIP** (space, folder, collection): the current files in the
-  structure and names you see. Opens anywhere.
-- **Export** (space, collection, `.tildoc`): everything incl. versions, places,
-  original paths, tags, collections and OCR results, for another tildoc server.
-  *Spaces → Import a space* turns it into a new space; *Import* in a folder adds
-  a bundle or a ZIP there. Imports follow the upload rules: files already stored
+- **ZIP** (selected files, folder, space, collection): the latest version of each
+  file, in the structure and names you see. Opens anywhere.
+- **Export** (space, `.tildoc`): everything incl. all versions, variants, places,
+  original paths, tags and OCR results, for another tildoc server. Collections
+  stay on their server. *Spaces → Import a space* turns it into a new space, and
+  old versions and metadata can be left out. Imports follow the upload rules: files already stored
   are not stored again, identical content joins the existing document.
 - **Server backups** (*Administration → Backups* or `tildoc backup full|differential`):
   full backups hold everything incl. trash, users and keys; differential backups

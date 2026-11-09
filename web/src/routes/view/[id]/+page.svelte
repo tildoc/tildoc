@@ -12,7 +12,7 @@
   import Icon from '#lib/components/Icon.svelte';
   import DocView from '#lib/components/viewer/DocView.svelte';
   import ShareDialog from '#lib/components/ShareDialog.svelte';
-  import { canDownload, canShareAny, canEditPdfInOffice } from '#lib/perms.js';
+  import { canDownload, canShareFile, canEditPdfInOffice } from '#lib/perms.js';
   import DocDetails from '#lib/components/DocDetails.svelte';
   import { watchBusy, isBusy } from '#lib/poll.svelte.js';
   import { watchLive } from '#lib/events.svelte.js';
@@ -38,7 +38,7 @@
   // the text editor and Collabora hold unsaved work: never rebuilt on new versions
   let officeEdit = $state(false); // this PDF is open in the office server
   let sharing = $state(false);
-  let canShareFile = $derived(!!doc && canShareAny(doc.caps?.filter((c) => c.startsWith('share.file.'))));
+  let canShare = $derived(!!doc && canShareFile(doc.caps, session.spaces.find((s) => s.id === doc.space_id)?.settings));
   let canOfficeEdit = $derived(!viewVersion && canEditPdfInOffice(doc, file?.name, session.office, session.spaces));
   let editsInPlace = $derived(!!doc && !viewVersion && ((doc.mime ?? '').startsWith('text/') || (officeEdit && canOfficeEdit) || opensInOffice(file?.name, doc.mime, doc.size, session.office)));
   let initialPage = $state(1);
@@ -143,7 +143,7 @@
     const coll = route.url.searchParams.get('c');
     if (coll) goto(`/c/${coll}?sel=${linkId}`, { replaceState: true });
     else if (backTo?.startsWith('/search')) history.back();
-    else if (file && !file.folder_id) goto('/shared', { replaceState: true });
+    else if (file && !file.folder_id) goto(`/shared/${file.space_id}`, { replaceState: true });
     else if (file) goto(`/f/${file.folder_id}?sel=${linkId}`, { replaceState: true });
     else history.back();
   }
@@ -182,7 +182,7 @@
     findTimer = setTimeout(() => (query = findText), 250);
   }
   function findKey(e) {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
       if (query !== findText) query = findText;
       else if (e.shiftKey) view?.findPrev();
@@ -276,7 +276,7 @@
       </div>
 
       <div class="right">
-        {#if canShareFile}<button class="icon" onclick={() => (sharing = true)} aria-label={tx('common_share')} title={tx('view_share_this_file')}><Icon name="link" /></button>{/if}
+        {#if canShare}<button class="icon" onclick={() => (sharing = true)} aria-label={tx('common_share')} title={tx('view_share_this_file')}><Icon name="link" /></button>{/if}
         {#if canOfficeEdit}
           <button class:on={officeEdit} onclick={() => (officeEdit = !officeEdit)} title={tx('view_a_new_version_follows_when_you')}>{officeEdit ? tx('view_back_to_pdf_viewer') : tx('peekpanel_edit_in_office')}</button>
         {/if}

@@ -55,10 +55,10 @@
     <h1>{tx('layout_trash')}</h1>
     <p>{tx('trash_a_document_lands_here_when_its')}</p>
   </header>
-  {#if spacesWithTrash.some((s) => session.spaces.find((x) => x.id === s)?.perm >= 3)}
+  {#if spacesWithTrash.some((s) => session.spaces.find((x) => x.id === s)?.caps?.includes('delete'))}
     <div class="row" style="margin-bottom:12px">
       {#each spacesWithTrash as s}
-        {#if session.spaces.find((x) => x.id === s)?.perm >= 3}
+        {#if session.spaces.find((x) => x.id === s)?.caps?.includes('delete')}
           <button onclick={() => (confirm = { kind: 'empty', space: s })}><Icon name="trash" size={16} /> {tx('trash_empty_trash_of_x', { space: spaceName(s) })}</button>
         {/if}
       {/each}

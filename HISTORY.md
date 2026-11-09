@@ -368,3 +368,10 @@ run as `tildoc_app`, which can only insert into and read `audit_events` and owns
 nothing (`internal/db/grants.sql`). PostgreSQL has a network only migrate, server
 and worker can reach, office servers have their own. server, worker and nginx
 run without capabilities on a read-only root.
+
+## Phase 48: export no longer works without download
+
+Before: ZIP and bundle exports only checked the `export` permission, so a custom
+role or API key with `export` but without `download` could get every file. Now
+`export` only counts together with `download` (`effectiveCaps`), and a role can't
+be defined with one but not the other.

@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/tildoc/tildoc/internal/core"
 )
@@ -12,16 +13,22 @@ func (s *Server) export(kind string) func(http.ResponseWriter, *http.Request) er
 	return func(w http.ResponseWriter, r *http.Request) error {
 		p := principal(r)
 		scope := core.ExportScope{Kind: kind, ID: r.PathValue("id")}
+		if items := r.URL.Query().Get("items"); items != "" {
+			if kind != "folder" {
+				return &core.Error{Kind: core.ErrInvalid, Msg: "items selects within a folder"}
+			}
+			scope.Items = strings.Split(items, ",")
+		}
 		format := r.URL.Query().Get("format")
 		if format == "" {
 			format = "zip"
 		}
 		ext, ctype := ".zip", "application/zip"
 		switch {
-		case format == "bundle" && kind != "folder":
+		case format == "bundle" && kind == "space":
 			ext, ctype = ".tildoc", "application/x-tar"
 		case format != "zip":
-			return &core.Error{Kind: core.ErrInvalid, Msg: "format must be zip or bundle (bundles: spaces and collections)"}
+			return &core.Error{Kind: core.ErrInvalid, Msg: "format must be zip, or bundle for a space"}
 		}
 		name, err := s.Svc.ExportName(r.Context(), p, scope, ext)
 		if err != nil {
@@ -48,7 +55,7 @@ func (s *Server) export(kind string) func(http.ResponseWriter, *http.Request) er
 func (s *Server) createTransfer(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	t, err := s.Svc.CreateTransfer(r.Context(), principal(r), q.Get("kind"), r.Body, core.ImportOptions{
-		NewSpaceName: q.Get("space_name"), NewSpaceSlug: q.Get("space_slug"), TeamID: q.Get("team_id"), TargetFolderID: q.Get("folder_id"),
+		NewSpaceName: q.Get("space_name"), NewSpaceSlug: q.Get("space_slug"), TeamID: q.Get("team_id"), LatestOnly: q.Get("latest_only") == "1", NoMetadata: q.Get("no_metadata") == "1", TargetFolderID: q.Get("folder_id"),
 	})
 	if err != nil {
 		return err

@@ -21,7 +21,7 @@ import (
 // text). See docs/bundle-format.md.
 const (
 	BundleFormat  = "tildoc-bundle"
-	BundleVersion = 6
+	BundleVersion = 7
 	manifestName  = "manifest.json"
 	maxManifest   = 1 << 30
 )
@@ -49,7 +49,6 @@ type Manifest struct {
 	APIKeys     []MAPIKey     `json:"api_keys,omitempty"`
 	Tags        []MTag        `json:"tags"`
 	Spaces      []MSpace      `json:"spaces"`
-	Documents   []MDocument   `json:"documents,omitempty"` // collection bundles: documents outside a folder structure
 	Collections []MCollection `json:"collections"`
 	Imports     []MImport     `json:"imports,omitempty"`
 	AccessKeys  []MAccessKey  `json:"access_keys,omitempty"`
@@ -719,7 +718,7 @@ func hexList(in []string) [][]byte {
 // ---------------------------------------------------------------- exports
 
 // spaceManifest builds the bundle manifest of a space (no trash).
-func (s *Service) spaceManifest(ctx context.Context, p *Principal, spaceID string) (*Manifest, error) {
+func (s *Service) spaceManifest(ctx context.Context, spaceID string) (*Manifest, error) {
 	var m *Manifest
 	err := s.snapshot(ctx, func(tx pgx.Tx) error {
 		b, err := newManifestBuilder(ctx, tx, "space")
@@ -731,13 +730,6 @@ func (s *Service) spaceManifest(ctx context.Context, p *Principal, spaceID strin
 			return err
 		}
 		b.m.Spaces = append(b.m.Spaces, *sp)
-		docs := map[string]bool{}
-		for _, d := range sp.Documents {
-			docs[d.ID] = true
-		}
-		if err := b.collections(`c.owner_user_id = $1 OR c.owner_team_id IN (SELECT team_id FROM team_members WHERE user_id = $1)`, p.UserID, docs); err != nil {
-			return err
-		}
 		if err := b.finish(nil); err != nil {
 			return err
 		}
@@ -747,75 +739,20 @@ func (s *Service) spaceManifest(ctx context.Context, p *Principal, spaceID strin
 	return m, err
 }
 
-// collectionManifest builds the bundle of a collection: its visible
-// documents, each with one place named as shown in the collection.
-func (s *Service) collectionManifest(ctx context.Context, p *Principal, collectionID string) (*Manifest, error) {
-	items, err := s.CollectionItems(ctx, p, collectionID)
-	if err != nil {
-		return nil, err
-	}
-	names := CollectionFileNames(items)
-	var ids []string
-	nameOf := map[string]string{}
-	for i, it := range items {
-		if s.requireCap(ctx, s.DB, p, it.SpaceID, CapExport) == nil {
-			ids = append(ids, it.DocumentID)
-			nameOf[it.DocumentID] = names[i]
-		}
-	}
-	var m *Manifest
-	err = s.snapshot(ctx, func(tx pgx.Tx) error {
-		b, err := newManifestBuilder(ctx, tx, "collection")
-		if err != nil {
-			return err
-		}
-		docs, err := b.documents(`d.id = ANY($1::uuid[])`, ids, false)
-		if err != nil {
-			return err
-		}
-		in := map[string]bool{}
-		for i := range docs {
-			d := &docs[i]
-			in[d.ID] = true
-			if len(d.Links) == 0 {
-				continue
-			}
-			first := d.Links[0]
-			first.FolderID, first.Name = nil, nameOf[d.ID]
-			d.Links = []MLink{first}
-		}
-		b.m.Documents = docs
-		if err := b.collections(`c.id = $1`, collectionID, in); err != nil {
-			return err
-		}
-		if err := b.finish(nil); err != nil {
-			return err
-		}
-		m = b.m
-		return nil
-	})
-	return m, err
-}
-
-// ExportBundle writes a space or collection bundle.
+// ExportBundle writes the bundle of a space: everything in it, for another
+// tildoc. Collections stay on the server.
 func (s *Service) ExportBundle(ctx context.Context, p *Principal, scope ExportScope, w io.Writer, sealer Sealer) error {
+	if scope.Kind != "space" {
+		return errf(ErrInvalid, "only spaces are exported as bundles")
+	}
 	if _, _, err := s.exportRoot(ctx, p, scope); err != nil {
 		return err
 	}
-	var m *Manifest
-	var err error
-	switch scope.Kind {
-	case "space":
-		sp, err2 := s.GetSpace(ctx, p, scope.ID)
-		if err2 != nil {
-			return err2
-		}
-		m, err = s.spaceManifest(ctx, p, sp.ID)
-	case "collection":
-		m, err = s.collectionManifest(ctx, p, scope.ID)
-	default:
-		return errf(ErrInvalid, "bundles are exported per space or collection")
+	sp, err := s.GetSpace(ctx, p, scope.ID)
+	if err != nil {
+		return err
 	}
+	m, err := s.spaceManifest(ctx, sp.ID)
 	if err != nil {
 		return err
 	}

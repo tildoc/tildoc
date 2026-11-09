@@ -72,7 +72,7 @@ func (s *Service) RestoreDocument(ctx context.Context, p *Principal, docID strin
 	if d.DeletedAt == nil {
 		return nil, errf(ErrInvalid, "document is not in trash")
 	}
-	if err := s.requirePerm(ctx, s.DB, p, d.SpaceID, PermWrite); err != nil {
+	if err := s.requireCap(ctx, s.DB, p, d.SpaceID, CapWrite); err != nil {
 		return nil, err
 	}
 	err = s.tx(ctx, func(tx pgx.Tx) error {

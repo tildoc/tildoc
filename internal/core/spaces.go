@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,7 +22,6 @@ type Space struct {
 	OwnerTeamID  *string       `json:"owner_team_id"`
 	TeamName     string        `json:"team_name,omitempty"`
 	RootFolderID string        `json:"root_folder_id"`
-	Perm         Perm          `json:"perm"` // highest level, for simple UI checks
 	Role         string        `json:"role"`
 	Caps         []string      `json:"caps"`
 	Shared       bool          `json:"shared"`    // access comes from a grant, not ownership/team
@@ -51,11 +51,12 @@ type SpaceSettings struct {
 
 const spaceSelect = `
 	SELECT s.id::text, s.slug, s.name, s.owner_user_id::text, s.owner_team_id::text, coalesce(t.name,''),
-	       f.id::text, s.created_at, space_permissions(s.id, $1::uuid), space_permissions_held(s.id, $1::uuid),
+	       f.id::text, s.created_at, space_settings_allow(s, h.held), h.held,
 	       s.allow_login_links, s.allow_public_links, s.allow_drop_links, s.allow_file_shares, s.allow_drop_in, s.write_policy,
 	       NOT (s.owner_user_id IS NOT DISTINCT FROM $1::uuid
 	            OR EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = s.owner_team_id AND m.user_id = $1::uuid))
 	FROM spaces s
+	CROSS JOIN LATERAL (SELECT space_permissions_held(s.id, $1::uuid) AS held) h
 	JOIN entries f ON f.space_id = s.id AND f.parent_id IS NULL AND f.kind = 'folder'
 	LEFT JOIN teams t ON t.id = s.owner_team_id`
 
@@ -69,7 +70,7 @@ func scanSpace(row pgx.Row, p *Principal) (*Space, error) {
 		return nil, err
 	}
 	caps := effectiveCaps(p, sp.ID, capsFromNames(names))
-	sp.Perm, sp.Caps = capsPerm(caps), caps.Names()
+	sp.Caps = caps.Names()
 	heldCaps := effectiveCaps(p, sp.ID, capsFromNames(held))
 	sp.HeldCaps = heldCaps.Names()
 	sp.Role = roleLabel(heldCaps) // what they are, whatever the settings allow right now
@@ -78,7 +79,7 @@ func scanSpace(row pgx.Row, p *Principal) (*Space, error) {
 
 // ListSpaces lists spaces the caller can read.
 func (s *Service) ListSpaces(ctx context.Context, p *Principal) ([]Space, error) {
-	rows, err := s.DB.Query(ctx, spaceSelect+` WHERE cardinality(space_permissions(s.id, $1::uuid)) > 0 ORDER BY s.slug`, p.UserID)
+	rows, err := s.DB.Query(ctx, spaceSelect+` WHERE s.id IN (SELECT spaces_of($1::uuid)) ORDER BY s.slug`, p.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +90,7 @@ func (s *Service) ListSpaces(ctx context.Context, p *Principal) ([]Space, error)
 		if err != nil {
 			return nil, err
 		}
-		if sp.Perm >= PermRead {
+		if slices.Contains(sp.Caps, "view") {
 			out = append(out, *sp)
 		}
 	}
@@ -103,7 +104,7 @@ func (s *Service) GetSpace(ctx context.Context, p *Principal, idOrSlug string) (
 		where = ` WHERE s.id = $2::uuid`
 	}
 	sp, err := scanSpace(s.DB.QueryRow(ctx, spaceSelect+where, p.UserID, idOrSlug), p)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && sp.Perm == PermNone) {
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !slices.Contains(sp.Caps, "view")) {
 		return nil, errf(ErrNotFound, "space not found")
 	}
 	return sp, err
@@ -152,7 +153,7 @@ func (s *Service) CreateSpace(ctx context.Context, p *Principal, slug, name, tea
 			return nil, err
 		}
 	}
-	if p.Via == "apikey" && (!p.KeyAllSpaces || !p.KeyCaps.Has(CapView)) {
+	if p.Via == "apikey" && p.Limit != nil && (!p.Limit.AllSpaces || !p.Limit.Caps.Has(CapView)) {
 		return nil, errf(ErrForbidden, "creating a space needs a key with view on all spaces")
 	}
 	var id string
@@ -366,7 +367,7 @@ func (s *Service) UpdateSpace(ctx context.Context, p *Principal, id string, name
 	if err != nil {
 		return nil, err
 	}
-	if sp.Perm < PermDelete {
+	if !slices.Contains(sp.Caps, "manage") || !slices.Contains(sp.Caps, "write") { // a write policy fixes the name too
 		return nil, errf(ErrForbidden, "insufficient permission")
 	}
 	if name != nil {
@@ -403,7 +404,7 @@ func (s *Service) DeleteSpace(ctx context.Context, p *Principal, id string) erro
 	if err != nil {
 		return err
 	}
-	if sp.Perm < PermManage && !(sp.OwnerTeamID != nil && sp.Perm >= PermDelete) {
+	if !slices.Contains(sp.Caps, "manage") || !slices.Contains(sp.Caps, "write") {
 		return errf(ErrForbidden, "insufficient permission")
 	}
 	return s.tx(ctx, func(tx pgx.Tx) error {

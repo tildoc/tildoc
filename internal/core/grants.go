@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -163,7 +164,7 @@ func (s *Service) SetGrant(ctx context.Context, p *Principal, spaceID, user, tea
 	if err := requireLoginOrKey(p); err != nil {
 		return nil, err
 	}
-	if err := s.requireCap(ctx, s.DB, p, spaceID, CapShareSpacePeople); err != nil {
+	if err := s.requireCap(ctx, s.DB, p, spaceID, CapSharePeople); err != nil {
 		return nil, err
 	}
 	held, err := s.heldCaps(ctx, s.DB, p, spaceID)
@@ -217,7 +218,7 @@ func (s *Service) DeleteGrant(ctx context.Context, p *Principal, spaceID, grantI
 	if err := requireLoginOrKey(p); err != nil {
 		return err
 	}
-	if err := s.requireCap(ctx, s.DB, p, spaceID, CapShareSpacePeople); err != nil {
+	if err := s.requireCap(ctx, s.DB, p, spaceID, CapSharePeople); err != nil {
 		return err
 	}
 	return s.deleteGrant(ctx, p, "space", spaceID, spaceID, `id=$1 AND space_id=$2`, grantID, spaceID)
@@ -258,7 +259,7 @@ func (s *Service) ListDocumentGrants(ctx context.Context, p *Principal, docID st
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requireDocCap(ctx, s.DB, p, docID, spaceID, CapShareFilePeople); err != nil {
+	if err := s.requireFileSharing(ctx, s.DB, p, docID, spaceID); err != nil {
 		return nil, err
 	}
 	return s.listGrants(ctx, s.DB, `g.document_id = $1`, docID)
@@ -273,7 +274,7 @@ func (s *Service) SetDocumentGrant(ctx context.Context, p *Principal, docID, use
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requireDocCap(ctx, s.DB, p, docID, spaceID, CapShareFilePeople); err != nil {
+	if err := s.requireFileSharing(ctx, s.DB, p, docID, spaceID); err != nil {
 		return nil, err
 	}
 	held, err := s.docCaps(ctx, s.DB, p, docID, spaceID)
@@ -309,7 +310,7 @@ func (s *Service) DeleteDocumentGrant(ctx context.Context, p *Principal, docID, 
 	if err != nil {
 		return err
 	}
-	if err := s.requireDocCap(ctx, s.DB, p, docID, spaceID, CapShareFilePeople); err != nil {
+	if err := s.requireFileSharing(ctx, s.DB, p, docID, spaceID); err != nil {
 		return err
 	}
 	return s.deleteGrant(ctx, p, "document", docID, spaceID, `id=$1 AND document_id=$2`, grantID, docID)
@@ -338,12 +339,55 @@ func (s *Service) ListSharedFiles(ctx context.Context, p *Principal) ([]FileInfo
 		if !caps.Has(CapView) {
 			continue
 		}
-		if s.requirePerm(ctx, s.DB, p, f.SpaceID, PermRead) != nil {
+		if s.requireCap(ctx, s.DB, p, f.SpaceID, CapView) != nil {
 			f.FolderID, f.Path, f.OriginalPath = "", "/"+f.Name, ""
 		}
 		out = append(out, f)
 	}
 	return out, nil
+}
+
+// SharedSpace is a space the caller can't open but holds single files of.
+type SharedSpace struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Files int    `json:"files"`
+}
+
+// ListSharedSpaces names those spaces, for the navigation only. It gives no
+// right on them: it stays out of ListSpaces, which search, tags, exports and
+// the file protocols build on.
+func (s *Service) ListSharedSpaces(ctx context.Context, p *Principal) ([]SharedSpace, error) {
+	files, err := s.ListSharedFiles(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	count := map[string]int{}
+	ids := []string{}
+	for _, f := range files {
+		if f.FolderID != "" { // the caller can open this space
+			continue
+		}
+		if count[f.SpaceID] == 0 {
+			ids = append(ids, f.SpaceID)
+		}
+		count[f.SpaceID]++
+	}
+	out := []SharedSpace{}
+	rows, err := s.DB.Query(ctx, `SELECT id::text, name FROM spaces WHERE id = ANY($1::uuid[]) ORDER BY lower(name)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sp SharedSpace
+		if err := rows.Scan(&sp.ID, &sp.Name); err != nil {
+			return nil, err
+		}
+		sp.Files = count[sp.ID]
+		out = append(out, sp)
+	}
+	return out, rows.Err()
 }
 
 // ---------------------------------------------------------------- instance
@@ -371,12 +415,13 @@ func (s *Service) SetInstanceGrant(ctx context.Context, p *Principal, user, team
 		return nil, err
 	}
 	var roleID *string
+	namesAdmin := false
 	if role != "" {
 		r, err := roleByRefTx(ctx, s.DB, role, "instance")
 		if err != nil {
 			return nil, err
 		}
-		if r.Slug == "administrator" {
+		if namesAdmin = slices.Contains(r.Permissions, "administrator"); namesAdmin {
 			if err := s.requireAdministrator(ctx, s.DB, p); err != nil {
 				return nil, err
 			}
@@ -396,7 +441,7 @@ func (s *Service) SetInstanceGrant(ctx context.Context, p *Principal, user, team
 	var id string
 	var created bool
 	err = s.tx(ctx, func(tx pgx.Tx) error {
-		if userID != nil && role != "administrator" {
+		if userID != nil && !namesAdmin {
 			var admin bool
 			if err := tx.QueryRow(ctx, `SELECT is_administrator($1::uuid)`, *userID).Scan(&admin); err != nil {
 				return err
@@ -433,8 +478,8 @@ func (s *Service) DeleteInstanceGrant(ctx context.Context, p *Principal, grantID
 	return s.tx(ctx, func(tx pgx.Tx) error {
 		var userID *string
 		var admin bool
-		err := tx.QueryRow(ctx, `SELECT g.user_id::text, coalesce(r.slug = 'administrator', false)
-			FROM grants g LEFT JOIN roles r ON r.id = g.role_id WHERE g.id=$1 AND g.space_id IS NULL AND g.document_id IS NULL`, grantID).Scan(&userID, &admin)
+		err := tx.QueryRow(ctx, `SELECT g.user_id::text, EXISTS (SELECT 1 FROM grant_effective e WHERE e.id = g.id AND e.permission = 'administrator')
+			FROM grants g WHERE g.id=$1 AND g.space_id IS NULL AND g.document_id IS NULL`, grantID).Scan(&userID, &admin)
 		if err != nil {
 			return errf(ErrNotFound, "grant not found")
 		}

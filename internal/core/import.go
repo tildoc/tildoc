@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"regexp"
 	"slices"
@@ -25,6 +24,8 @@ type ImportOptions struct {
 	NewSpaceSlug   string `json:"space_slug,omitempty"`
 	TeamID         string `json:"team_id,omitempty"`
 	TargetFolderID string `json:"folder_id,omitempty"`
+	LatestOnly     bool   `json:"latest_only,omitempty"` // leave out old versions
+	NoMetadata     bool   `json:"no_metadata,omitempty"` // leave out tags, text, variants, facts
 }
 
 // ImportResult summarizes an import.
@@ -36,7 +37,6 @@ type ImportResult struct {
 	Places        int    `json:"places"`         // links created
 	BlobsNew      int    `json:"blobs_new"`      // contents stored for the first time
 	BlobsExisting int    `json:"blobs_existing"` // contents already on the server
-	Collections   int    `json:"collections"`
 }
 
 var (
@@ -176,14 +176,14 @@ func validateManifest(m *Manifest, server bool) error {
 	switch {
 	case server && m.Kind != "server":
 		return bad("this is a %s bundle, not a server backup", m.Kind)
-	case !server && m.Kind != "space" && m.Kind != "collection":
-		return bad("only space and collection bundles can be imported here (got %q)", m.Kind)
+	case !server && m.Kind != "space":
+		return bad("only space bundles can be imported here (got %q)", m.Kind)
+	case !server && len(m.Collections) > 0:
+		return bad("collections stay on their server")
 	case !server && (len(m.Users) > 0 || len(m.Teams) > 0 || len(m.AccessKeys) > 0 || len(m.SSHKeys) > 0 || len(m.Imports) > 0 || m.Backup != nil || m.Settings != nil):
 		return bad("contains server data")
 	case m.Kind == "space" && len(m.Spaces) != 1:
 		return bad("a space bundle holds exactly one space")
-	case m.Kind == "collection" && (len(m.Spaces) != 0 || len(m.Collections) != 1):
-		return bad("a collection bundle holds one collection and no spaces")
 	}
 	blobs := map[string]bool{}
 	for _, b := range m.Blobs {
@@ -288,9 +288,6 @@ func validateManifest(m *Manifest, server bool) error {
 			return err
 		}
 	}
-	if err := checkDocs(m.Documents, map[string]bool{}); err != nil {
-		return err
-	}
 	for _, c := range m.Collections {
 		if !looksLikeUUID(c.ID) {
 			return bad("collection id")
@@ -374,7 +371,10 @@ func (s *Service) ImportBundle(ctx context.Context, p *Principal, r io.Reader, o
 
 func (s *Service) applyImport(ctx context.Context, tx pgx.Tx, p *Principal, br *bundleReader, opt ImportOptions, res *ImportResult) error {
 	m := br.m
-	if err := s.importBlobsTx(ctx, tx, br); err != nil {
+	if opt.NoMetadata {
+		m.Tags = nil
+	}
+	if err := s.importBlobsTx(ctx, tx, br, opt); err != nil {
 		return err
 	}
 	// target
@@ -389,9 +389,6 @@ func (s *Service) applyImport(ctx context.Context, tx pgx.Tx, p *Principal, br *
 		name := strings.TrimSpace(opt.NewSpaceName)
 		if name == "" && len(m.Spaces) == 1 {
 			name = m.Spaces[0].Name
-		}
-		if name == "" && len(m.Collections) == 1 {
-			name = m.Collections[0].Name
 		}
 		if name == "" {
 			name = "Imported"
@@ -468,15 +465,6 @@ func (s *Service) applyImport(ctx context.Context, tx pgx.Tx, p *Principal, br *
 				queue = append(queue, f.ID)
 			}
 		}
-	} else {
-		// collection bundle: documents go into a folder named after the collection
-		id, err := s.importFolderTx(ctx, tx, p, root, m.Collections[0].Name)
-		if err != nil {
-			return err
-		}
-		res.FolderID = id
-		root = id
-		docs = m.Documents
 	}
 
 	docMap := map[string]string{}
@@ -493,7 +481,7 @@ func (s *Service) applyImport(ctx context.Context, tx pgx.Tx, p *Principal, br *
 		if len(live) == 0 {
 			continue
 		}
-		final, merged, err := s.importDocumentTx(ctx, tx, p, spaceID, d, people, tagMap)
+		final, merged, err := s.importDocumentTx(ctx, tx, p, spaceID, reduceDocument(d, opt), people, tagMap)
 		if err != nil {
 			return err
 		}
@@ -524,22 +512,77 @@ func (s *Service) applyImport(ctx context.Context, tx pgx.Tx, p *Principal, br *
 			}
 		}
 	}
-	for _, c := range m.Collections {
-		n, err := s.importCollectionTx(ctx, tx, p, c, docMap, tagMap)
-		if err != nil {
-			return err
-		}
-		res.Collections += n
-	}
 	return nil
+}
+
+// keptBlobs names what an import with reduced options takes over: the versions
+// that arrive and, with metadata, their variants. nil means everything.
+func keptBlobs(m *Manifest, opt ImportOptions) map[string]bool {
+	if !opt.LatestOnly && !opt.NoMetadata {
+		return nil
+	}
+	keep := map[string]bool{}
+	for _, sp := range m.Spaces {
+		for _, d := range sp.Documents {
+			for _, v := range d.Versions {
+				if !opt.LatestOnly || v.Version == d.CurrentVersion {
+					keep[v.SHA256] = true
+				}
+			}
+		}
+	}
+	if opt.NoMetadata {
+		return keep
+	}
+	for changed := true; changed; { // a variant can have variants
+		changed = false
+		for _, d := range m.Derivatives {
+			if keep[d.Source] && !(keep[d.Derived] && keep[d.Input]) {
+				keep[d.Derived], keep[d.Input], changed = true, true, true
+			}
+		}
+	}
+	return keep
+}
+
+// reduceDocument applies the import options to one document.
+func reduceDocument(d MDocument, opt ImportOptions) MDocument {
+	if opt.LatestOnly {
+		v := currentVersionOf(d)
+		v.Version, v.RestoredFrom = 1, nil
+		d.Versions, d.CurrentVersion = []MVersion{v}, 1
+	}
+	if opt.NoMetadata {
+		d.Tags, d.External = nil, nil
+		versions := make([]MVersion, len(d.Versions))
+		for i, v := range d.Versions {
+			v.Meta = nil
+			versions[i] = v
+		}
+		d.Versions = versions
+	}
+	return d
+}
+
+// currentVersionOf finds the current version; numbers can have gaps after a purge.
+func currentVersionOf(d MDocument) MVersion {
+	for _, v := range d.Versions {
+		if v.Version == d.CurrentVersion {
+			return v
+		}
+	}
+	return d.Versions[len(d.Versions)-1] // validateManifest requires it to exist
 }
 
 // importBlobsTx records blob rows and takes over processing results, text
 // and derived variants that the target does not have yet.
-func (s *Service) importBlobsTx(ctx context.Context, tx pgx.Tx, br *bundleReader) error {
+func (s *Service) importBlobsTx(ctx context.Context, tx pgx.Tx, br *bundleReader, opt ImportOptions) error {
+	keep := keptBlobs(br.m, opt)
 	shas := make([]string, 0, len(br.blobs))
 	for sha := range br.blobs {
-		shas = append(shas, sha)
+		if keep == nil || keep[sha] {
+			shas = append(shas, sha)
+		}
 	}
 	sort.Strings(shas)
 	for _, sha := range shas {
@@ -555,6 +598,9 @@ func (s *Service) importBlobsTx(ctx context.Context, tx pgx.Tx, br *bundleReader
 		}
 	}
 	for _, sha := range shas {
+		if opt.NoMetadata {
+			break
+		}
 		mb := br.blobs[sha]
 		h := shaOf(sha)
 		if text, ok := br.texts[sha]; ok {
@@ -577,6 +623,9 @@ func (s *Service) importBlobsTx(ctx context.Context, tx pgx.Tx, br *bundleReader
 		}
 	}
 	for _, d := range br.m.Derivatives {
+		if opt.NoMetadata || (keep != nil && !keep[d.Source]) {
+			continue
+		}
 		src, der, in := shaOf(d.Source), shaOf(d.Derived), shaOf(d.Input)
 		if d.Meta == nil {
 			d.Meta = map[string]any{}
@@ -678,7 +727,7 @@ func (s *Service) importFolderTx(ctx context.Context, tx pgx.Tx, p *Principal, p
 // document instead. Returns the document the places belong to.
 func (s *Service) importDocumentTx(ctx context.Context, tx pgx.Tx, p *Principal, spaceID string, d MDocument,
 	people map[string]*string, tagMap map[string]string) (string, bool, error) {
-	cur := shaOf(d.Versions[d.CurrentVersion-1].SHA256)
+	cur := shaOf(currentVersionOf(d).SHA256)
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, spaceID+cur.Hex()); err != nil {
 		return "", false, err
 	}
@@ -757,49 +806,4 @@ func (s *Service) importLinkTx(ctx context.Context, tx pgx.Tx, p *Principal, doc
 		SELECT space_id, 'link', id, $2, $3, $4, $5, $6 FROM documents WHERE id=$1`,
 		docID, folder, name, orig, l.CreatedAt, mapped(people, l.CreatedBy))
 	return err == nil, err
-}
-
-// importCollectionTx recreates a collection as a personal collection of the
-// importer (a taken name gets "(imported)").
-func (s *Service) importCollectionTx(ctx context.Context, tx pgx.Tx, p *Principal, c MCollection, docMap, tagMap map[string]string) (int, error) {
-	var items []string
-	for _, it := range c.Items {
-		if id := docMap[it.DocumentID]; id != "" {
-			items = append(items, id)
-		}
-	}
-	var tag *string
-	if c.TagID != nil {
-		if id := tagMap[*c.TagID]; id != "" {
-			tag = &id
-		}
-	}
-	if len(items) == 0 && tag == nil {
-		return 0, nil
-	}
-	name := c.Name
-	for i := 1; ; i++ {
-		var taken bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM collections WHERE owner_user_id=$1 AND name=$2)`, p.UserID, name).Scan(&taken); err != nil {
-			return 0, err
-		}
-		if !taken {
-			break
-		}
-		if i == 1 {
-			name = c.Name + " (imported)"
-		} else {
-			name = fmt.Sprintf("%s (imported %d)", c.Name, i)
-		}
-	}
-	var id string
-	if err := tx.QueryRow(ctx, `INSERT INTO collections(name, owner_user_id, tag_id, created_by) VALUES($1,$2,$3,$4) RETURNING id::text`,
-		name, p.UserID, tag, p.userRef()).Scan(&id); err != nil {
-		return 0, err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO collection_items(collection_id, document_id, added_by)
-		SELECT $1, unnest($2::uuid[]), $3 ON CONFLICT DO NOTHING`, id, items, p.userRef()); err != nil {
-		return 0, err
-	}
-	return 1, nil
 }

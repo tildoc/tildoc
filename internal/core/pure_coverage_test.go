@@ -286,18 +286,22 @@ func TestEffectiveCaps(t *testing.T) {
 	}{
 		"session keeps everything": {&Principal{Via: "session"}, all, all},
 		"session gets no extra":    {&Principal{Via: "session"}, CapView, CapView},
+		"export needs download":    {&Principal{Via: "session"}, CapView | CapExport, CapView},
+		"purge needs delete":       {&Principal{Via: "session"}, CapView | CapPurge, CapView},
+		"everything needs view":    {&Principal{Via: "session"}, CapWrite | CapDownload, 0},
+		"drop-in stands alone":     {&Principal{Via: "session"}, CapDropIn, CapDropIn},
 		"system is unlimited":      {&Principal{Via: "system"}, 0, capAll},
-		"read only strips writes":  {&Principal{Via: "accesskey", ReadOnly: true}, all, capRead},
-		"read only without view":   {&Principal{Via: "accesskey", ReadOnly: true}, CapWrite, 0},
-		"scoped to this space":     {&Principal{Via: "accesskey", ScopeSpaceID: sp}, all, all},
-		"scoped to another":        {&Principal{Via: "accesskey", ScopeSpaceID: other}, all, 0},
-		"key limited to its caps":  {&Principal{Via: "apikey", KeyCaps: CapView | CapWrite, KeyAllSpaces: true}, all, CapView | CapWrite},
-		"key never exceeds user":   {&Principal{Via: "apikey", KeyCaps: CapView | CapWrite, KeyAllSpaces: true}, CapView, CapView},
-		"key on a listed space":    {&Principal{Via: "apikey", KeyCaps: CapView, KeySpaces: []string{sp}}, all, CapView},
-		"key on an unlisted space": {&Principal{Via: "apikey", KeyCaps: CapView, KeySpaces: []string{other}}, all, 0},
-		"key without any space":    {&Principal{Via: "apikey", KeyCaps: CapView}, all, 0},
-		"read only key":            {&Principal{Via: "apikey", ReadOnly: true, KeyCaps: CapWrite | CapView, KeyAllSpaces: true}, all, CapView},
-		"scope beats system-like":  {&Principal{Via: "ssh", ScopeSpaceID: other}, all, 0},
+		"read only strips writes":  {&Principal{Via: "accesskey", Limit: &KeyLimit{Caps: capRead, AllSpaces: true}}, all, capRead},
+		"read only without view":   {&Principal{Via: "accesskey", Limit: &KeyLimit{Caps: capRead, AllSpaces: true}}, CapWrite, 0},
+		"scoped to this space":     {&Principal{Via: "accesskey", Limit: &KeyLimit{Caps: capAll, Spaces: []string{sp}}}, all, all},
+		"scoped to another":        {&Principal{Via: "accesskey", Limit: &KeyLimit{Caps: capAll, Spaces: []string{other}}}, all, 0},
+		"key limited to its caps":  {&Principal{Via: "apikey", Limit: &KeyLimit{Caps: CapView | CapWrite, AllSpaces: true}}, all, CapView | CapWrite},
+		"key never exceeds user":   {&Principal{Via: "apikey", Limit: &KeyLimit{Caps: CapView | CapWrite, AllSpaces: true}}, CapView, CapView},
+		"key on a listed space":    {&Principal{Via: "apikey", Limit: &KeyLimit{Caps: CapView, Spaces: []string{sp}}}, all, CapView},
+		"key on an unlisted space": {&Principal{Via: "apikey", Limit: &KeyLimit{Caps: CapView, Spaces: []string{other}}}, all, 0},
+		"key without any space":    {&Principal{Via: "apikey", Limit: &KeyLimit{Caps: CapView}}, all, 0},
+		"read only key":            {&Principal{Via: "apikey", Limit: &KeyLimit{Caps: capRead &^ CapDownload, AllSpaces: true}}, all, CapView},
+		"scope beats system-like":  {&Principal{Via: "ssh", Limit: &KeyLimit{Caps: capAll, Spaces: []string{other}}}, all, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := effectiveCaps(tc.p, sp, tc.in); got != tc.want {
@@ -379,26 +383,10 @@ func TestInstCaps(t *testing.T) {
 }
 
 func TestPermSummaries(t *testing.T) {
-	for _, tc := range []struct {
-		c    Cap
-		want Perm
-	}{
-		{0, PermNone}, {CapWrite, PermNone}, {capRead, PermRead}, {CapView | CapManage, PermRead},
-		{CapView | CapWrite, PermWrite}, {CapView | CapWrite | CapDelete, PermDelete}, {capAll, PermManage},
-	} {
-		if got := capsPerm(tc.c); got != tc.want {
-			t.Errorf("%v: %v, want %v", tc.c.Names(), got, tc.want)
-		}
-	}
 	for c, want := range map[Cap]string{0: "", capAll: "owner", CapView: "restricted_viewer", capRead: "viewer",
-		capRead | CapWrite | CapDropIn: "editor", capAll &^ CapTransfer: "manager", CapView | CapPurge: "custom"} {
+		capRead | CapWrite | CapAdd | CapTag | CapDropIn: "editor", capAll &^ CapTransfer: "manager", CapView | CapPurge: "custom"} {
 		if got := roleLabel(c); got != want {
 			t.Errorf("%v: %q, want %q", c.Names(), got, want)
-		}
-	}
-	for want, c := range map[Perm]Cap{PermRead: CapView, PermWrite: CapWrite, PermDelete: CapDelete, PermManage: CapManage, Perm(99): 0} {
-		if got := permCap(want); got != c {
-			t.Errorf("%v: %v", want, got)
 		}
 	}
 }

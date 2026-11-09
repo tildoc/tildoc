@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -67,6 +68,23 @@ func (s *Service) readableSpaceIDs(ctx context.Context, p *Principal) ([]string,
 	return ids, nil
 }
 
+// readableAndExportable lists the spaces the caller can read, and those of them
+// they may export from.
+func (s *Service) readableAndExportable(ctx context.Context, p *Principal) (readable, exportable []string, err error) {
+	spaces, err := s.ListSpaces(ctx, p)
+	if err != nil {
+		return nil, nil, err
+	}
+	readable, exportable = []string{}, []string{}
+	for _, sp := range spaces {
+		readable = append(readable, sp.ID)
+		if slices.Contains(sp.Caps, "export") {
+			exportable = append(exportable, sp.ID)
+		}
+	}
+	return readable, exportable, nil
+}
+
 // ListTags returns the whole vocabulary with per-caller usage counts.
 func (s *Service) ListTags(ctx context.Context, p *Principal) ([]Tag, error) {
 	if p == nil {
@@ -114,7 +132,7 @@ func (s *Service) CreateTag(ctx context.Context, p *Principal, name, color strin
 	if p == nil || p.UserID == "" {
 		return nil, ErrUnauthorized
 	}
-	if p.ReadOnly {
+	if p.readOnly() {
 		return nil, errf(ErrForbidden, "read-only access")
 	}
 	name, err := NormalizeTagName(name)

@@ -320,7 +320,7 @@ await step('viewer closes to folder', async () => {
 });
 
 await step('quick search opens hit page', async () => {
-  await page.keyboard.press('Control+k');
+  await page.keyboard.press('Control+Enter');
   await page.getByRole('combobox', { name: 'Search names and contents' }).fill('Zebra');
   await page.getByRole('option', { name: /Handbuch\.pdf/ }).locator('.pg', { hasText: 'page 4' }).waitFor({ timeout: 20000 });
   await page.getByRole('combobox', { name: 'Search names and contents' }).press('Enter');
@@ -332,7 +332,7 @@ await step('quick search opens hit page', async () => {
 });
 
 await step('search page', async () => {
-  await page.keyboard.press('Control+k');
+  await page.keyboard.press('Control+Enter');
   await page.getByRole('combobox', { name: 'Search names and contents' }).fill('Umsatz');
   await page.getByRole('option', { name: /Show/ }).waitFor();
   await page.getByRole('option', { name: /Show/ }).click();
@@ -350,13 +350,26 @@ await step('start page: search and collections', async () => {
   const box = page.locator('.search').getByRole('combobox', { name: 'Search names and contents' });
   await box.fill('Umsatz');
   await page.locator('.search').getByRole('option', { name: /Show/ }).waitFor();
-  await box.press('Control+Enter');
+  await box.press('Control+Shift+End');
   await page.waitForURL('**/search?**');
   await page.locator('.results li.sel').waitFor();
   await page.keyboard.press('Enter');
   await page.waitForURL('**/view/**');
+  await page.locator('.viewer .pg canvas').first().waitFor(); // the viewer listens for keys once it is up
   await page.keyboard.press('Escape');
   await page.waitForURL('**/search?**');
+  await page.locator('body').click({ position: { x: 1, y: 1 } });
+  await page.keyboard.press('Control+Shift+Home');
+  await page.locator('.search').waitFor();
+  await page.locator('body').click({ position: { x: 1, y: 1 } });
+  await page.keyboard.press('Control+Shift+End');
+  await page.waitForURL('**/search');
+  await homeSpace();
+  await page.locator('.titlerow h1').waitFor();
+  await page.locator('body').click({ position: { x: 1, y: 1 } });
+  await page.keyboard.press('Control+Enter');
+  await page.locator('.palette').waitFor();
+  await page.keyboard.press('Escape');
   await page.goto(BASE);
   await page.locator('table.plain tbody tr', { hasText: 'Steuer 2025' }).waitFor();
   await page.getByRole('button', { name: 'Create collection' }).waitFor();
@@ -365,9 +378,9 @@ await step('start page: search and collections', async () => {
   await page.getByLabel('Find a space').fill('');
   await page.locator('nav.rail .row-node.top').first().waitFor();
   await page.locator('body').click();
-  await page.keyboard.press('Control+k');
+  await page.keyboard.press('Control+Enter');
   await page.locator('.search input:focus').waitFor();
-  if (await page.locator('.palette').count()) throw new Error('Ctrl+K opened the palette over the start page');
+  if (await page.locator('.palette').count()) throw new Error('Ctrl+Enter opened the palette over the start page');
 });
 
 await step('move via dialog', async () => {
@@ -932,7 +945,7 @@ await step('sharing: restricted viewer, public link, drop link', async () => {
   await rp.goto(`${BASE}/f/${f.id}`);
   await rp.locator('tbody tr', { hasText: 'vertraulich.txt' }).click();
   await rp.locator('aside.peek').getByText('Vertrauliche Zeilen').waitFor();
-  for (const name of ['Download', 'Export as ZIP']) {
+  for (const name of ['Download', 'ZIP']) {
     if (await rp.getByRole('link', { name }).count()) throw new Error(`restricted viewer is offered ${name}`);
   }
   if ((await rp.request.get(`${BASE}/api/v1/files/${up.file.link_id}/content`)).status() !== 403) throw new Error('download not refused');
@@ -986,11 +999,12 @@ await step('transfer a space, shared with me', async () => {
   const mc = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const mp = await mc.newPage();
   await mp.request.post(BASE + '/api/v1/auth/login', { data: { username: 'mia', password: 'miapass12' } });
-  await mp.goto(`${BASE}/shared`);
+  await mp.goto(`${BASE}/shared/${sp.id}`);
   await mp.getByRole('button', { name: 'akte.txt' }).click();
   await mp.getByText('Aktentext').waitFor();
   await mp.getByRole('button', { name: 'Close viewer' }).click();
-  await mp.waitForURL('**/shared');
+  await mp.waitForURL('**/shared/**');
+  await mp.locator('nav.rail a.nav', { hasText: sp.name }).waitFor();
   await mc.close();
 
   await page.goto(`${BASE}/spaces`);

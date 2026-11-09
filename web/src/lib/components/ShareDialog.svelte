@@ -4,21 +4,22 @@
   import Modal from './Modal.svelte';
   import GrantRows from './GrantRows.svelte';
   import { get, post, del } from '../api.js';
-  import { errorToast, refreshSpaces, toast } from '../state.svelte.js';
+  import { errorToast, refreshSpaces, toast, session } from '../state.svelte.js';
   import { date } from '../format.js';
 
   let { space = null, doc = null, name = '', folder = null, onclose } = $props(); // folder: where a drop link lands
   const isFile = $derived(!!doc);
   const caps = $derived((isFile ? doc.caps : space.caps) ?? []);
-  const prefix = $derived(isFile ? 'share.file' : 'share.space');
-  const can = (x) => caps.includes(`${prefix}.${x}`);
+  const settings = $derived(isFile ? session.spaces.find((s) => s.id === doc.space_id)?.settings : space.settings);
+  const canPeople = $derived(caps.includes('share.people') && (!isFile || !!settings?.allow_file_shares));
+  const can = { login: () => caps.includes('share.links') && !!settings?.allow_login_links,
+    public: () => caps.includes('share.links') && !!settings?.allow_public_links,
+    drop: () => !isFile && caps.includes('share.drop') };
   const title = $derived(name || space?.name || doc?.name);
 
   // what can be made here: kinds the caller may create
   const kinds = $derived(
-    [['login', tx('sharedialog_link_for_signed_in_users'), 'login_link'], ['public', tx('sharedialog_public_link_no_account_needed'), 'public_link'], ['drop', tx('sharedialog_drop_link_others_can_only_upload'), 'drop_link']].filter(
-      ([, , c]) => can(c)
-    )
+    [['login', tx('sharedialog_link_for_signed_in_users'), 'login_link'], ['public', tx('sharedialog_public_link_no_account_needed'), 'public_link'], ['drop', tx('sharedialog_drop_link_others_can_only_upload'), 'drop_link']].filter(([k]) => can[k]())
   );
   const presets = $derived([
     ...(caps.includes('view') ? [['restricted', tx('sharedialog_view_only')]] : []),
@@ -100,10 +101,11 @@
 <Modal title={tx('sharedialog_share_x', { title })} wide {onclose}>
   <h3>{tx('sharedialog_people_and_teams')}</h3>
   {#if isFile}
-    <GrantRows url={`/documents/${doc.id}/grants`} scope="file" canEdit={can('people')} held={caps} />
+    <GrantRows url={`/documents/${doc.id}/grants`} scope="file" canEdit={canPeople} held={caps} />
+    <p class="hint">{tx('sharedialog_people_see_the_space_name')}</p>
   {:else}
     <p class="muted">{space.team_name ? tx('sharedialog_owner_team', { team: space.team_name }) : tx('sharedialog_owner')}</p>
-    <GrantRows url={`/spaces/${space.id}/grants`} scope="space" canEdit={can('people')} held={space.held_caps ?? caps} onchanged={refreshSpaces} />
+    <GrantRows url={`/spaces/${space.id}/grants`} scope="space" canEdit={canPeople} held={space.held_caps ?? caps} onchanged={refreshSpaces} />
   {/if}
 
   <h3>{tx('sharedialog_links')}</h3>

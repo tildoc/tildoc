@@ -18,25 +18,21 @@ type Cap uint32
 
 // Space permissions.
 const (
-	CapView     Cap = 1 << iota // list, preview, search, read metadata
-	CapDownload                 // get the file itself
-	CapExport                   // bulk export (ZIP, bundle)
-	CapWrite                    // upload, edit, move within the space, tag
-	CapMove                     // move out of the space
-	CapDelete                   // move to the trash
-	CapPurge                    // delete for good, empty the trash
-	CapManage                   // rename and delete the space
-	CapTransfer                 // hand the space to another owner
-	CapDropIn                   // send files in with a Drop-In token
-	CapShareSpacePeople
-	CapShareSpaceLogin
-	CapShareSpacePublic
-	CapShareSpaceDrop
-	CapShareFilePeople
-	CapShareFileLogin
-	CapShareFilePublic
-	CapAdd // new documents and folders
-	CapTag // tags and external references: describing, not changing
+	CapView        Cap = 1 << iota // list, preview, search, read metadata
+	CapDownload                    // get the file itself
+	CapExport                      // bulk export (ZIP, bundle)
+	CapWrite                       // upload, edit, move within the space, tag
+	CapMove                        // move out of the space
+	CapDelete                      // move to the trash
+	CapPurge                       // delete for good, empty the trash
+	CapManage                      // rename and delete the space
+	CapTransfer                    // hand the space to another owner
+	CapDropIn                      // send files in with a Drop-In token
+	CapSharePeople                 // with people and teams, the space or a file
+	CapShareLinks                  // sign-in and public links; the space's settings say which
+	CapShareDrop                   // links to upload into the space
+	CapAdd                         // new documents and folders
+	CapTag                         // tags and external references: describing, not changing
 )
 
 var capNames = []struct {
@@ -44,18 +40,33 @@ var capNames = []struct {
 	n string
 }{{CapView, "view"}, {CapDownload, "download"}, {CapExport, "export"}, {CapWrite, "write"}, {CapAdd, "add"}, {CapTag, "tag"}, {CapMove, "move"},
 	{CapDelete, "delete"}, {CapPurge, "purge"}, {CapManage, "manage"}, {CapTransfer, "transfer"}, {CapDropIn, "drop_in"},
-	{CapShareSpacePeople, "share.space.people"}, {CapShareSpaceLogin, "share.space.login_link"},
-	{CapShareSpacePublic, "share.space.public_link"}, {CapShareSpaceDrop, "share.space.drop_link"},
-	{CapShareFilePeople, "share.file.people"}, {CapShareFileLogin, "share.file.login_link"}, {CapShareFilePublic, "share.file.public_link"}}
+	{CapSharePeople, "share.people"}, {CapShareLinks, "share.links"}, {CapShareDrop, "share.drop"}}
 
 const (
 	capRead  = CapView | CapDownload | CapExport
-	capShare = CapShareSpacePeople | CapShareSpaceLogin | CapShareSpacePublic | CapShareSpaceDrop |
-		CapShareFilePeople | CapShareFileLogin | CapShareFilePublic
-	capAll = capRead | CapWrite | CapAdd | CapTag | CapMove | CapDelete | CapPurge | CapManage | CapTransfer | CapDropIn | capShare
+	capShare = CapSharePeople | CapShareLinks | CapShareDrop
+	capAll   = capRead | CapWrite | CapAdd | CapTag | CapMove | CapDelete | CapPurge | CapManage | CapTransfer | CapDropIn | capShare
 	// capFile: what a grant on a single file can give
 	capFile = CapView | CapDownload | CapWrite
 )
+
+// capRequires says what a permission is useless without; parents come first.
+// drop_in stands alone on purpose: a Drop-In key sees nothing.
+var capRequires = []struct{ c, needs Cap }{
+	{CapDownload, CapView}, {CapExport, CapDownload}, {CapWrite, CapView}, {CapAdd, CapView}, {CapTag, CapView},
+	{CapMove, CapView}, {CapDelete, CapView}, {CapPurge, CapDelete}, {CapManage, CapView}, {CapTransfer, CapView},
+	{CapSharePeople, CapView}, {CapShareLinks, CapView}, {CapShareDrop, CapView},
+}
+
+// withRequired drops what lacks what it requires.
+func withRequired(c Cap) Cap {
+	for _, r := range capRequires {
+		if !c.Has(r.needs) {
+			c &^= r.c
+		}
+	}
+	return c
+}
 
 // Has reports whether all of want are present.
 func (c Cap) Has(want Cap) bool { return c&want == want }
@@ -88,7 +99,8 @@ type InstCap uint16
 
 // Instance permissions.
 const (
-	InstUsers InstCap = 1 << iota
+	InstAdministrator InstCap = 1 << iota // only the Administrator role, see requireAdministrator
+	InstUsers
 	InstTeams
 	InstTeamsCreate
 	InstRoles
@@ -104,7 +116,7 @@ const (
 var instNames = []struct {
 	c InstCap
 	n string
-}{{InstUsers, "users.manage"}, {InstTeams, "teams.manage"}, {InstTeamsCreate, "teams.create"}, {InstRoles, "roles.manage"},
+}{{InstAdministrator, "administrator"}, {InstUsers, "users.manage"}, {InstTeams, "teams.manage"}, {InstTeamsCreate, "teams.create"}, {InstRoles, "roles.manage"},
 	{InstSpacesCreate, "spaces.create"}, {InstSpacesRecover, "spaces.recover"}, {InstTags, "tags.manage"},
 	{InstBackups, "backups.manage"}, {InstSettings, "settings.manage"}, {InstAudit, "audit.view"}, {InstPlugins, "plugins.manage"}}
 
@@ -191,54 +203,18 @@ func requireInst(p *Principal, want InstCap) error {
 	return nil
 }
 
-// effectiveCaps applies key restrictions to what a user holds.
+// effectiveCaps applies a key's limit and what permissions require.
 func effectiveCaps(p *Principal, spaceID string, c Cap) Cap {
 	if p.Via == "system" {
 		return capAll
 	}
-	if p.ScopeSpaceID != "" && p.ScopeSpaceID != spaceID {
-		return 0
-	}
-	if p.ReadOnly {
-		c &= capRead
-	}
-	if p.Via == "apikey" {
-		c &= p.KeyCaps
-		if !p.KeyAllSpaces && !slices.Contains(p.KeySpaces, spaceID) {
+	if l := p.Limit; l != nil {
+		if !l.AllSpaces && !slices.Contains(l.Spaces, spaceID) {
 			return 0
 		}
+		c &= l.Caps
 	}
-	return c
-}
-
-// permCap maps the permission levels used by many callers to permissions.
-func permCap(want Perm) Cap {
-	switch want {
-	case PermRead:
-		return CapView
-	case PermWrite:
-		return CapWrite
-	case PermDelete:
-		return CapDelete
-	case PermManage:
-		return CapManage
-	}
-	return 0
-}
-
-// capsPerm summarizes permissions as the highest level (for the UI).
-func capsPerm(c Cap) Perm {
-	switch {
-	case !c.Has(CapView):
-		return PermNone
-	case !c.Has(CapWrite): // also for an owner of a space that isn't open
-		return PermRead
-	case c.Has(CapManage):
-		return PermManage
-	case c.Has(CapDelete):
-		return PermDelete
-	}
-	return PermWrite
+	return withRequired(c)
 }
 
 // roleLabel names a permission set for display: a built-in role if it matches.
@@ -252,7 +228,7 @@ func roleLabel(c Cap) string {
 		return "restricted_viewer"
 	case capRead:
 		return "viewer"
-	case capRead | CapWrite | CapDropIn:
+	case capRead | CapWrite | CapAdd | CapTag | CapDropIn:
 		return "editor"
 	case capAll &^ CapTransfer:
 		return "manager"
@@ -311,26 +287,40 @@ func (s *Service) docCaps(ctx context.Context, q db.Querier, p *Principal, docID
 // pluginCaps: a plugin has what it declares, within the space's write policy
 // and only in spaces it applies to. It needs no user.
 func (s *Service) pluginCaps(ctx context.Context, q db.Querier, p *Principal, spaceID string) (Cap, error) {
-	var policy string
+	var names []string
 	var applies bool
-	err := q.QueryRow(ctx, `SELECT write_policy, plugin_applies(id, $2) FROM spaces WHERE id=$1`, spaceID, p.Plugin).Scan(&policy, &applies)
+	err := q.QueryRow(ctx, `SELECT ARRAY(SELECT n FROM unnest($3::text[]) n WHERE write_policy_allows(s.write_policy, n)), plugin_applies(s.id, $2)
+		FROM spaces s WHERE s.id = $1`, spaceID, p.Plugin, (CapView|CapDownload|p.PluginCaps).Names()).Scan(&names, &applies)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, errf(ErrNotFound, "space not found")
 	}
 	if err != nil || !applies {
 		return 0, err
 	}
-	caps := CapView | CapDownload | p.KeyCaps
-	if policy != WriteOpen {
-		caps &^= CapWrite | CapMove | CapDelete | CapPurge
+	return capsFromNames(names), nil
+}
+
+// sharingOn refuses what the space's settings switch off: which kinds of link,
+// and whether single files can be shared with people.
+func (s *Service) sharingOn(ctx context.Context, q db.Querier, spaceID, what string) error {
+	var on bool
+	err := q.QueryRow(ctx, `SELECT CASE $2 WHEN 'login' THEN allow_login_links WHEN 'public' THEN allow_public_links
+		WHEN 'file' THEN allow_file_shares ELSE false END FROM spaces WHERE id = $1`, spaceID, what).Scan(&on)
+	if err != nil {
+		return err
 	}
-	if policy == WriteReadOnly || policy == WriteFrozen {
-		caps &^= CapAdd
+	if !on {
+		return errf(ErrForbidden, "this kind of sharing is switched off for this space")
 	}
-	if policy == WriteFrozen {
-		caps &^= CapTag
+	return nil
+}
+
+// requireFileSharing checks that the caller may share a document with people.
+func (s *Service) requireFileSharing(ctx context.Context, q db.Querier, p *Principal, docID, spaceID string) error {
+	if err := s.requireDocCap(ctx, q, p, docID, spaceID, CapSharePeople); err != nil {
+		return err
 	}
-	return caps, nil
+	return s.sharingOn(ctx, q, spaceID, "file")
 }
 
 // requireReadable refuses content that a processing plugin holds or blocked.

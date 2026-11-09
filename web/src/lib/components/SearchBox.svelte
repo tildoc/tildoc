@@ -1,7 +1,7 @@
 <script>
   import { tx } from '#lib/i18n/index.js';
-  // Type, pick a document, open it in the viewer. Ctrl+Enter, or the last row, leads
-  // to the full results with their filters. In the Ctrl+K palette and on the start page.
+  // Type, pick a document, open it in the viewer. Ctrl+Shift+End, or the last row, leads
+  // to the full results with their filters. In the Ctrl+Enter palette and on the start page.
   import { openView } from '../nav.js';
   import { goto } from '$app/navigation';
   import Icon from './Icon.svelte';
@@ -65,7 +65,8 @@
   }
 
   function key(e) {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.shiftKey) return; // the shortcut for the search itself
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'End') {
       e.preventDefault();
       if (q.trim()) all();
     } else if (e.key === 'Escape') {
@@ -100,7 +101,7 @@
     <Icon name="search" />
     <input bind:this={input} bind:value={q} oninput={changed} onkeydown={key} placeholder={tx('quicksearch_search_names_and_contents')}
       aria-label={tx('quicksearch_search_names_and_contents')} role="combobox" aria-expanded={hits.length > 0} aria-controls="qs-list" aria-activedescendant={hits.length ? `qs-${sel}` : undefined} />
-    <kbd>{inline ? 'Ctrl K' : 'Esc'}</kbd>
+    <kbd>{inline ? 'Ctrl Enter' : 'Esc'}</kbd>
   </div>
   {#if showResults}
     <ul id="qs-list" role="listbox" onmousedown={(e) => e.preventDefault()}>
@@ -118,7 +119,7 @@
       <li id="qs-{hits.length}" role="option" aria-selected={sel === hits.length}>
         <button class="all" class:sel={sel === hits.length} onmousemove={() => (sel = hits.length)} onclick={all}>
           {total > hits.length ? tx('quicksearch_show_all_x_results', { total }) : hits.length ? tx('quicksearch_show_results_with_filters') : tx('quicksearch_no_documents_match_search_with_filters')}
-          <kbd>Ctrl Enter</kbd>
+          <kbd>Ctrl Shift End</kbd>
         </button>
       </li>
     </ul>

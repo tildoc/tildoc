@@ -80,6 +80,7 @@ func (s *Server) routes(mux *http.ServeMux) []string {
 	h("POST /api/v1/share-links", s.authed(s.createLink))
 	h("DELETE /api/v1/share-links/{id}", s.authed(s.revokeLink))
 	h("GET /api/v1/shared", s.authed(s.sharedFiles))
+	h("GET /api/v1/shared/spaces", s.authed(s.sharedSpaces))
 	h("GET /api/v1/permissions", s.authed(s.permissionCatalogue))
 	h("GET /api/v1/roles", s.authed(s.listRoles))
 	h("POST /api/v1/roles", s.authed(s.createRole))

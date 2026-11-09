@@ -256,6 +256,7 @@ var apiDocs = map[string]routeDoc{
 	"POST /api/v1/share-links":                     {Summary: "Create a share link.", Tag: tagSharing, Body: typ[core.NewShareLink](), Resp: typ[shareLinkCreated](), Status: 201, Note: "The URL is returned only here; its fragment holds the token.", Errs: []int{404}},
 	"DELETE /api/v1/share-links/{id}":              {Summary: "Revoke a share link.", Tag: tagSharing, Auth: authSession},
 	"GET /api/v1/shared":                           {Summary: "List files shared with the caller.", Tag: tagSharing, Resp: typ[[]core.FileInfo]()},
+	"GET /api/v1/shared/spaces":                    {Summary: "List spaces the caller cannot open but holds single files of.", Tag: tagSharing, Resp: typ[[]core.SharedSpace]()},
 	"POST /api/v1/public/open": {Summary: "Open a share link with its token.", Tag: tagSharing, Auth: authPublic, Body: typ[shareOpenBody](), Resp: typ[core.ShareInfo](),
 		Note: "Sets the cookie of this link. 401 has the code password or login.", Errs: []int{401, 404, 429}, ErrBody: map[int]reflect.Type{401: typ[shareOpenError]()}},
 	"GET /api/v1/public/{link}":              {Summary: "Read what a share link shows.", Tag: tagSharing, Auth: authShare, Resp: typ[core.ShareInfo]()},
@@ -286,7 +287,7 @@ var apiDocs = map[string]routeDoc{
 		Query: []param{qr("path", "File name or relative path."), q("import", "Import batch id.")}, Headers: uploadHeaders, Errs: uploadErrs},
 	"POST /api/v1/folders/{id}/new-file": {Summary: "Create an empty file.", Tag: tagFolders, Body: typ[teamNameBody](), Resp: typ[core.FileInfo](), Status: 201, Errs: writeErrs},
 	"GET /api/v1/folders/{id}/export": {Summary: "Download a folder as ZIP.", Tag: tagFolders, Content: "application/zip", ContentDesc: "The archive. Errors after the start abort the stream.",
-		Query: []param{q("format", "zip (default).")}, Errs: []int{400, 403}},
+		Query: []param{q("format", "zip (default)."), q("items", "Only these direct children, comma separated (at most 200).")}, Errs: []int{400, 403}},
 
 	// files
 	"GET /api/v1/files/{id}": {Summary: "Read a file (a link to a document).", Tag: tagFiles, Resp: typ[core.FileInfo](), RespAlt: typ[fileWithDocument](),
@@ -336,8 +337,8 @@ var apiDocs = map[string]routeDoc{
 	"DELETE /api/v1/collections/{id}":             {Summary: "Delete a collection.", Tag: tagCollections, Errs: []int{403}},
 	"POST /api/v1/collections/{id}/items":         {Summary: "Add documents to a collection.", Tag: tagCollections, Body: typ[addCollectionItemsBody](), Resp: typ[collectionDetail](), Errs: []int{403}},
 	"DELETE /api/v1/collections/{id}/items/{doc}": {Summary: "Remove a document from a collection.", Tag: tagCollections, Resp: typ[collectionDetail](), Errs: []int{403}},
-	"GET /api/v1/collections/{id}/export": {Summary: "Download a collection as ZIP or bundle.", Tag: tagCollections, Content: "application/zip", ContentDesc: "The archive (application/zip, or application/x-tar for a bundle). Errors after the start abort the stream.",
-		Query: []param{q("format", "zip (default) or bundle.")}, Errs: []int{400, 403}},
+	"GET /api/v1/collections/{id}/export": {Summary: "Download a collection as ZIP.", Tag: tagCollections, Content: "application/zip", ContentDesc: "The archive. Errors after the start abort the stream.",
+		Errs: []int{400, 403}},
 
 	// bulk
 	"POST /api/v1/bulk/move":             {Summary: "Move files and folders.", Tag: tagBulk, Body: typ[bulkBody](), Resp: typ[bulkResult](), Note: "Failures per item are listed in errors."},
@@ -365,7 +366,7 @@ var apiDocs = map[string]routeDoc{
 
 	// transfers
 	"POST /api/v1/transfers": {Summary: "Upload a ZIP or bundle for import.", Tag: tagTransfers, RawBody: contentStream, Resp: typ[core.Transfer](), Status: 202, Errs: []int{400, 404, 413},
-		Query: []param{qr("kind", "import_bundle or import_zip."), q("space_name", "Name of a new space."), q("space_slug", "Slug of a new space."), q("team_id", "Team that owns a new space."), q("folder_id", "Target folder; required for import_zip.")}},
+		Query: []param{qr("kind", "import_bundle or import_zip."), q("space_name", "Name of a new space."), q("space_slug", "Slug of a new space."), q("team_id", "Team that owns a new space."), q("folder_id", "Target folder; required for import_zip."), q("latest_only", "1: leave out old versions of a bundle."), q("no_metadata", "1: leave out tags, text and variants of a bundle.")}},
 	"GET /api/v1/transfers":      {Summary: "List the caller's transfers.", Tag: tagTransfers, Resp: typ[[]core.Transfer]()},
 	"GET /api/v1/transfers/{id}": {Summary: "Read a transfer.", Tag: tagTransfers, Resp: typ[core.Transfer]()},
 

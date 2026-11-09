@@ -150,7 +150,7 @@ func TestBundleRoundTrip(t *testing.T) {
 	// another server, another user: remapped into a new space
 	env2, carol := secondInstance(t)
 	res := ck(env2.Svc.ImportBundle(f.ctx, carol, bytes.NewReader(bundle.Bytes()), nil, core.ImportOptions{NewSpaceName: "Archiv Alice"}, nil))
-	if res.Documents != 2 || res.Places != 3 || res.Collections != 1 || res.BlobsExisting != 0 {
+	if res.Documents != 2 || res.Places != 3 || res.BlobsExisting != 0 {
 		t.Fatalf("import result: %+v", res)
 	}
 	sp := ck(env2.Svc.GetSpace(f.ctx, carol, res.SpaceID))
@@ -177,8 +177,8 @@ func TestBundleRoundTrip(t *testing.T) {
 		t.Fatalf("imported text not searchable: %d", h.Total)
 	}
 	cols := ck(env2.Svc.ListCollections(f.ctx, carol))
-	if len(cols) != 1 || cols[0].Name != "Wichtig" || cols[0].Count != 1 {
-		t.Fatalf("collections: %+v", cols)
+	if len(cols) != 0 {
+		t.Fatalf("collections left their server: %+v", cols)
 	}
 	var jobs int
 	env2.Pool.QueryRow(f.ctx, `SELECT count(*) FROM blob_steps WHERE status='pending' AND encode(sha256,'hex') = $1`, v2.File.SHA256.Hex()).Scan(&jobs)
@@ -201,18 +201,91 @@ func TestBundleRoundTrip(t *testing.T) {
 	if local.BlobsNew != 0 || len(blobFiles(t, f)) != before {
 		t.Fatalf("same-server import stored content again: %+v", local)
 	}
+}
 
-	// collection bundle: one folder named after the collection
-	var cb bytes.Buffer
-	if err := f.svc.ExportBundle(f.ctx, f.alice, core.ExportScope{Kind: "collection", ID: coll.ID}, &cb, nil); err != nil {
+func TestImportOptions(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.put(t, f.alice, f.home.ID, "/a.pdf", "%PDF one")
+	v2 := f.put(t, f.alice, f.home.ID, "/a.pdf", "%PDF two")
+	setupDerived(t, f, v2, "Inhalt Zebrastreifen")
+	tag := ck(f.svc.CreateTag(f.ctx, f.alice, "Akte", "#1f4e79"))
+	if err := f.svc.TagDocument(f.ctx, f.alice, v2.File.DocumentID, tag.ID); err != nil {
 		t.Fatal(err)
 	}
-	cr := ck(env2.Svc.ImportBundle(f.ctx, carol, &cb, nil, core.ImportOptions{TargetFolderID: sp.RootFolderID}, nil))
-	if cr.Collections != 1 || cr.Merged != 1 {
-		t.Fatalf("collection import: %+v", cr)
+	var bundle bytes.Buffer
+	if err := f.svc.ExportBundle(f.ctx, f.alice, core.ExportScope{Kind: "space", ID: f.home.ID}, &bundle, nil); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := env2.Svc.FileByPath(f.ctx, carol, sp.ID, []string{"Wichtig", "vertrag.pdf"}); err != nil {
-		t.Fatalf("collection folder: %v", err)
+	env2, carol := secondInstance(t)
+	imported := func(name string, opt core.ImportOptions) *core.Document {
+		opt.NewSpaceName = name
+		res := ck(env2.Svc.ImportBundle(f.ctx, carol, bytes.NewReader(bundle.Bytes()), nil, opt, nil))
+		file := ck(env2.Svc.FileByPath(f.ctx, carol, res.SpaceID, []string{"a.pdf"}))
+		return ck(env2.Svc.GetDocument(f.ctx, carol, file.DocumentID))
+	}
+	if d := imported("Nur neu", core.ImportOptions{LatestOnly: true, NoMetadata: true}); len(d.Versions) != 1 || d.Version != 1 || len(d.Tags) != 0 || d.HasText || len(d.Variants) != 0 {
+		t.Fatalf("reduced import: versions %d, version %d, tags %v, text %v, variants %v", len(d.Versions), d.Version, d.Tags, d.HasText, d.Variants)
+	}
+	if d := imported("Ohne Verlauf", core.ImportOptions{LatestOnly: true}); len(d.Versions) != 1 || len(d.Tags) != 1 || !d.HasText || len(d.Variants) == 0 {
+		t.Fatalf("latest only: versions %d, tags %v, text %v, variants %v", len(d.Versions), d.Tags, d.HasText, d.Variants)
+	}
+}
+
+func TestExportRules(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	admin := session(t, f.svc, "admin", "supersecret")
+	a := f.put(t, f.alice, f.home.ID, "/a.txt", "A")
+	f.put(t, f.alice, f.home.ID, "/b.txt", "B")
+	f.put(t, f.alice, f.home.ID, "/Sub/c.txt", "C")
+	root := ck(f.svc.FolderByPath(f.ctx, f.alice, f.home.ID, nil))
+	coll := ck(f.svc.CreateCollection(f.ctx, f.alice, "Akte", "", nil))
+	if err := f.svc.AddToCollection(f.ctx, f.alice, coll.ID, []string{a.File.DocumentID}); err != nil {
+		t.Fatal(err)
+	}
+
+	// only spaces have bundles
+	for _, kind := range []string{"folder", "collection"} {
+		id := root.ID
+		if kind == "collection" {
+			id = coll.ID
+		}
+		if err := f.svc.ExportBundle(f.ctx, f.alice, core.ExportScope{Kind: kind, ID: id}, io.Discard, nil); core.KindOf(err) != core.ErrInvalid {
+			t.Fatalf("%s bundle: %v", kind, err)
+		}
+	}
+
+	// a selection: only what was chosen
+	var buf bytes.Buffer
+	if err := f.svc.ExportZip(f.ctx, f.alice, core.ExportScope{Kind: "folder", ID: root.ID, Items: []string{a.File.LinkID}}, &buf, nil); err != nil {
+		t.Fatal(err)
+	}
+	names := zipEntries(t, buf.Bytes())
+	if len(names) != 2 { // the root directory and a.txt
+		t.Fatalf("selection: %v", names)
+	}
+	if err := f.svc.ExportZip(f.ctx, f.alice, core.ExportScope{Kind: "folder", ID: root.ID, Items: []string{"nope"}}, io.Discard, nil); core.KindOf(err) != core.ErrInvalid {
+		t.Fatalf("invalid item: %v", err)
+	}
+
+	// export without download is no export
+	noDownload := *f.alice
+	noDownload.Via, noDownload.Limit = "apikey", &core.KeyLimit{Caps: core.CapView | core.CapExport, AllSpaces: true}
+	if err := f.svc.ExportZip(f.ctx, &noDownload, core.ExportScope{Kind: "space", ID: f.home.ID}, io.Discard, nil); core.KindOf(err) != core.ErrForbidden {
+		t.Fatalf("export without download: %v", err)
+	}
+	if c := ck(f.svc.GetCollection(f.ctx, &noDownload, coll.ID)); c.Exportable != 0 || c.Count != 1 {
+		t.Fatalf("exportable: %+v", c)
+	}
+	if _, err := f.svc.ExportName(f.ctx, &noDownload, core.ExportScope{Kind: "collection", ID: coll.ID}, ".zip"); core.KindOf(err) != core.ErrForbidden {
+		t.Fatalf("collection without exportable documents: %v", err)
+	}
+	if c := ck(f.svc.GetCollection(f.ctx, f.alice, coll.ID)); c.Exportable != 1 {
+		t.Fatalf("exportable: %+v", c)
+	}
+	if _, err := f.svc.CreateRole(f.ctx, admin, "Nur Export", "space", []string{"view", "export"}); core.KindOf(err) != core.ErrInvalid {
+		t.Fatalf("role with export but no download: %v", err)
 	}
 }
 

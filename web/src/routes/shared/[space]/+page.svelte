@@ -1,19 +1,22 @@
 <script>
   import { tx } from '#lib/i18n/index.js';
-  // Single files other people shared with you.
+  // A space the user can't open: only the files shared with them, without folders.
   import { get } from '#lib/api.js';
+  import { page } from '$app/state';
   import { openView } from '#lib/nav.js';
-  import { errorToast } from '#lib/state.svelte.js';
+  import { session, errorToast } from '#lib/state.svelte.js';
   import { size, date, shortType } from '#lib/format.js';
 
-  let files = $state(null);
-  $effect(() => { get('/shared').then((f) => (files = f)).catch(errorToast); });
+  let all = $state(null);
+  $effect(() => { get('/shared').then((f) => (all = f)).catch(errorToast); });
+  const files = $derived(all?.filter((f) => f.space_id === page.params.space && !f.folder_id));
+  const name = $derived(session.sharedSpaces.find((s) => s.id === page.params.space)?.name ?? '');
 </script>
 
-<svelte:head><title>{tx('shared_shared_with_me_tildoc')}</title></svelte:head>
+<svelte:head><title>{tx('shared_title', { name })}</title></svelte:head>
 
 <div class="page">
-  <header><h1>{tx('layout_shared_with_me')}</h1><p>{tx('shared_single_files_other_people_gave_you')}</p></header>
+  <header><h1>{name}</h1><p>{tx('layout_only_files_shared_with_you')}</p></header>
   {#if files}
     <div class="table-wrap">
       <table class="plain">

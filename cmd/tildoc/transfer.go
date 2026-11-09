@@ -20,7 +20,7 @@ func printJSON(v any) {
 	fmt.Println(string(b))
 }
 
-// exportCmd: tildoc export -user NAME (-space ID|SLUG | -folder ID | -collection ID) [-format zip|bundle] -o FILE
+// exportCmd: tildoc export -user NAME (-space ID|SLUG | -folder ID | -collection ID) [-format zip, or bundle for a space] -o FILE
 func exportCmd(ctx context.Context, cfg *config.Config, log *slog.Logger, args []string) error {
 	fs := flag.NewFlagSet("export", flag.ExitOnError)
 	user := fs.String("user", "", "act as this user (permissions apply)")
