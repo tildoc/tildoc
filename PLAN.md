@@ -1835,6 +1835,15 @@ Saved before this trial: `git stash list`, "Phase 45 UI corrections, before the 
 
 **Decided:** the folder tree stays under each space row; Collections leave the sidebar; `/search` stays without a navigation entry, reached from the last row of the search and with Ctrl+Enter in the search field.
 
+### Phase 47 — Left side and keyboard
+
+- [x] 47.1 Logo on top of the left side, then name and version, then the field to find a space
+- [x] 47.2 "Spaces" and "Team spaces" are the buttons to their management pages; the duplicates at the bottom are gone
+  On hover they show the settings icon on their right side.
+- [x] 47.3 Both groups always get half of the available height
+- [x] 47.4 Search results: arrow keys move through the hits, Enter opens, coming back continues at the same hit
+- [ ] 47.5 Keyboard shortcut for the start page (suggested, to be decided)
+
 ## Open Topics
 
 Collected 2026-11-08; each becomes a phase or step when picked up.

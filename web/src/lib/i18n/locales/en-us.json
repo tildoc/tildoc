@@ -888,5 +888,6 @@
   "start_no_collections_yet": "No collections yet.",
   "start_created_collection_x": "Created collection {{name}}",
   "layout_find_space": "Find a space",
-  "layout_no_space_found": "No space with this name."
+  "layout_no_space_found": "No space with this name.",
+  "layout_start_page": "Start page"
 }

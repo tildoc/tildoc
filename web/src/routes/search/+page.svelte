@@ -1,4 +1,10 @@
+<script module>
+  // coming back from the viewer continues at the same hit
+  let remembered = { key: '', sel: 0 };
+</script>
+
 <script>
+  import { tick } from 'svelte';
   import { tx } from '#lib/i18n/index.js';
   import { openView } from '#lib/nav.js';
   import { preloadDoc, cancelPreload } from '#lib/preload.js';
@@ -41,7 +47,10 @@
     const seq = ++loadSeq; // an older, slower answer must not replace a newer one
     try {
       const r = await get(`/search?${params}`);
-      if (seq === loadSeq) result = r;
+      if (seq === loadSeq) {
+        result = r;
+        sel = remembered.key === hitsKey() ? Math.min(remembered.sel, Math.max(0, r.hits.length - 1)) : 0;
+      }
     } catch (e) {
       if (seq === loadSeq) errorToast(e);
     }
@@ -60,7 +69,35 @@
     goto(`/search?${p}`, { keepFocus: true });
   }
 
+  let sel = $state(0);
+  let list = $state();
+  let queryField = $state();
+  const hitsKey = () => `${page.url.search}|${offset}|${space}|${mime}|${status}|${tag}|${coll}`;
+
+  async function moveSel(by) {
+    sel = Math.max(0, Math.min(result.hits.length - 1, sel + by));
+    await tick();
+    list?.children[sel]?.scrollIntoView({ block: 'nearest' });
+  }
+  function keydown(e) {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || !result?.hits.length) return;
+    if (e.target === queryField && e.key === 'ArrowDown') {
+      e.preventDefault();
+      queryField.blur(); // the arrows now move through the hits
+      return;
+    }
+    if (e.target.closest?.('input, select, textarea, [contenteditable]')) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      moveSel(e.key === 'ArrowDown' ? 1 : -1);
+    } else if (e.key === 'Enter' && !e.target.closest?.('a, button')) {
+      e.preventDefault();
+      open(result.hits[sel]);
+    }
+  }
+
   function open(h) {
+    remembered = { key: hitsKey(), sel: result.hits.indexOf(h) };
     const p = new URLSearchParams();
     if (q) p.set('q', q);
     if (h.page) p.set('page', h.page);
@@ -75,6 +112,8 @@
   const dir = (h) => h.path.slice(0, h.path.length - h.name.length - 1) || '/';
 </script>
 
+<svelte:window onkeydown={keydown} />
+
 <div class="page">
   <header>
     <h1>{q || tag || coll ? tx('layout_search') : tx('layout_all_documents')}</h1>
@@ -82,7 +121,7 @@
 
   <form class="searchbar" onsubmit={submit} role="search">
     <Icon name="search" />
-    <input bind:value={input} placeholder={tx('search_words_in_names_and_contents')} aria-label={tx('quicksearch_search_names_and_contents')} />
+    <input bind:this={queryField} bind:value={input} placeholder={tx('search_words_in_names_and_contents')} aria-label={tx('quicksearch_search_names_and_contents')} />
     <button class="primary">{tx('layout_search')}</button>
   </form>
 
@@ -120,9 +159,9 @@
 
   {#if result}
     {#if result.hits.length}
-      <ol class="results">
-        {#each result.hits as h (h.link_id)}
-          <li>
+      <ol class="results" bind:this={list}>
+        {#each result.hits as h, i (h.link_id)}
+          <li class:sel={sel === i} aria-current={sel === i ? 'true' : undefined}>
             <span class="ic {iconFor({ kind: 'file', mime: h.mime })}"><Icon name={iconFor({ kind: 'file', mime: h.mime })} size={20} /></span>
             <div class="body">
               <button class="link name" onclick={() => open(h)} onpointerenter={() => preloadDoc(h)} onpointerleave={cancelPreload} onfocus={() => preloadDoc(h)}>{h.name}</button>
@@ -164,6 +203,7 @@
   .total { margin-left: 4px; }
   .results { list-style: none; margin: 8px 0 0; padding: 0; }
   .results li { display: flex; gap: 14px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+  .results li.sel { background: var(--accent-soft); box-shadow: -10px 0 0 var(--accent-soft), 10px 0 0 var(--accent-soft); }
   .ic { color: var(--ink-2); padding-top: 3px; flex: none; }
   .ic.pdf { color: var(--err); }
   .body { min-width: 0; flex: 1; }

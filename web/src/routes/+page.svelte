@@ -37,6 +37,7 @@
   }
 </script>
 
+{#if session.user}<!-- nothing may load before login: a 401 would beat the redirect to first setup -->
 <div class="page">
   <div class="search"><SearchBox bind:this={box} inline /></div>
   {#if !session.spaces.length}<p class="muted">{tx('home_you_have_no_spaces_yet_create')}</p>{/if}
@@ -72,6 +73,7 @@
     </table>
   </div>
 </div>
+{/if}
 
 {#if editing}<CollectionForm collection={editing} onsaved={() => (editing = null)} onclose={() => (editing = null)} />{/if}
 

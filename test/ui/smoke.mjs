@@ -352,11 +352,16 @@ await step('start page: search and collections', async () => {
   await page.locator('.search').getByRole('option', { name: /Show/ }).waitFor();
   await box.press('Control+Enter');
   await page.waitForURL('**/search?**');
+  await page.locator('.results li.sel').waitFor();
+  await page.keyboard.press('Enter');
+  await page.waitForURL('**/view/**');
+  await page.keyboard.press('Escape');
+  await page.waitForURL('**/search?**');
   await page.goto(BASE);
   await page.locator('table.plain tbody tr', { hasText: 'Steuer 2025' }).waitFor();
   await page.getByRole('button', { name: 'Create collection' }).waitFor();
   await page.getByLabel('Find a space').fill('no such space');
-  await page.locator('nav.rail .none').waitFor();
+  await page.locator('nav.rail .none').first().waitFor();
   await page.getByLabel('Find a space').fill('');
   await page.locator('nav.rail .row-node.top').first().waitFor();
   await page.locator('body').click();
@@ -441,11 +446,11 @@ await step('prefer browser pdf viewer', async () => {
 });
 
 await step('teams and team space', async () => {
-  await page.getByRole('link', { name: 'Teams' }).click();
+  await page.getByRole('link', { name: 'Team spaces' }).click();
   await page.getByLabel('Name', { exact: true }).fill('Buchhaltung');
   await page.getByRole('button', { name: 'Create team' }).click();
   await page.getByRole('button', { name: 'Buchhaltung' }).waitFor();
-  await page.getByRole('link', { name: 'Spaces' }).click();
+  await page.getByRole('link', { name: 'Spaces', exact: true }).click();
   await page.getByLabel('Name', { exact: true }).fill('Belege');
   await page.getByLabel('Belongs to').selectOption({ label: 'Team Buchhaltung' });
   await page.getByRole('button', { name: 'Create space' }).click();
@@ -471,7 +476,7 @@ await step('admin', async () => {
 });
 
 await step('share a space', async () => {
-  await page.getByRole('link', { name: 'Spaces' }).click();
+  await page.getByRole('link', { name: 'Spaces', exact: true }).click();
   await row('Ada Admin').getByRole('button', { name: 'Share' }).click();
   const dlg = page.getByRole('dialog');
   await dlg.getByLabel('User to add').fill('bob');

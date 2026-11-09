@@ -81,9 +81,7 @@
   const teamSpaces = $derived(session.spaces.filter((s) => s.owner_team_id));
   const nav = [
     ['/shared', 'link', tx('layout_shared_with_me')],
-    ['/trash', 'trash', tx('layout_trash')],
-    ['/spaces', 'space', tx('common_spaces')],
-    ['/teams', 'users', tx('layout_teams')]
+    ['/trash', 'trash', tx('layout_trash')]
   ];
 </script>
 
@@ -104,32 +102,29 @@
     </header>
 
     <nav class="rail" aria-label={tx('layout_spaces_and_settings')} onclick={(e) => e.target.closest('a,button.lbl') && (ui.sidebarOpen = false)} role="presentation">
-      <div class="brand"><a href="/" class="home" aria-label="Home"><img src="/icon-64.png" alt="" width="22" height="22" /></a><a href={SOURCE_URL} target="_blank" rel="noopener noreferrer" title={tx('common_source_code_on_github')}>tildoc</a><span class="ver" title={tx('history_version', { version: session.user?.version })}>{session.user?.version}</span></div>
+      <div class="brand"><a href="/" class="home" aria-label={tx('layout_start_page')} title={tx('layout_start_page')}><img src="/icon-180.png" alt="" width="60" height="60" /></a><div class="prog"><a href={SOURCE_URL} target="_blank" rel="noopener noreferrer" title={tx('common_source_code_on_github')}>tildoc</a><span class="ver" title={tx('history_version', { version: session.user?.version })}>{session.user?.version}</span></div></div>
       <input class="findspace" type="search" bind:value={spaceFilter} placeholder={tx('layout_find_space')} aria-label={tx('layout_find_space')}
         onkeydown={(e) => { if (e.key === 'Escape' && spaceFilter) { e.preventDefault(); spaceFilter = ''; } }} />
 
       <div class="groups">
-        {#if !spaceFilter.trim() || ownSpaces.some(matches)}
-          <section>
-            <h2 class="group">{tx('common_spaces')}</h2>
-            <ul class="tree" role="tree" aria-label={tx('common_spaces')} use:fadeEdges>
-              {#each ownSpaces as s (s.id)}
-                <FolderTree space={s} current={currentFolder} ondropon={dropOnTree} hidden={!matches(s)} />
-              {/each}
-            </ul>
-          </section>
-        {/if}
-        {#if teamSpaces.some(matches)}
-          <section>
-            <h2 class="group">{tx('teams_team_spaces')}</h2>
-            <ul class="tree" role="tree" aria-label={tx('teams_team_spaces')} use:fadeEdges>
-              {#each teamSpaces as s (s.id)}
-                <FolderTree space={s} current={currentFolder} ondropon={dropOnTree} hidden={!matches(s)} />
-              {/each}
-            </ul>
-          </section>
-        {/if}
-        {#if spaceFilter.trim() && !session.spaces.some(matches)}<p class="none">{tx('layout_no_space_found')}</p>{/if}
+        <section>
+          <a class="nav" class:active={path === '/spaces'} href="/spaces" aria-current={path === '/spaces' ? 'page' : undefined}><Icon name="space" size={17} /> {tx('common_spaces')}<span class="cog"><Icon name="settings" size={15} /></span></a>
+          <ul class="tree" role="tree" aria-label={tx('common_spaces')} use:fadeEdges>
+            {#each ownSpaces as s (s.id)}
+              <FolderTree space={s} current={currentFolder} ondropon={dropOnTree} hidden={!matches(s)} />
+            {/each}
+          </ul>
+          {#if spaceFilter.trim() && !ownSpaces.some(matches)}<p class="none">{tx('layout_no_space_found')}</p>{/if}
+        </section>
+        <section>
+          <a class="nav" class:active={path === '/teams'} href="/teams" aria-current={path === '/teams' ? 'page' : undefined}><Icon name="users" size={17} /> {tx('teams_team_spaces')}<span class="cog"><Icon name="settings" size={15} /></span></a>
+          <ul class="tree" role="tree" aria-label={tx('teams_team_spaces')} use:fadeEdges>
+            {#each teamSpaces as s (s.id)}
+              <FolderTree space={s} current={currentFolder} ondropon={dropOnTree} hidden={!matches(s)} />
+            {/each}
+          </ul>
+          {#if spaceFilter.trim() && !teamSpaces.some(matches)}<p class="none">{tx('layout_no_space_found')}</p>{/if}
+        </section>
       </div>
 
       <div class="foot">
@@ -179,11 +174,19 @@
   .brand { display: flex; align-items: center; gap: 9px; font-weight: 600; font-size: var(--t-md); color: var(--ink); padding: 2px 8px 12px; letter-spacing: -0.01em; }
   .brand a { color: inherit; }
   .brand .home { display: flex; }
+  .rail > .brand { flex-direction: column; gap: 8px; padding: 6px 8px 14px; }
+  .prog { display: flex; align-items: baseline; justify-content: center; gap: 8px; min-width: 0; max-width: 100%; }
   .ver { font-size: 0.72rem; font-weight: 300; color: var(--ink-2); letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .group { font-size: var(--t-sm); font-weight: 600; color: var(--ink-2); margin: 4px 8px 6px; }
   .findspace { margin: 0 2px 12px; width: calc(100% - 4px); font-size: var(--t-sm); padding: 5px 10px; }
   .groups { flex: 1; min-height: 80px; display: flex; flex-direction: column; gap: 14px; overflow: hidden; }
-  .groups section { display: flex; flex-direction: column; min-height: 72px; flex: 0 1 auto; }
+  .groups section { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
+  .groups .nav { flex: none; }
+  .cog { display: inline-flex; margin-left: auto; color: var(--ink-2); opacity: 0; transition: opacity 120ms; }
+  .nav:hover .cog, .nav:focus-visible .cog { opacity: 1; }
+  @media (hover: none) { .cog { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .cog { transition: none; } }
+  .groups .tree { padding-left: 10px; }
   .none { color: var(--ink-2); font-size: var(--t-sm); padding: 2px 10px 6px; margin: 0; }
   .tree { list-style: none; margin: 0; padding: 0; min-height: 0; overflow-y: auto; scrollbar-width: none; --fade-top: 0px; --fade-bottom: 0px;
     -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent);
