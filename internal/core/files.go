@@ -62,14 +62,13 @@ func (f *FileInfo) ETag() string { return `"` + f.MD5 + `"` }
 const fileSelect = `
 SELECT l.id::text, l.document_id::text, l.space_id::text, l.parent_id::text, l.name,
        folder_path(l.parent_id) || '/' || l.name,
-       b.size, b.sha256, b.md5, b.mime, d.current_version, coalesce(bp.status, 'pending'),
+       b.size, b.sha256, b.md5, b.mime, d.current_version, blob_status(d.sha256),
        (SELECT count(*) FROM entries x WHERE x.document_id = d.id AND x.deleted_at IS NULL),
        l.created_at, d.updated_at, l.original_path, l.import_id::text, d.meta, ` + tagsColumn + `,
        EXISTS (SELECT 1 FROM office_sessions o WHERE o.document_id = d.id AND o.expires_at > now())
 FROM entries l
 JOIN document_heads d ON d.id = l.document_id
-JOIN blobs b ON b.sha256 = d.sha256
-LEFT JOIN blob_ocr bp ON bp.sha256 = d.sha256`
+JOIN blobs b ON b.sha256 = d.sha256`
 
 func scanFile(row pgx.Row) (*FileInfo, error) {
 	f := &FileInfo{}

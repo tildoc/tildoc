@@ -145,7 +145,7 @@ func (s *Service) PurgeDocument(ctx context.Context, p *Principal, docID string)
 }
 
 // purgeDocuments deletes trashed documents matching cond and then their
-// content (blob, text, processing state, OCR variants), unless the content
+// content (blob, text, processing state, variants), unless the content
 // is still used by another document.
 func (s *Service) purgeDocuments(ctx context.Context, cond string, args ...any) (int, error) {
 	var ids []string

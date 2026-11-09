@@ -18,7 +18,6 @@ $$;
 CREATE TABLE instance_settings (
     singleton      boolean PRIMARY KEY DEFAULT true CHECK (singleton),
     instance_id    uuid NOT NULL DEFAULT uuidv7(),
-    ocr_preference text NOT NULL DEFAULT 'existing' CHECK (ocr_preference IN ('existing', 'tildoc')),
     backup_keep    integer NOT NULL DEFAULT 3 CHECK (backup_keep BETWEEN 1 AND 100),
     updated_at     timestamptz NOT NULL DEFAULT now(),
     public_links   boolean NOT NULL DEFAULT false
@@ -505,12 +504,13 @@ CREATE TABLE instance_plugins (
     enabled            boolean NOT NULL DEFAULT false,
     priority           integer NOT NULL DEFAULT 100, -- lower runs first
     spaces_may_opt_out boolean NOT NULL DEFAULT true,
+    settings           jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(settings) = 'object'),
+    setting_defs       jsonb NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(setting_defs) = 'array'), -- what the plugin offers
     updated_at         timestamptz NOT NULL DEFAULT now()
 );
-INSERT INTO instance_plugins(plugin, installed, enabled, priority) VALUES ('tildoc-ocr', true, true, 100);
 
 -- One plugin's work on one content. waiting: not its turn; partial: results
--- usable, the rest needs a tool that is missing (OCR).
+-- usable, the rest could not be done.
 CREATE TABLE blob_steps (
     id          uuid PRIMARY KEY DEFAULT uuidv7(),
     sha256      bytea NOT NULL REFERENCES blobs ON DELETE CASCADE,
@@ -522,6 +522,7 @@ CREATE TABLE blob_steps (
     result      jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(result) = 'object'),
     error       text NOT NULL DEFAULT '',
     attempts    integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    force       boolean NOT NULL DEFAULT false, -- a rerun: the plugin must not skip it
     lease_until timestamptz,
     updated_at  timestamptz NOT NULL DEFAULT now(),
     UNIQUE (sha256, plugin)
@@ -529,27 +530,39 @@ CREATE TABLE blob_steps (
 CREATE INDEX blob_steps_ready ON blob_steps(plugin, updated_at) WHERE status IN ('pending', 'processing');
 CREATE INDEX blob_steps_restricted ON blob_steps(sha256) WHERE access <> 'open';
 
--- what the UI and search show as the state of a file
-CREATE VIEW blob_ocr AS
-    SELECT sha256, CASE status WHEN 'waiting' THEN 'pending' ELSE status END AS status,
-           coalesce(result->>'kind', '') AS kind, (result->>'pages')::integer AS pages, error, updated_at
-    FROM blob_steps WHERE plugin = 'tildoc-ocr';
+-- the state of a file across the enabled plugins
+CREATE FUNCTION blob_status(sha bytea) RETURNS text LANGUAGE sql STABLE AS $$
+    SELECT CASE WHEN bool_or(b.status = 'processing') THEN 'processing'
+                WHEN bool_or(b.status IN ('waiting', 'pending')) THEN 'pending'
+                WHEN bool_or(b.status = 'failed') THEN 'failed'
+                WHEN bool_or(b.status = 'partial') THEN 'partial'
+                WHEN bool_or(b.status = 'done') THEN 'done'
+                ELSE 'unsupported' END
+    FROM blob_steps b JOIN instance_plugins p ON p.plugin = b.plugin AND p.enabled AND p.installed
+    WHERE b.sha256 = sha
+$$;
+
+CREATE FUNCTION blob_step_error(sha bytea) RETURNS text LANGUAGE sql STABLE AS $$
+    SELECT coalesce(max(b.error), '') FROM blob_steps b WHERE b.sha256 = sha AND b.status = 'failed'
+$$;
 
 CREATE TABLE blob_texts (
     sha256     bytea PRIMARY KEY REFERENCES blobs ON DELETE CASCADE,
-    method     text NOT NULL CHECK (method IN ('text', 'pdftotext', 'ocr', 'plugin')),
+    plugin     text NOT NULL, -- who provided it; a later plugin replaces it
     content    text NOT NULL,
     tsv        tsvector NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX blob_texts_tsv ON blob_texts USING gin(tsv);
 
--- Variants derived from an original blob. They form a tree through
--- input_sha256 (the blob the tool ran on): original -> searchable_pdf, or
--- original -> image_only_pdf (foreign OCR layer removed) -> searchable_pdf.
+-- Variants a plugin derived from a blob. They form a tree through
+-- input_sha256 (the blob the tool ran on).
 CREATE TABLE blob_derivatives (
     source_sha256  bytea NOT NULL REFERENCES blobs ON DELETE CASCADE,
-    kind           text NOT NULL CHECK (kind IN ('searchable_pdf', 'image_only_pdf')),
+    kind           text NOT NULL CHECK (kind ~ '^[a-z0-9][a-z0-9_.-]{0,63}$'),
+    plugin         text NOT NULL,
+    description    text NOT NULL DEFAULT '', -- a label of the plugin
+    provides_text  boolean NOT NULL DEFAULT false, -- the search text came from this file
     derived_sha256 bytea NOT NULL REFERENCES blobs,
     input_sha256   bytea NOT NULL REFERENCES blobs,
     engine         text NOT NULL DEFAULT '',
@@ -561,23 +574,10 @@ CREATE TABLE blob_derivatives (
 CREATE INDEX blob_derivatives_derived ON blob_derivatives(derived_sha256);
 CREATE INDEX blob_derivatives_input ON blob_derivatives(input_sha256);
 
--- text_sha: whose extracted text represents a blob in search and text view.
--- With the "tildoc" OCR preference, a PDF that came with a foreign OCR layer
--- is represented by tildoc's own OCR of its image-only variant.
-CREATE FUNCTION text_sha(sha bytea) RETURNS bytea LANGUAGE sql STABLE AS $$
-    SELECT coalesce((
-        SELECT x.derived_sha256 FROM blob_derivatives x
-        JOIN blob_texts t ON t.sha256 = x.derived_sha256
-        WHERE x.source_sha256 = sha AND x.kind = 'searchable_pdf'
-          AND (SELECT ocr_preference FROM instance_settings) = 'tildoc'
-          AND EXISTS (SELECT 1 FROM blob_derivatives y WHERE y.source_sha256 = sha AND y.kind = 'image_only_pdf')
-    ), sha)
-$$;
-
 -- ---------------------------------------------------------------- jobs
 CREATE TABLE jobs (
     id           uuid PRIMARY KEY DEFAULT uuidv7(),
-    kind         text NOT NULL CHECK (kind IN ('process_step', 'purge_trash', 'gc_blobs', 'transfer', 'backup')),
+    kind         text NOT NULL CHECK (kind IN ('purge_trash', 'gc_blobs', 'transfer', 'backup')),
     payload      jsonb NOT NULL DEFAULT '{}',
     dedup_key    text,
     status       text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'done', 'failed')),

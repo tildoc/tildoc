@@ -584,22 +584,6 @@ func TestSpaceSettings(t *testing.T) {
 	}
 	ck(f.svc.UpdateSpaceSettings(f.ctx, f.alice, f.home.ID, core.SpaceSettings{WritePolicy: core.WriteOpen}))
 	f.put(t, f.alice, f.home.ID, "/x.txt", "x")
-
-	// OCR: content is processed once, so one space allowing it is enough
-	same := f.put(t, f.alice, f.home.ID, "/scan.pdf", "%PDF same scan")
-	other := ck(f.svc.CreateSpace(f.ctx, f.alice, "zweite", "", ""))
-	f.put(t, f.alice, other.ID, "/scan.pdf", "%PDF same scan")
-	if !ck(f.svc.OCRAllowed(f.ctx, same.File.SHA256)) {
-		t.Fatal("OCR on by default")
-	}
-	noErr(t, f.svc.SetSpacePluginOptOut(f.ctx, f.alice, f.home.ID, core.PluginOCR, true))
-	if !ck(f.svc.OCRAllowed(f.ctx, same.File.SHA256)) {
-		t.Fatal("the other space still allows it")
-	}
-	noErr(t, f.svc.SetSpacePluginOptOut(f.ctx, f.alice, other.ID, core.PluginOCR, true))
-	if ck(f.svc.OCRAllowed(f.ctx, same.File.SHA256)) {
-		t.Fatal("no space allows it")
-	}
 }
 
 func TestPurgeVersion(t *testing.T) {
@@ -759,7 +743,7 @@ func TestBackupCoversEveryColumn(t *testing.T) {
 	for rows.Next() {
 		var table, col string
 		noErr(t, rows.Scan(&table, &col))
-		if notBackedUp[table] || (table == "blob_steps" && (col == "attempts" || col == "lease_until")) || (table == "instance_plugins" && col == "installed") || col == "singleton" || (table == "blob_texts" && col == "tsv") || strings.HasSuffix(col, "_kind") {
+		if notBackedUp[table] || (table == "blob_steps" && (col == "attempts" || col == "lease_until" || col == "force")) || (table == "instance_plugins" && (col == "installed" || col == "setting_defs")) || col == "singleton" || (table == "blob_texts" && col == "tsv") || strings.HasSuffix(col, "_kind") {
 			continue
 		}
 		if !strings.Contains(code, table) {

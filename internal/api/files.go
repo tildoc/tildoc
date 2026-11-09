@@ -272,11 +272,8 @@ func (s *Server) documentContent(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer f.Close()
 	name := ci.Name
-	switch q.Get("variant") {
-	case "searchable":
-		name = strings.TrimSuffix(name, ".pdf") + ".tildoc-ocr.pdf"
-	case "image_only":
-		name = strings.TrimSuffix(name, ".pdf") + ".image-only.pdf"
+	if v := q.Get("variant"); v != "" && v != "original" {
+		name = strings.TrimSuffix(name, ".pdf") + "." + v + ".pdf"
 	}
 	ServeContent(w, r, f, name, ci.MIME, ci.MD5, ci.ModTime, disp)
 	return nil
@@ -287,7 +284,7 @@ func (s *Server) documentText(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, 200, map[string]string{"text": text, "method": method})
+	return writeJSON(w, 200, map[string]string{"text": text, "plugin": method})
 }
 
 func (s *Server) addVersion(w http.ResponseWriter, r *http.Request) error {

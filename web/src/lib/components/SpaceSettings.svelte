@@ -1,4 +1,5 @@
 <script>
+  import { pluginText } from '../pluginLabels.js';
   import { tx } from '#lib/i18n/index.js';
   // Settings of one space: all off by default.
   import { untrack } from 'svelte';
@@ -28,8 +29,8 @@
       original = Object.fromEntries(l.map((p) => [p.name, p.opted_out]));
     }).catch(errorToast);
   });
-  const pluginLabel = (name) => (name === 'tildoc-ocr' ? tx('spacesettings_no_tildoc_ocr') : tx('spacesettings_plugin_no', { plugin: name }));
-  const pluginHelp = (p) => (!p.may_opt_out ? tx('spacesettings_plugin_enforced') : p.name === 'tildoc-ocr' ? tx('spacesettings_tildoc_adds_no_ocr_version_and') : '');
+  const pluginLabel = (name) => pluginText(name, 'opt_out', tx('spacesettings_plugin_no', { plugin: pluginText(name, 'name', name) }));
+  const pluginHelp = (p) => (!p.may_opt_out ? tx('spacesettings_plugin_enforced') : pluginText(p.name, 'opt_out_help', ''));
   const policies = [
     ['open', tx('spacesettings_policy_open'), tx('spacesettings_policy_open_help')],
     ['append_only', tx('spacesettings_policy_append_only'), tx('spacesettings_policy_append_only_help')],

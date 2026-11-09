@@ -1,4 +1,5 @@
 <script>
+  import { pluginText } from '../pluginLabels.js';
   import { askConfirm } from '#lib/dialogs.svelte.js';
   import { tx } from '#lib/i18n/index.js';
   // Details, versions, links and extracted text of one document. Shared by the
@@ -135,8 +136,8 @@
         <dt>{tx('docdetails_text')}</dt>
         <dd>
           <span class="pill status {doc.status}">{statusLabel[doc.status] ?? doc.status}</span>
-          {#if doc.text_method}<span class="muted">{doc.text_method === 'ocr' ? tx('docdetails_recognised_by_ocr') : doc.kind === 'pdf-digital' ? tx('docdetails_embedded_directly_in_the_file_no') : tx('docdetails_from_the_text_layer')}</span>{/if}
         </dd>
+        {#each doc.facts ?? [] as f, i (i)}<dt>{pluginText(f.plugin, f.label)}</dt><dd>{pluginText(f.plugin, f.value, f.value)}</dd>{/each}
         {#if doc.process_error}<dt>{tx('docdetails_problem')}</dt><dd class="err">{doc.process_error}</dd>{/if}
         <dt>{tx('docdetails_version')}</dt><dd>{doc.version}</dd>
         <dt>{tx('docdetails_added')}</dt><dd>{date(doc.created_at)}</dd>

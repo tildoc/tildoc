@@ -27,6 +27,8 @@ TILDOC_SFTP_PUBLIC_ADDR=localhost:$SFTPP
 TILDOC_HTTPS_PORT=$HTTPS
 TILDOC_S3_PORT=$S3P
 TILDOC_SFTP_PORT=$SFTPP
+TILDOC_TEXT_TOKEN=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+TILDOC_OCR_TOKEN=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
 ENV
 
 step "compose up"
@@ -102,8 +104,8 @@ for i in $(seq 1 90); do
 done
 echo "$R" | grep -q '"total":[1-9]' || fail "OCR text not searchable"
 DOC=$(echo "$R" | sed -E 's/.*"document_id":"([^"]+)".*/\1/')
-curl -skf "$B/api/v1/documents/$DOC" -H "Authorization: Bearer $TOKEN" | grep -q '"has_searchable":true' || fail "no searchable PDF"
-curl -skf -o "$WORK/searchable.pdf" "$B/api/v1/documents/$DOC/content?variant=searchable" -H "Authorization: Bearer $TOKEN" || fail "download searchable"
+curl -skf "$B/api/v1/documents/$DOC" -H "Authorization: Bearer $TOKEN" | grep -q '"kind":"searchable_pdf"' || fail "no searchable PDF"
+curl -skf -o "$WORK/searchable.pdf" "$B/api/v1/documents/$DOC/content?variant=searchable_pdf" -H "Authorization: Bearer $TOKEN" || fail "download searchable"
 head -c 5 "$WORK/searchable.pdf" | grep -q '%PDF' || fail "searchable is not a PDF"
 curl -skI "$B/api/v1/documents/$DOC/content?inline=1" -H "Authorization: Bearer $TOKEN" | grep -qi '^content-security-policy: sandbox' || fail "inline PDF not sandboxed"
 curl -skf "$B/api/v1/search?q=RECEIPT" -H "Authorization: Bearer $TOKEN" | grep -q '"page":1' || fail "search hit page"
@@ -118,11 +120,11 @@ for i in $(seq 1 90); do
   echo "$D" | grep -q '"kind":"searchable_pdf"' && break
   sleep 2
 done
-echo "$D" | grep -q '"foreign_ocr":true' || fail "foreign OCR not detected: $D"
+echo "$D" | grep -q 'kind.pdf-ocred' || fail "foreign OCR not detected: $D"
 echo "$D" | grep -q '"kind":"image_only_pdf"' || fail "no image-only variant"
 echo "$D" | grep -q '"kind":"searchable_pdf"' || fail "no tildoc OCR variant"
-TV=$(sed -n 's/^ARG TESSERACT_VERSION=//p' "$ROOT/Dockerfile")
-"${DC[@]}" exec -T worker tesseract --version 2>&1 | grep -q "tesseract $TV" || fail "worker does not run tesseract $TV"
+TV=$(sed -n 's/^ARG TESSERACT_VERSION=//p' "$ROOT/plugins/tildoc-ocr/Dockerfile")
+"${DC[@]}" exec -T ocr tesseract --version 2>&1 | grep -q "tesseract $TV" || fail "plugin does not run tesseract $TV"
 echo "$D" | grep -q "tesseract $TV" || fail "OCR variant not made with tesseract $TV"
 curl -skf "$B/api/v1/search?q=Bravo" -H "Authorization: Bearer $TOKEN" | grep -q '"total":[1-9]' || fail "existing OCR text not searchable"
 

@@ -1,17 +1,18 @@
-import { tx, labels } from './i18n/index.js';
+import { tx } from './i18n/index.js';
+import { labelAnywhere } from './pluginLabels.js';
 
 // Layout of a document's history graph (versions + derived variants), in
 // the style of `git log --graph`, oldest at the top:
 // - lane 0 is the main line of versions;
 // - derived variants branch off a version diagonally once and then continue
 //   on that lane, like commits on a git branch (original, then image only ->
-//   tildoc OCR side by side on one lower lane); only a second variant of
+//   variants side by side on one lower lane); only a second variant of
 //   the same node opens another lane;
 // - a version that continues from a variant (or from an older version, or
 //   restores one) joins back into lane 0 from that node.
 // Pure function: no DOM, unit-testable (node --test).
 
-export const VARIANT_LABEL = labels({ image_only_pdf: 'variant_image_only', searchable_pdf: 'variant_searchable' });
+export const variantLabel = (kind) => labelAnywhere(`variant.${kind}`, kind);
 
 // layoutHistory(versions) -> { rows, edges, lanes }
 //   versions: API document.versions (any order)
@@ -101,13 +102,12 @@ export function layoutHistory(versions) {
 
 // Selecting a node: which variant it is ('original' for a version node) and
 // the selection { viewVersion (0 = current), viewVariant } that shows it.
-const PARAM = { image_only_pdf: 'image_only', searchable_pdf: 'searchable' };
-export const nodeVariant = (r) => (r.kind === 'version' ? 'original' : PARAM[r.variant]);
+export const nodeVariant = (r) => (r.kind === 'version' ? 'original' : r.variant);
 export function nodeSelection(doc, r) {
   return { viewVersion: r.version === doc.version ? 0 : r.version, viewVariant: nodeVariant(r) };
 }
 export function nodeName(r) {
-  return r.kind === 'version' ? tx('history_version', { version: r.version }) : tx('history_variant_of_version', { variant: VARIANT_LABEL[r.variant] ?? r.variant, version: r.version });
+  return r.kind === 'version' ? tx('history_version', { version: r.version }) : tx('history_variant_of_version', { variant: variantLabel(r.variant), version: r.version });
 }
 
 // path returns the SVG path of an edge. x(lane) and y(row) give centres.

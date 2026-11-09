@@ -27,7 +27,7 @@ type SearchHit struct {
 	Rank    float32 `json:"rank"`
 	Snippet string  `json:"snippet,omitempty"`
 	// Page is the 1-based page of the first highlighted term (PDF text keeps
-	// pdftotext form feeds as page breaks); nil without a content match.
+	// form feeds as page breaks); nil without a content match.
 	Page *int `json:"page,omitempty"`
 }
 
@@ -101,7 +101,7 @@ func (s *Service) Search(ctx context.Context, p *Principal, q SearchQuery) (*Sea
 		), hits AS (
 			SELECT l.id::text AS link_id, l.document_id::text AS doc_id, l.space_id::text AS space_id, l.parent_id::text AS folder_id,
 			       l.name, folder_path(l.parent_id) || '/' || l.name AS path,
-			       b.size, b.sha256, b.md5, b.mime, d.current_version, coalesce(bp.status,'unsupported') AS status,
+			       b.size, b.sha256, b.md5, b.mime, d.current_version, blob_status(d.sha256) AS status,
 			       (SELECT count(*) FROM entries x WHERE x.document_id = d.id AND x.deleted_at IS NULL) AS link_count,
 			       l.created_at, d.updated_at, l.original_path, l.import_id::text AS import_id, `+tagsColumn+` AS tags,
 			       (CASE WHEN $2 = '' THEN 0 ELSE
@@ -111,15 +111,14 @@ func (s *Service) Search(ctx context.Context, p *Principal, q SearchQuery) (*Sea
 			FROM entries l
 			JOIN document_heads d ON d.id = l.document_id
 			JOIN blobs b ON b.sha256 = d.sha256
-			LEFT JOIN blob_ocr bp ON bp.sha256 = d.sha256
-			LEFT JOIN blob_texts t ON t.sha256 = text_sha(d.sha256) AND blob_access(d.sha256, l.space_id) = 'open'
+			LEFT JOIN blob_texts t ON t.sha256 = d.sha256 AND blob_access(d.sha256, l.space_id) = 'open'
 			WHERE l.kind = 'link' AND l.deleted_at IS NULL AND l.space_id = ANY($1::uuid[])
 			  AND ($2 = '' OR t.tsv @@ websearch_to_tsquery('simple', $2)
 			       OR to_tsvector('simple', regexp_replace(l.name, '[._-]+', ' ', 'g')) @@ websearch_to_tsquery('simple', $2)
 			       OR l.name ILIKE '%' || $3 || '%' ESCAPE '\')
 			  AND ($4 = '' OR l.parent_id IN (SELECT id FROM sub))
 			  AND ($5 = '' OR b.mime LIKE $5 || '%')
-			  AND ($6 = '' OR coalesce(bp.status,'unsupported') = $6)
+			  AND ($6 = '' OR blob_status(d.sha256) = $6)
 			  AND (cardinality($9::uuid[]) = 0 OR (SELECT count(*) FROM document_tags dt
 			       WHERE dt.document_id = d.id AND dt.tag_id = ANY($9::uuid[])) = cardinality($9::uuid[]))
 			  AND ($10 = '' OR d.id IN (SELECT collection_documents(nullif($10,'')::uuid)))
@@ -129,7 +128,7 @@ func (s *Service) Search(ctx context.Context, p *Principal, q SearchQuery) (*Sea
 		SELECT h.*, CASE WHEN $2 = '' THEN '' ELSE coalesce((
 			SELECT ts_headline('simple', left(bt.content, 200000), websearch_to_tsquery('simple', $2),
 			       'MaxFragments=2,MinWords=6,MaxWords=20,StartSel=<<,StopSel=>>,FragmentDelimiter= … ')
-			FROM blob_texts bt WHERE bt.sha256 = text_sha(h.sha256) AND blob_access(h.sha256, h.space_id::uuid) = 'open' AND bt.tsv @@ websearch_to_tsquery('simple', $2)), '') END
+			FROM blob_texts bt WHERE bt.sha256 = h.sha256 AND blob_access(h.sha256, h.space_id::uuid) = 'open' AND bt.tsv @@ websearch_to_tsquery('simple', $2)), '') END
 		FROM hits h`,
 		ids, q.Q, likeEscape(q.Q), q.FolderID, q.MIME, q.Status, q.Limit, q.Offset, tagIDs, q.CollectionID)
 	if err != nil {
@@ -196,7 +195,7 @@ func (s *Service) fillHitPages(ctx context.Context, hits []SearchHit) error {
 	rows, err := s.DB.Query(ctx, `
 		SELECT x.ord, 1 + length(p.pre) - length(replace(p.pre, E'\f', ''))
 		FROM unnest($1::bytea[], $2::text[]) WITH ORDINALITY AS x(sha, term, ord)
-		JOIN blob_texts bt ON bt.sha256 = text_sha(x.sha) AND blob_access(x.sha, NULL) = 'open'
+		JOIN blob_texts bt ON bt.sha256 = x.sha AND blob_access(x.sha, NULL) = 'open'
 		CROSS JOIN LATERAL (SELECT strpos(bt.content, x.term) AS pos) f
 		CROSS JOIN LATERAL (SELECT left(bt.content, f.pos - 1) AS pre) p
 		WHERE f.pos > 0`, shas, terms)
@@ -255,7 +254,7 @@ func (s *Service) AdminStats(ctx context.Context, p *Principal) (*Stats, error) 
 		sql string
 		m   map[string]int
 	}{
-		{`SELECT status, count(*) FROM blob_ocr GROUP BY status`, st.Processing},
+		{`SELECT status, count(*) FROM blob_steps GROUP BY status`, st.Processing},
 		{`SELECT status, count(*) FROM jobs GROUP BY status`, st.Jobs},
 	} {
 		rows, err := s.DB.Query(ctx, q.sql)

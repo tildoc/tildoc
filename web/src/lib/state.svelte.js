@@ -1,6 +1,7 @@
 // Global client state (Svelte 5 runes).
 import { get, patch, setUnauthorizedHandler, clearCache } from './api.js';
 import { startEvents, stopEvents, onEvent } from './events.svelte.js';
+import { pluginLabels } from './pluginLabels.js';
 import { setLocale, matchLocale, SOURCE_LOCALE } from './i18n/index.js';
 import { loaders, availableLocales } from './i18n/locales.js';
 
@@ -48,6 +49,7 @@ export async function loadSession() {
     session.user = null;
   }
   if (info.status === 'fulfilled') session.info = info.value;
+  if (session.user) pluginLabels.all = await get('/plugins/labels', nr).catch(() => ({}));
   // the language is settled before the first screen renders
   const wanted = session.user?.prefs?.locale;
   const id = wanted === SOURCE_LOCALE || availableLocales.includes(wanted) ? wanted : matchLocale(navigator.languages ?? [], availableLocales);

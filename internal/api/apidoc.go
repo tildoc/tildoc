@@ -180,27 +180,30 @@ var apiDocs = map[string]routeDoc{
 	"POST /api/v1/me/password": {Summary: "Change the caller's password.", Tag: tagAccount, Body: typ[changePasswordBody](), Note: "A wrong current password answers 403."},
 
 	// keys
-	"GET /api/v1/me/access-keys":               {Summary: "List the caller's access keys for WebDAV, SFTP and S3.", Tag: tagKeys, Resp: typ[[]core.AccessKey]()},
-	"POST /api/v1/me/access-keys":              {Summary: "Create an access key.", Tag: tagKeys, Auth: authSession, Body: typ[createAccessKeyBody](), Resp: typ[accessKeyCreated](), Status: 201, Note: "The secret is returned only here.", Errs: []int{404}},
-	"DELETE /api/v1/me/access-keys/{id}":       {Summary: "Revoke an access key.", Tag: tagKeys},
-	"GET /api/v1/me/ssh-keys":                  {Summary: "List the caller's SSH keys.", Tag: tagKeys, Resp: typ[[]core.SSHKey]()},
-	"POST /api/v1/me/ssh-keys":                 {Summary: "Register an SSH public key.", Tag: tagKeys, Auth: authSession, Body: typ[addSSHKeyBody](), Resp: typ[core.SSHKey](), Status: 201, Errs: []int{409}},
-	"DELETE /api/v1/me/ssh-keys/{id}":          {Summary: "Remove an SSH key.", Tag: tagKeys},
-	"GET /api/v1/me/api-keys":                  {Summary: "List the caller's API keys.", Tag: tagKeys, Auth: authSession, Resp: typ[[]core.APIKey]()},
-	"POST /api/v1/me/api-keys":                 {Summary: "Create an API key.", Tag: tagKeys, Auth: authSession, Body: typ[createAPIKeyBody](), Resp: typ[apiKeyCreated](), Status: 201, Note: "The token is returned only here.", Errs: []int{404}},
-	"GET /api/v1/admin/plugins":                {Summary: "List the installed plugins.", Tag: tagPlugins, Inst: "plugins.manage", Resp: typ[[]core.PluginInfo]()},
-	"PATCH /api/v1/admin/plugins/{name}":       {Summary: "Enable a plugin, set its priority, or whether spaces may opt out.", Tag: tagPlugins, Inst: "plugins.manage", Body: typ[pluginUpdateBody](), Errs: []int{404}},
-	"POST /api/v1/admin/plugins/{name}/rerun":  {Summary: "Run a plugin again on everything it has seen.", Tag: tagPlugins, Inst: "plugins.manage", Resp: typ[queuedResponse](), Errs: []int{404}},
-	"GET /api/v1/spaces/{id}/plugins":          {Summary: "List the plugins enabled for a space.", Tag: tagPlugins, Resp: typ[[]core.SpacePlugin](), Errs: []int{404}},
-	"PUT /api/v1/spaces/{id}/plugins/{plugin}": {Summary: "Opt a space out of a plugin, where the server allows it.", Tag: tagPlugins, Body: typ[spacePluginBody](), Errs: []int{403, 404}},
-	"GET /api/v1/documents/{id}/steps":         {Summary: "List what plugins did with a document's current content.", Tag: tagPlugins, Resp: typ[[]core.StepInfo](), Errs: []int{404}},
-	"POST /api/v1/documents/{id}/release":      {Summary: "Release a file a plugin holds.", Tag: tagPlugins, Note: "Needs manage on the space. Blocked files stay blocked.", Errs: []int{400, 403, 404}},
-	"POST /api/v1/plugin/jobs/claim":           {Summary: "Take the next jobs (polling).", Tag: tagPlugins, Auth: authPlugin, Query: []param{{Name: "limit", Desc: "Jobs to take; default 1."}}, Resp: typ[[]core.StepJob]()},
-	"GET /api/v1/plugin/jobs/{id}/content":     {Summary: "Read the file of a job.", Tag: tagPlugins, Auth: authPlugin, Content: contentStream, Errs: []int{404}},
-	"GET /api/v1/plugin/jobs/{id}/text":        {Summary: "Read the extracted text of a job.", Tag: tagPlugins, Auth: authPlugin, Resp: typ[jobTextResponse](), Errs: []int{404}},
-	"PUT /api/v1/plugin/jobs/{id}/version":     {Summary: "Store the plugin's output as a new document version.", Tag: tagPlugins, Auth: authPlugin, RawBody: "application/octet-stream", Note: "The plugin must declare version.", Errs: []int{403, 404, 413}},
-	"POST /api/v1/plugin/jobs/{id}/complete":   {Summary: "Finish a job with its results.", Tag: tagPlugins, Auth: authPlugin, Body: typ[stepChangesBody](), Note: "Only what the plugin declared is accepted.", Errs: []int{400, 403, 404}},
-	"POST /api/v1/plugin/jobs/{id}/fail":       {Summary: "Report that a job could not be finished.", Tag: tagPlugins, Auth: authPlugin, Body: typ[jobFailBody](), Errs: []int{404}},
+	"GET /api/v1/me/access-keys":                   {Summary: "List the caller's access keys for WebDAV, SFTP and S3.", Tag: tagKeys, Resp: typ[[]core.AccessKey]()},
+	"POST /api/v1/me/access-keys":                  {Summary: "Create an access key.", Tag: tagKeys, Auth: authSession, Body: typ[createAccessKeyBody](), Resp: typ[accessKeyCreated](), Status: 201, Note: "The secret is returned only here.", Errs: []int{404}},
+	"DELETE /api/v1/me/access-keys/{id}":           {Summary: "Revoke an access key.", Tag: tagKeys},
+	"GET /api/v1/me/ssh-keys":                      {Summary: "List the caller's SSH keys.", Tag: tagKeys, Resp: typ[[]core.SSHKey]()},
+	"POST /api/v1/me/ssh-keys":                     {Summary: "Register an SSH public key.", Tag: tagKeys, Auth: authSession, Body: typ[addSSHKeyBody](), Resp: typ[core.SSHKey](), Status: 201, Errs: []int{409}},
+	"DELETE /api/v1/me/ssh-keys/{id}":              {Summary: "Remove an SSH key.", Tag: tagKeys},
+	"GET /api/v1/me/api-keys":                      {Summary: "List the caller's API keys.", Tag: tagKeys, Auth: authSession, Resp: typ[[]core.APIKey]()},
+	"POST /api/v1/me/api-keys":                     {Summary: "Create an API key.", Tag: tagKeys, Auth: authSession, Body: typ[createAPIKeyBody](), Resp: typ[apiKeyCreated](), Status: 201, Note: "The token is returned only here.", Errs: []int{404}},
+	"GET /api/v1/admin/plugins":                    {Summary: "List the installed plugins.", Tag: tagPlugins, Inst: "plugins.manage", Resp: typ[[]core.PluginInfo]()},
+	"PATCH /api/v1/admin/plugins/{name}":           {Summary: "Enable a plugin, set its priority, or whether spaces may opt out.", Tag: tagPlugins, Inst: "plugins.manage", Body: typ[pluginUpdateBody](), Errs: []int{404}},
+	"POST /api/v1/admin/plugins/{name}/rerun":      {Summary: "Run a plugin again on everything it has seen.", Tag: tagPlugins, Inst: "plugins.manage", Resp: typ[queuedResponse](), Errs: []int{404}},
+	"GET /api/v1/spaces/{id}/plugins":              {Summary: "List the plugins enabled for a space.", Tag: tagPlugins, Resp: typ[[]core.SpacePlugin](), Errs: []int{404}},
+	"PUT /api/v1/spaces/{id}/plugins/{plugin}":     {Summary: "Opt a space out of a plugin, where the server allows it.", Tag: tagPlugins, Body: typ[spacePluginBody](), Errs: []int{403, 404}},
+	"GET /api/v1/documents/{id}/steps":             {Summary: "List what plugins did with a document's current content.", Tag: tagPlugins, Resp: typ[[]core.StepInfo](), Errs: []int{404}},
+	"POST /api/v1/documents/{id}/release":          {Summary: "Release a file a plugin holds.", Tag: tagPlugins, Note: "Needs manage on the space. Blocked files stay blocked.", Errs: []int{400, 403, 404}},
+	"POST /api/v1/plugin/jobs/claim":               {Summary: "Take the next jobs (polling).", Tag: tagPlugins, Auth: authPlugin, Query: []param{{Name: "limit", Desc: "Jobs to take; default 1."}}, Resp: typ[[]core.StepJob]()},
+	"GET /api/v1/plugin/jobs/{id}/content":         {Summary: "Read the file of a job.", Tag: tagPlugins, Auth: authPlugin, Content: contentStream, Errs: []int{404}},
+	"GET /api/v1/plugin/jobs/{id}/text":            {Summary: "Read the extracted text of a job.", Tag: tagPlugins, Auth: authPlugin, Resp: typ[jobTextResponse](), Errs: []int{404}},
+	"PUT /api/v1/plugin/jobs/{id}/version":         {Summary: "Store the plugin's output as a new document version.", Tag: tagPlugins, Auth: authPlugin, RawBody: "application/octet-stream", Note: "The plugin must declare version.", Errs: []int{403, 404, 413}},
+	"PUT /api/v1/plugin/jobs/{id}/variants/{kind}": {Summary: "Store a file derived from the job's content.", Tag: tagPlugins, Auth: authPlugin, RawBody: "application/octet-stream", Query: []param{{Name: "input", Desc: "Hash of what it was made from; default the content."}, {Name: "engine", Desc: "The program that made it."}, {Name: "description", Desc: "A label of the plugin."}, {Name: "provides_text", Desc: "1: the search text comes from this file."}, {Name: "meta", Desc: "A JSON object."}}, Resp: typ[variantStored](), Status: 201, Note: "The plugin must declare variant.", Errs: []int{400, 403, 404, 413}},
+	"PUT /api/v1/plugin/settings":                  {Summary: "Declare the settings this plugin offers.", Tag: tagPlugins, Auth: authPlugin, Body: typ[pluginSettingsBody]()},
+	"GET /api/v1/plugins/labels":                   {Summary: "Display names of the enabled plugins.", Tag: tagPlugins, Resp: typ[map[string]map[string]map[string]string]()},
+	"POST /api/v1/plugin/jobs/{id}/complete":       {Summary: "Finish a job with its results.", Tag: tagPlugins, Auth: authPlugin, Body: typ[stepChangesBody](), Note: "Only what the plugin declared is accepted.", Errs: []int{400, 403, 404}},
+	"POST /api/v1/plugin/jobs/{id}/fail":           {Summary: "Report that a job could not be finished.", Tag: tagPlugins, Auth: authPlugin, Body: typ[jobFailBody](), Errs: []int{404}},
 
 	"PATCH /api/v1/me/api-keys/{id}":  {Summary: "Replace the permissions of an API key.", Tag: tagKeys, Auth: authSession, Body: typ[updateAPIKeyBody](), Resp: typ[core.APIKey](), Note: "A key never gains permissions on its own. Newly added ones must be held by the user.", Errs: []int{404}},
 	"DELETE /api/v1/me/api-keys/{id}": {Summary: "Revoke an API key.", Tag: tagKeys, Auth: authSession},
@@ -529,9 +532,10 @@ type addSSHKeyBody struct {
 }
 
 type pluginUpdateBody struct {
-	Enabled         *bool `json:"enabled"`
-	Priority        *int  `json:"priority"`
-	SpacesMayOptOut *bool `json:"spaces_may_opt_out"`
+	Enabled         *bool          `json:"enabled"`
+	Priority        *int           `json:"priority"`
+	SpacesMayOptOut *bool          `json:"spaces_may_opt_out"`
+	Settings        map[string]any `json:"settings"`
 }
 
 type spacePluginBody struct {
@@ -552,12 +556,33 @@ type stepTagsBody struct {
 	Remove []string `json:"remove"`
 }
 
+type variantStored struct {
+	SHA256 string `json:"sha256"`
+}
+
+type settingDefBody struct {
+	Key     string   `json:"key"`
+	Type    string   `json:"type"`
+	Options []string `json:"options"`
+	Default any      `json:"default"`
+}
+
+type pluginSettingsBody struct {
+	Settings []settingDefBody `json:"settings" doc:"required"`
+}
+
+type stepFactBody struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
+}
+
 type stepChangesBody struct {
 	Status string         `json:"status"`
 	Access string         `json:"access"`
 	Reason string         `json:"reason"`
 	Tags   stepTagsBody   `json:"tags"`
 	Text   *string        `json:"text"`
+	Facts  []stepFactBody `json:"facts"`
 	Result map[string]any `json:"result"`
 }
 

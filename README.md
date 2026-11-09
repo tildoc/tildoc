@@ -202,7 +202,7 @@ Format: [docs/bundle-format.md](docs/bundle-format.md).
 
 Scans without text get tildoc's OCR as an additional searchable PDF. Scans
 that arrive with someone else's OCR keep it; tildoc additionally strips the
-text to an image-only copy and runs its own OCR on it. *Administration → OCR*
+text to an image-only copy and runs its own OCR on it. *Administration → Processing plugins*
 decides which text search uses. When tildoc's own OCR PDF comes back as a
 new version (downloaded and uploaded again), it is recognised and not OCRed
 a second time.
@@ -233,16 +233,18 @@ flowchart LR
   N --> S[tildoc serve<br/>REST · WebDAV · S3 · SFTP]
   S --> P[(PostgreSQL<br/>metadata · search · job queue)]
   S --> V[(data volume<br/>blobs)]
-  W[tildoc worker<br/>pdftotext · ocrmypdf] --> P
+  W[tildoc worker] --> P
   W --> V
 ```
 
 ## Quick start (Docker Compose)
 
 ```
+git submodule update --init   # text extraction and OCR
 cp deploy/.env.example deploy/.env
 # edit deploy/.env: set TILDOC_MASTER_KEY and POSTGRES_PASSWORD, e.g.
 openssl rand -base64 32
+openssl rand -hex 32          # twice: TILDOC_TEXT_TOKEN and TILDOC_OCR_TOKEN
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 ```
 
@@ -280,11 +282,12 @@ All settings are `TILDOC_*` environment variables (template: `deploy/.env.exampl
 | `TILDOC_TRUSTED_PROXIES` | – | CIDRs whose `X-Forwarded-For` is trusted (rate limiting) |
 | `TILDOC_TRASH_RETENTION` | `30d` | trash purge delay |
 | `TILDOC_MAX_UPLOAD_BYTES` | 50 GiB | per-file limit |
-| `TILDOC_OCR_ENABLED` / `_OCR_LANGS` | `true` / `deu+eng` | OCR via ocrmypdf/tesseract (worker image ships deu+eng; Tesseract is built from the pinned source release in the `Dockerfile`, `ARG TESSERACT_VERSION`) |
+| `TILDOC_PLUGIN_DIR` | – | directories with plugin manifests (separated by `:`), see [docs/plugins.md](docs/plugins.md) |
+| `TILDOC_TEXT_TOKEN`, `TILDOC_OCR_TOKEN` | – (compose: required) | tokens of the shipped text extraction and OCR plugins |
+| `TILDOC_OCR_LANGS` | `eng,deu` | compose: languages built into the OCR image |
 | `TILDOC_WORKER_CONCURRENCY` | `2` | parallel processing jobs |
 | `TILDOC_COOKIE_SECURE` | `true` | set `false` only for plain-HTTP development |
 | `TILDOC_BACKUP_DIR` | `<data dir>/backups` | where server backups are written (compose: `/backups` volume) |
-| `TILDOC_OCR_REDO_FOREIGN` | `true` | add tildoc's OCR to PDFs that come with a foreign OCR layer |
 
 ### Sign in with Google
 
@@ -304,7 +307,7 @@ A first sign-in creates an account that waits for approval on the Access page.
 Optional: Collabora Online or ONLYOFFICE as a separate container, on its own
 subdomain. Setup, testing and switching: [docs/office-servers.md](docs/office-servers.md).
 
-Files can be processed by plugins, see [docs/plugins.md](docs/plugins.md).
+Files are processed by plugins, see [docs/plugins.md](docs/plugins.md). Text extraction and OCR are plugins too: a separate program in the git submodule `plugins/tildoc-ocr`, so clone with `--recurse-submodules` (or run `git submodule update --init`). Without it tildoc works, but searches names only.
 
 nginx can also require client certificates: [docs/client-certificates.md](docs/client-certificates.md).
 Without `TILDOC_OFFICE_URL` the feature is off.
@@ -403,10 +406,11 @@ Requirements: Go ≥ 1.27, Node ≥ 24, Docker. `pdftotext` (poppler) locally is
 
 ```
 make test          # unit + integration tests (starts a PostgreSQL test container)
-make test-docker   # all tests incl. OCR inside a container with poppler/ocrmypdf/tesseract
+make test-full     # every suite, nothing from a cache
+make test-changed  # only what the current change needs
 make e2e           # real clients: aws-cli + rclone (S3, WebDAV, SFTP) against a local build
 docker run --rm -v "$PWD":/app:ro -w /app golangci/golangci-lint:v2.15.0 golangci-lint run  # lint as in CI
-test/e2e/compose.sh  # full docker compose stack incl. nginx/TLS and OCR worker
+test/e2e/compose.sh  # full docker compose stack incl. nginx/TLS and the OCR plugin
 test/ui/run.sh     # UI smoke test in Chromium (playwright-core, uses /usr/bin/chromium)
 scripts/dev.sh     # run locally: PostgreSQL container + `tildoc all` on :8080 (UI from web/build)
 cd web && npm run dev   # UI dev server with proxy to :8080

@@ -20,8 +20,8 @@ test('plurals follow the language', () => {
 });
 
 test('a missing text falls back to English', () => {
-  setMessages('de-de', { history_version: 'Version {{version}} (de)', variant_searchable: '' });
-  assert.equal(tx('variant_searchable'), 'tildoc OCR');
+  setMessages('de-de', { history_version: 'Version {{version}} (de)', variant_original: '' });
+  assert.equal(tx('variant_original'), 'Original');
   assert.equal(tx('history_version', { version: 1 }), 'Version 1 (de)');
   assert.equal(tx('variant_original'), 'Original');
   setMessages('en-us', en);

@@ -65,6 +65,7 @@ func (f *fixture) count(t *testing.T, sql string, args ...any) int {
 func TestPutDedupVersionFork(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
+	installFake(t, f, core.AccessOpen)
 	sp := f.home.ID
 
 	r1 := f.put(t, f.alice, sp, "/Taxes/2025/invoice.pdf", "%PDF-1.4 invoice")
@@ -77,7 +78,7 @@ func TestPutDedupVersionFork(t *testing.T) {
 	if r1.File.MIME != "application/pdf" {
 		t.Fatalf("mime %q", r1.File.MIME)
 	}
-	if n := f.count(t, `SELECT count(*) FROM jobs WHERE kind='process_step'`); n != 1 {
+	if n := f.count(t, `SELECT count(*) FROM blob_steps WHERE plugin='fake'`); n != 1 {
 		t.Fatalf("jobs: %d", n)
 	}
 
@@ -89,7 +90,7 @@ func TestPutDedupVersionFork(t *testing.T) {
 	if *r2.File.ImportID != *r1.File.ImportID {
 		t.Fatal("expected same import batch")
 	}
-	if n := f.count(t, `SELECT count(*) FROM jobs WHERE kind='process_step'`); n != 1 {
+	if n := f.count(t, `SELECT count(*) FROM blob_steps WHERE plugin='fake'`); n != 1 {
 		t.Fatalf("dedup must not re-process: %d jobs", n)
 	}
 

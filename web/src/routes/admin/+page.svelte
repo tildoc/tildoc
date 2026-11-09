@@ -1,4 +1,5 @@
 <script>
+  import { pluginText } from '#lib/pluginLabels.js';
   import { askConfirm, askText } from '#lib/dialogs.svelte.js';
   import Rich from '#lib/i18n/Rich.svelte';
   import { tx } from '#lib/i18n/index.js';
@@ -163,7 +164,7 @@
             <tbody>
               {#each plugins as pl (pl.name)}
                 <tr>
-                  <td>{pl.name}{#if pl.version} <span class="muted small">{pl.version}</span>{/if}</td>
+                  <td>{pluginText(pl.name, 'name', pl.name)}{#if pl.version} <span class="muted small">{pl.version}</span>{/if}<br /><span class="muted small">{pl.name}</span></td>
                   <td>{pl.access === 'hold' ? tx('admin_plugin_hold') : tx('admin_plugin_open')}</td>
                   <td class="muted small">{(pl.changes ?? []).join(', ')}</td>
                   <td><input type="checkbox" checked={pl.enabled} aria-label={tx('admin_plugin_enabled')} onchange={(e) => savePlugin(pl, { enabled: e.currentTarget.checked })} /></td>
@@ -171,6 +172,20 @@
                   <td><input type="checkbox" checked={pl.spaces_may_opt_out} aria-label={tx('admin_plugin_opt_out')} onchange={(e) => savePlugin(pl, { spaces_may_opt_out: e.currentTarget.checked })} /></td>
                   <td class="actions"><button class="small" onclick={() => rerunPlugin(pl)}>{tx('admin_plugin_rerun')}</button></td>
                 </tr>
+                {#if pl.setting_defs?.length}
+                  <tr><td colspan="7"><div class="row">
+                    {#each pl.setting_defs as d (d.key)}
+                      {@const sl = (k) => pluginText(pl.name, k, k)}
+                      {#if d.type === 'bool'}
+                        <label class="inline"><input type="checkbox" checked={pl.settings[d.key]} onchange={(e) => savePlugin(pl, { settings: { [d.key]: e.currentTarget.checked } })} /> {sl(`setting.${d.key}`)}</label>
+                      {:else if d.type === 'select'}
+                        <label>{sl(`setting.${d.key}`)}<select value={pl.settings[d.key]} onchange={(e) => savePlugin(pl, { settings: { [d.key]: e.currentTarget.value } })}>{#each d.options as o (o)}<option value={o}>{pluginText(pl.name, `setting.${d.key}.${o}`, o)}</option>{/each}</select></label>
+                      {:else}
+                        <fieldset class="inline"><legend>{sl(`setting.${d.key}`)}</legend>{#each d.options as o (o)}<label class="inline"><input type="checkbox" checked={pl.settings[d.key]?.includes(o)} onchange={(e) => savePlugin(pl, { settings: { [d.key]: e.currentTarget.checked ? [...(pl.settings[d.key] ?? []), o] : (pl.settings[d.key] ?? []).filter((x) => x !== o) } })} /> {pluginText(pl.name, `setting.${d.key}.${o}`, o)}</label>{/each}</fieldset>
+                      {/if}
+                    {/each}
+                  </div></td></tr>
+                {/if}
               {/each}
             </tbody>
           </table>
@@ -185,7 +200,7 @@
       </div>
       <div class="row" style="margin-top:12px">
         <button onclick={() => reprocess(['failed'])}>{tx('admin_retry_failed')}</button>
-        <button onclick={() => reprocess(['partial'])}>{tx('admin_run_ocr_again_where_pending')}</button>
+        <button onclick={() => reprocess(['partial'])}>{tx('admin_run_again_where_partial')}</button>
         <button class="ghost" onclick={() => reprocess([])}>{tx('admin_process_everything_again')}</button>
       </div>
       {#if stats.failed_jobs.length}
@@ -239,21 +254,6 @@
       </div>
     {:else}
       <p class="muted">{tx('admin_no_backups_yet')}</p>
-    {/if}
-  </section>
-  {/if}
-
-  {#if can('settings.manage')}
-  <section class="section">
-    <h2>{tx('admin_ocr')}</h2>
-    <p>{tx('admin_some_pdfs_arrive_as_scans_that')}</p>
-    {#if settings}
-      <div class="seg" role="radiogroup" aria-label={tx('admin_preferred_ocr')}>
-        <button role="radio" aria-checked={settings.ocr_preference === 'existing'} class:active={settings.ocr_preference === 'existing'}
-          onclick={() => saveSetting({ ocr_preference: 'existing' }, tx('admin_search_now_uses_the_existing_ocr'))}>{tx('admin_existing_ocr_in_the_file')}</button>
-        <button role="radio" aria-checked={settings.ocr_preference === 'tildoc'} class:active={settings.ocr_preference === 'tildoc'}
-          onclick={() => saveSetting({ ocr_preference: 'tildoc' }, tx('admin_search_now_uses_tildoc_s_ocr'))}>{tx('admin_tildoc_ocr')}</button>
-      </div>
     {/if}
   </section>
   {/if}

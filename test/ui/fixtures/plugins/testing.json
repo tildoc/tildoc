@@ -1,0 +1,15 @@
+{
+  "name": "testing",
+  "priority": 150,
+  "access": "open",
+  "changes": ["variant"],
+  "mime": ["application/x-nothing"],
+  "token": "ui-test-plugin-token-with-enough-characters",
+  "default_enabled": true,
+  "labels": { "en-us": {
+    "name": "Testing",
+    "opt_out": "No testing",
+    "variant.searchable_pdf": "tildoc OCR",
+    "variant.image_only_pdf": "Image only"
+  } }
+}

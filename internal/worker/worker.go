@@ -1,5 +1,5 @@
-// Package worker runs background jobs: content processing (text
-// extraction, OCR) and maintenance (trash purge, blob GC, upload cleanup).
+// Package worker runs background jobs: maintenance (trash purge, blob GC,
+// upload cleanup), transfers, backups, and offering work to plugins.
 package worker
 
 import (
@@ -14,18 +14,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tildoc/tildoc/internal/blob"
 	"github.com/tildoc/tildoc/internal/core"
 )
 
 // Worker processes the job queue.
 type Worker struct {
-	Svc  *core.Service
-	Log  *slog.Logger
-	ID   string
-	Proc *Processor
-	// Steps are the plugins built into tildoc that run here.
-	Steps map[string]core.Step
+	Svc *core.Service
+	Log *slog.Logger
+	ID  string
 	// PushInterval is how often jobs are offered to plugins with an address.
 	PushInterval time.Duration
 	// PollInterval is the fallback polling interval (NOTIFY wakes earlier).
@@ -37,11 +33,8 @@ type Worker struct {
 // New creates a worker.
 func New(svc *core.Service, log *slog.Logger) *Worker {
 	host, _ := os.Hostname()
-	proc := NewProcessor(svc, log)
 	return &Worker{
 		Svc: svc, Log: log, ID: host + "-" + strconv.Itoa(os.Getpid()),
-		Proc:                proc,
-		Steps:               map[string]core.Step{core.PluginOCR: ocrStep{proc}},
 		PushInterval:        2 * time.Second,
 		PollInterval:        5 * time.Second,
 		MaintenanceInterval: 15 * time.Minute,
@@ -50,8 +43,7 @@ func New(svc *core.Service, log *slog.Logger) *Worker {
 
 // Run processes jobs until ctx is cancelled.
 func (w *Worker) Run(ctx context.Context) error {
-	w.Log.Info("worker started", "id", w.ID, "concurrency", w.Svc.Cfg.WorkerConcurrency,
-		"pdftotext", w.Proc.HavePdftotext(), "ocr", w.Proc.HaveOCR())
+	w.Log.Info("worker started", "id", w.ID, "concurrency", w.Svc.Cfg.WorkerConcurrency)
 	go w.pushLoop(ctx)
 	wake := make(chan struct{}, 1)
 	signal := func() {
@@ -181,23 +173,6 @@ func (w *Worker) RunOne(ctx context.Context) bool {
 
 func (w *Worker) execute(ctx context.Context, j *core.Job) error {
 	switch j.Kind {
-	case core.JobProcessStep:
-		var p core.ProcessPayload
-		if err := json.Unmarshal(j.Payload, &p); err != nil {
-			return err
-		}
-		sha, err := blob.ParseSHA256(p.SHA256)
-		if err != nil {
-			return err
-		}
-		step, ok := w.Steps[p.Plugin]
-		if !ok {
-			return fmt.Errorf("plugin %q does not run here", p.Plugin)
-		}
-		if err := step.Run(ctx, core.StepRun{SHA256: sha, Force: p.Force}); err != nil {
-			return err
-		}
-		return w.Svc.FinishStep(ctx, sha, p.Plugin)
 	case core.JobPurgeTrash:
 		n, err := w.Svc.PurgeExpired(ctx)
 		if err != nil {

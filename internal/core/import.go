@@ -135,7 +135,7 @@ func (br *bundleReader) readEntries(tr *tar.Reader, progress func(float64)) erro
 			if mb == nil && br.skipUnknown && hex64.MatchString(sha) {
 				continue
 			}
-			if mb == nil || mb.TextMethod == "" || hdr.Size > MaxTextBytes {
+			if mb == nil || mb.TextPlugin == "" || hdr.Size > MaxTextBytes {
 				return errf(ErrInvalid, "unexpected bundle entry %q", hdr.Name)
 			}
 			data, err := io.ReadAll(io.LimitReader(tr, hdr.Size))
@@ -190,13 +190,10 @@ func validateManifest(m *Manifest, server bool) error {
 		if !hex64.MatchString(b.SHA256) || !hex32.MatchString(b.MD5) || b.Size < 0 || blobs[b.SHA256] {
 			return bad("blob %q", b.SHA256)
 		}
-		if b.TextMethod != "" && b.TextMethod != "text" && b.TextMethod != "pdftotext" && b.TextMethod != "ocr" {
-			return bad("text method %q", b.TextMethod)
-		}
 		blobs[b.SHA256] = true
 	}
 	for _, d := range m.Derivatives {
-		if !blobs[d.Source] || !blobs[d.Derived] || !blobs[d.Input] || (d.Kind != "searchable_pdf" && d.Kind != "image_only_pdf") {
+		if !blobs[d.Source] || !blobs[d.Derived] || !blobs[d.Input] || d.Kind == "" {
 			return bad("derivative %s/%s", d.Source, d.Kind)
 		}
 	}
@@ -561,7 +558,7 @@ func (s *Service) importBlobsTx(ctx context.Context, tx pgx.Tx, br *bundleReader
 		mb := br.blobs[sha]
 		h := shaOf(sha)
 		if text, ok := br.texts[sha]; ok {
-			if err := storeTextTx(ctx, tx, h, mb.TextMethod, text, false); err != nil {
+			if err := storeTextTx(ctx, tx, h, mb.TextPlugin, text, false); err != nil {
 				return err
 			}
 		}
@@ -584,8 +581,8 @@ func (s *Service) importBlobsTx(ctx context.Context, tx pgx.Tx, br *bundleReader
 		if d.Meta == nil {
 			d.Meta = map[string]any{}
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO blob_derivatives(source_sha256, kind, derived_sha256, input_sha256, engine, meta, created_at)
-			VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (source_sha256, kind) DO NOTHING`, src[:], d.Kind, der[:], in[:], d.Engine, d.Meta, d.CreatedAt); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO blob_derivatives(source_sha256, kind, derived_sha256, input_sha256, engine, meta, plugin, description, provides_text, created_at)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (source_sha256, kind) DO NOTHING`, src[:], d.Kind, der[:], in[:], d.Engine, d.Meta, d.Plugin, d.Description, d.ProvidesText, d.CreatedAt); err != nil {
 			return err
 		}
 	}
@@ -600,19 +597,19 @@ func (s *Service) importBlobsTx(ctx context.Context, tx pgx.Tx, br *bundleReader
 
 // storeTextTx stores extracted text inside a transaction (savepoint for the
 // tsvector size fallback). keep=false leaves an existing text untouched.
-func storeTextTx(ctx context.Context, tx pgx.Tx, sha blob.SHA256, method, text string, replace bool) error {
+func storeTextTx(ctx context.Context, tx pgx.Tx, sha blob.SHA256, plugin, text string, replace bool) error {
 	text = sanitizeText(text)
 	conflict := `DO NOTHING`
 	if replace {
-		conflict = `DO UPDATE SET method=EXCLUDED.method, content=EXCLUDED.content, tsv=EXCLUDED.tsv, created_at=now()`
+		conflict = `DO UPDATE SET plugin=EXCLUDED.plugin, content=EXCLUDED.content, tsv=EXCLUDED.tsv, created_at=now()`
 	}
 	for _, vec := range []string{`to_tsvector('simple', $3)`, `strip(to_tsvector('simple', $3))`} {
 		sp, err := tx.Begin(ctx)
 		if err != nil {
 			return err
 		}
-		_, err = sp.Exec(ctx, `INSERT INTO blob_texts(sha256, method, content, tsv) VALUES($1, $2, $3, `+vec+`)
-			ON CONFLICT (sha256) `+conflict, sha[:], method, text)
+		_, err = sp.Exec(ctx, `INSERT INTO blob_texts(sha256, plugin, content, tsv) VALUES($1, $2, $3, `+vec+`)
+			ON CONFLICT (sha256) `+conflict, sha[:], plugin, text)
 		if err == nil {
 			return sp.Commit(ctx)
 		}

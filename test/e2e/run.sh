@@ -15,6 +15,7 @@ PASS=e2e-password-1
 PID=""
 
 cleanup() {
+  [ -n "${PLUGIN_PID:-}" ] && kill "$PLUGIN_PID" 2>/dev/null
   [ -n "$PID" ] && kill "$PID" 2>/dev/null && wait "$PID" 2>/dev/null || true
   docker rm -f "$PG" >/dev/null 2>&1 || true
   if [ "${KEEP:-}" = "" ]; then rm -rf "$WORK"; else echo "work dir: $WORK"; fi
@@ -39,16 +40,20 @@ export TILDOC_MASTER_KEY="$(head -c 32 /dev/urandom | base64)"
 export TILDOC_DATA_DIR="$WORK/data"
 export TILDOC_HTTP_ADDR=$HTTP TILDOC_S3_ADDR=$S3 TILDOC_SFTP_ADDR=$SFTP
 export TILDOC_COOKIE_SECURE=false TILDOC_LOG_LEVEL=debug
-export TILDOC_PLUGIN_DIR="$WORK/plugins"
+export TILDOC_PLUGIN_DIR="$WORK/plugins:$ROOT/plugins/tildoc-ocr/manifests"
+export TILDOC_TEXT_TOKEN=e2e-text-token-with-enough-characters TILDOC_OCR_TOKEN=e2e-ocr-token-with-enough-characters
 PLUGIN_TOKEN=e2e-plugin-token-with-enough-characters
-mkdir -p "$TILDOC_PLUGIN_DIR"
-printf '{"name":"e2e-hold","priority":10,"access":"hold","changes":["access"],"concurrency":1000,"token":"%s"}\n' "$PLUGIN_TOKEN" >"$TILDOC_PLUGIN_DIR/e2e.json"
+mkdir -p "$WORK/plugins"
+printf '{"name":"e2e-hold","priority":10,"access":"hold","changes":["access"],"concurrency":1000,"token":"%s"}\n' "$PLUGIN_TOKEN" >"$WORK/plugins/e2e.json"
 
 step "start tildoc"
 echo "$PASS" | "$WORK/tildoc" user create -username alice -admin >/dev/null
 "$WORK/tildoc" all >"$WORK/server.log" 2>&1 &
 PID=$!
 for i in $(seq 1 50); do curl -sf "http://$HTTP/api/v1/health" >/dev/null && break; sleep 0.2; done
+(cd "$ROOT/plugins/tildoc-ocr" && go build -o "$WORK/tildoc-ocr" .) || fail "build the plugin"
+TILDOC_URL="http://$HTTP" "$WORK/tildoc-ocr" >"$WORK/plugin.log" 2>&1 &
+PLUGIN_PID=$!
 curl -sf "http://$HTTP/api/v1/health" >/dev/null || fail "server did not start"
 
 step "login + access key"

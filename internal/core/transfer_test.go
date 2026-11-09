@@ -109,9 +109,7 @@ func setupDerived(t *testing.T, f *fixture, r *core.PutResult, text string) {
 	if err := f.svc.StoreDerivative(f.ctx, r.File.SHA256, core.Derivation{Kind: "searchable_pdf", Input: r.File.SHA256, Engine: "test"}, st); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.svc.SetProcessing(f.ctx, r.File.SHA256, core.StatusDone, "pdf-scanned", nil, ""); err != nil {
-		t.Fatal(err)
-	}
+	markDone(t, f, r.File.SHA256)
 }
 
 func secondInstance(t *testing.T) (*testutil.Env, *core.Principal) {
@@ -161,11 +159,13 @@ func TestBundleRoundTrip(t *testing.T) {
 	}
 	vf := ck(env2.Svc.FileByPath(f.ctx, carol, sp.ID, []string{"Akten", "vertrag.pdf"}))
 	d := ck(env2.Svc.GetDocument(f.ctx, carol, vf.DocumentID))
-	if len(d.Versions) != 2 || len(d.Links) != 2 || !d.HasSearchable || !d.HasText || len(d.Tags) != 1 || d.Tags[0].Name != "Verträge" {
-		t.Fatalf("imported document: versions %d links %d searchable %v text %v tags %+v", len(d.Versions), len(d.Links), d.HasSearchable, d.HasText, d.Tags)
+	if len(d.Versions) != 2 || len(d.Links) != 2 || !(len(d.Variants) > 0) || !d.HasText || len(d.Tags) != 1 || d.Tags[0].Name != "Verträge" {
+		t.Fatalf("imported document: versions %d links %d searchable %v text %v tags %+v", len(d.Versions), len(d.Links), (len(d.Variants) > 0), d.HasText, d.Tags)
 	}
-	if d.Status != "done" {
-		t.Fatalf("processing state not taken over: %s", d.Status)
+	var done int
+	env2.Pool.QueryRow(f.ctx, `SELECT count(*) FROM blob_steps WHERE status='done'`).Scan(&done)
+	if done == 0 {
+		t.Fatal("processing state not taken over")
 	}
 	if ck(env2.Svc.FolderByPath(f.ctx, carol, sp.ID, []string{"Leer"})) == nil {
 		t.Fatal("empty folder missing")
@@ -181,7 +181,7 @@ func TestBundleRoundTrip(t *testing.T) {
 		t.Fatalf("collections: %+v", cols)
 	}
 	var jobs int
-	env2.Pool.QueryRow(f.ctx, `SELECT count(*) FROM jobs WHERE kind='process_step' AND payload->>'sha256' = $1`, v2.File.SHA256.Hex()).Scan(&jobs)
+	env2.Pool.QueryRow(f.ctx, `SELECT count(*) FROM blob_steps WHERE status='pending' AND encode(sha256,'hex') = $1`, v2.File.SHA256.Hex()).Scan(&jobs)
 	if jobs != 0 {
 		t.Fatal("imported results must not be processed again")
 	}
@@ -367,7 +367,7 @@ func TestServerBackupRestore(t *testing.T) {
 	if h := ck(env2.Svc.Search(f.ctx, alice, core.SearchQuery{Q: "Hamburg"})); h.Total != 1 {
 		t.Fatal("text not restored")
 	}
-	if d := ck(env2.Svc.GetDocument(f.ctx, alice, a.File.DocumentID)); !d.HasSearchable || len(d.Tags) != 1 {
+	if d := ck(env2.Svc.GetDocument(f.ctx, alice, a.File.DocumentID)); !(len(d.Variants) > 0) || len(d.Tags) != 1 {
 		t.Fatalf("document: %+v", d)
 	}
 	if sec, _, err := env2.Svc.AccessKeySecret(f.ctx, key.ID); err != nil || sec != secret {

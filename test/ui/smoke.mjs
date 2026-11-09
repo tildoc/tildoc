@@ -466,7 +466,6 @@ await step('server backup', async () => {
   await page.locator('table tr', { hasText: 'Full' }).locator('.pill', { hasText: 'done' }).waitFor({ timeout: 30000 });
   await page.getByRole('button', { name: 'Create differential backup' }).click();
   await page.locator('table tr', { hasText: 'Differential of' }).locator('.pill', { hasText: 'done' }).waitFor({ timeout: 30000 });
-  await page.getByRole('radio', { name: 'tildoc OCR' }).waitFor();
 });
 
 await step('columns customization', async () => {
@@ -648,9 +647,9 @@ await step('history: open the selected variant', async () => {
   const img = await api('PUT', `/folders/${f.id}/files?path=scan-image.pdf`, readFileSync(join(FIX, 'scan-image.pdf')).toString('latin1'));
   // the chain the worker builds for scans with foreign OCR: original -> image only -> tildoc OCR
   const hex = (x) => `decode('${x.file.sha256}', 'hex')`;
-  const sql = `INSERT INTO blob_derivatives(source_sha256, kind, derived_sha256, input_sha256, engine, meta, created_at) VALUES
-    (${hex(scan)}, 'image_only_pdf', ${hex(img)}, ${hex(scan)}, 'test', '{}', now()),
-    (${hex(scan)}, 'searchable_pdf', ${hex(ocr)}, ${hex(img)}, 'test', '{}', now() + interval '1 second')`;
+  const sql = `INSERT INTO blob_derivatives(source_sha256, kind, derived_sha256, input_sha256, engine, meta, plugin, created_at) VALUES
+    (${hex(scan)}, 'image_only_pdf', ${hex(img)}, ${hex(scan)}, 'test', '{}', 'testing', now()),
+    (${hex(scan)}, 'searchable_pdf', ${hex(ocr)}, ${hex(img)}, 'test', '{}', 'testing', now() + interval '1 second')`;
   execFileSync('docker', ['exec', 'tildoc-dev-pg', 'psql', '-q', '-U', 'postgres', '-d', 'tildoc', '-c', sql]);
   await page.goto(`${BASE}/f/${f.id}`);
   await row('scan.pdf').click();
@@ -1102,18 +1101,18 @@ await step('text editor: one editor at a time, live hand-over', async () => {
 
 await step('plugins: listed for admins, enforced in the space', async () => {
   await page.goto(`${BASE}/admin`);
-  const row = page.locator('tr', { hasText: 'tildoc-ocr' });
+  const row = page.locator('tr', { hasText: 'testing' });
   await row.waitFor();
-  if (!(await row.getByLabel('Enabled').isChecked())) throw new Error('OCR plugin is not enabled');
-  await api('PATCH', '/admin/plugins/tildoc-ocr', { spaces_may_opt_out: false });
+  if (!(await row.getByLabel('Enabled').isChecked())) throw new Error('plugin is not enabled');
+  await api('PATCH', '/admin/plugins/testing', { spaces_may_opt_out: false });
   const [sp] = await api('GET', '/spaces');
   await page.goto(`${BASE}/f/${sp.root_folder_id}`);
   await page.getByRole('button', { name: 'Space settings' }).click();
   const dlg = page.getByRole('dialog');
-  await dlg.getByLabel('No tildoc OCR').waitFor();
-  if (await dlg.getByLabel('No tildoc OCR').isEnabled()) throw new Error('an enforced plugin can be switched off');
+  await dlg.getByLabel('No testing').waitFor();
+  if (await dlg.getByLabel('No testing').isEnabled()) throw new Error('an enforced plugin can be switched off');
   await dlg.getByRole('button', { name: 'Cancel' }).click();
-  await api('PATCH', '/admin/plugins/tildoc-ocr', { spaces_may_opt_out: true });
+  await api('PATCH', '/admin/plugins/testing', { spaces_may_opt_out: true });
 });
 
 await step('API key: custom rights, extended later', async () => {

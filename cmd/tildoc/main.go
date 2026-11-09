@@ -1,7 +1,7 @@
 // Command tildoc is the tildoc server, worker and admin CLI.
 //
 //	tildoc serve    REST API + web UI + WebDAV (HTTP), S3 gateway, SFTP gateway
-//	tildoc worker   background processing (text extraction, OCR, maintenance)
+//	tildoc worker   background jobs (maintenance, transfers, backups, pushing to plugins)
 //	tildoc all      serve + worker in one process
 //	tildoc migrate  apply database migrations
 //	tildoc user create|passwd ...

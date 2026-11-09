@@ -24,9 +24,6 @@ import (
 	"github.com/tildoc/tildoc/internal/db"
 )
 
-// PluginOCR is tildoc's own text extraction and OCR.
-const PluginOCR = "tildoc-ocr"
-
 // StatusWaiting: a plugin's step whose turn has not come.
 const StatusWaiting = "waiting"
 
@@ -63,7 +60,11 @@ type PluginManifest struct {
 	Concurrency int      `json:"concurrency"` // files at a time (external plugins)
 	URL         string   `json:"url"`         // push: tildoc sends jobs here; empty: the plugin polls
 	Token       string   `json:"token"`       // the plugin's credential; never leaves the server
-	Builtin     bool     `json:"-"`
+	TokenEnv    string   `json:"token_env"`   // or the environment variable holding it
+	// DefaultEnabled: enabled when first seen; an admin decides afterwards.
+	DefaultEnabled bool `json:"default_enabled"`
+	// Labels are display names by locale; keys are the plugin's own.
+	Labels map[string]map[string]string `json:"labels"`
 }
 
 func (m PluginManifest) applies(mime string) bool {
@@ -74,6 +75,8 @@ func (m PluginManifest) applies(mime string) bool {
 }
 
 func (m PluginManifest) declares(change string) bool { return slices.Contains(m.Changes, change) }
+
+var stepKindRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
 
 var pluginNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
@@ -89,7 +92,7 @@ func (m PluginManifest) validate() error {
 			return fmt.Errorf("plugin %s: unknown change %q", m.Name, c)
 		}
 	}
-	if !m.Builtin && len(m.Token) < pluginMinToken {
+	if len(m.Token) < pluginMinToken {
 		return fmt.Errorf("plugin %s: token needs at least %d characters", m.Name, pluginMinToken)
 	}
 	if m.URL != "" && !strings.HasPrefix(m.URL, "http://") && !strings.HasPrefix(m.URL, "https://") {
@@ -98,34 +101,15 @@ func (m PluginManifest) validate() error {
 	return nil
 }
 
-// StepRun is one job for a plugin that runs inside the worker.
-type StepRun struct {
-	SHA256 blob.SHA256
-	Force  bool
-}
-
-// Step is a plugin built into tildoc. External plugins follow the same
-// manifest and results through REST.
-type Step interface {
-	Manifest() PluginManifest
-	Run(ctx context.Context, run StepRun) error
-}
-
-// OCRManifest is what tildoc's own plugin declares.
-func OCRManifest() PluginManifest {
-	return PluginManifest{Name: PluginOCR, Priority: 100, Access: AccessOpen,
-		Changes: []string{ChangeText, ChangeVariant, ChangeFacts}, Builtin: true}
-}
-
 // PluginRegistry knows the plugins installed on this server.
 type PluginRegistry struct {
 	mu sync.RWMutex
 	m  map[string]PluginManifest
 }
 
-// NewPluginRegistry holds the plugins that are part of tildoc.
+// NewPluginRegistry starts empty: every plugin is installed from a manifest.
 func NewPluginRegistry() *PluginRegistry {
-	return &PluginRegistry{m: map[string]PluginManifest{PluginOCR: OCRManifest()}}
+	return &PluginRegistry{m: map[string]PluginManifest{}}
 }
 
 // Register installs a plugin.
@@ -135,9 +119,6 @@ func (r *PluginRegistry) Register(m PluginManifest) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if old, ok := r.m[m.Name]; ok && old.Builtin && !m.Builtin {
-		return fmt.Errorf("plugin %s is built in", m.Name)
-	}
 	r.m[m.Name] = m
 	return nil
 }
@@ -167,7 +148,7 @@ func (r *PluginRegistry) ByToken(token string) (PluginManifest, bool) {
 	got := sha256.Sum256([]byte(token))
 	for _, m := range r.List() {
 		want := sha256.Sum256([]byte(m.Token))
-		if !m.Builtin && subtle.ConstantTimeCompare(got[:], want[:]) == 1 {
+		if subtle.ConstantTimeCompare(got[:], want[:]) == 1 {
 			return m, true
 		}
 	}
@@ -178,7 +159,7 @@ func (r *PluginRegistry) ByToken(token string) (PluginManifest, bool) {
 // put them there) and records what is installed. A broken manifest stops the
 // start: a scanner that silently isn't there would be worse.
 func (s *Service) LoadPlugins(ctx context.Context, dir string) error {
-	if dir != "" {
+	for _, dir := range filepath.SplitList(dir) {
 		files, err := filepath.Glob(filepath.Join(dir, "*.json"))
 		if err != nil {
 			return err
@@ -192,6 +173,9 @@ func (s *Service) LoadPlugins(ctx context.Context, dir string) error {
 			if err := json.Unmarshal(b, &m); err != nil {
 				return fmt.Errorf("%s: %w", f, err)
 			}
+			if m.TokenEnv != "" {
+				m.Token = os.Getenv(m.TokenEnv)
+			}
 			if err := s.Plugins.Register(m); err != nil {
 				return fmt.Errorf("%s: %w", f, err)
 			}
@@ -201,14 +185,14 @@ func (s *Service) LoadPlugins(ctx context.Context, dir string) error {
 }
 
 // SyncPlugins writes the installed plugins to the database. A new plugin
-// starts disabled; an admin enables it.
+// starts as its manifest says; afterwards an admin decides.
 func (s *Service) SyncPlugins(ctx context.Context) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
 		names := []string{}
 		for _, m := range s.Plugins.List() {
 			names = append(names, m.Name)
-			if _, err := tx.Exec(ctx, `INSERT INTO instance_plugins(plugin, installed, priority) VALUES($1, true, $2)
-				ON CONFLICT (plugin) DO UPDATE SET installed = true`, m.Name, m.Priority); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO instance_plugins(plugin, installed, priority, enabled) VALUES($1, true, $2, $3)
+				ON CONFLICT (plugin) DO UPDATE SET installed = true`, m.Name, m.Priority, m.DefaultEnabled); err != nil {
 				return err
 			}
 		}
@@ -276,21 +260,7 @@ func (s *Service) advanceTx(ctx context.Context, q db.Querier, sha blob.SHA256) 
 	if _, err := q.Exec(ctx, `UPDATE blob_steps SET status='pending', updated_at=now() WHERE sha256=$1 AND plugin=$2`, sha[:], name); err != nil {
 		return err
 	}
-	if m, ok := s.Plugins.Get(name); ok && m.Builtin {
-		return enqueueStep(ctx, q, sha.Hex(), name, false)
-	}
-	return nil // external plugins pick it up by polling or being pushed
-}
-
-// FinishStep is called when a built-in plugin has run.
-func (s *Service) FinishStep(ctx context.Context, sha blob.SHA256, plugin string) error {
-	return s.tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE blob_steps SET access='open', lease_until=NULL WHERE sha256=$1 AND plugin=$2 AND access='held'
-			AND status IN ('done','unsupported','partial')`, sha[:], plugin); err != nil {
-			return err
-		}
-		return s.advanceTx(ctx, tx, sha)
-	})
+	return nil // the plugin picks it up by polling or being pushed
 }
 
 func stepResult(r map[string]any) map[string]any {
@@ -316,13 +286,16 @@ func pluginPrincipal(m PluginManifest) *Principal {
 
 // StepJob is the work handed to an external plugin.
 type StepJob struct {
-	ID          string `json:"id"`
-	Plugin      string `json:"plugin"`
-	SHA256      string `json:"sha256"`
-	MIME        string `json:"mime"`
-	Size        int64  `json:"size"`
-	ContentPath string `json:"content_path"`
-	TextPath    string `json:"text_path"`
+	ID          string         `json:"id"`
+	Plugin      string         `json:"plugin"`
+	SHA256      string         `json:"sha256"`
+	MIME        string         `json:"mime"`
+	Size        int64          `json:"size"`
+	ContentPath string         `json:"content_path"`
+	TextPath    string         `json:"text_path"`
+	Force       bool           `json:"force"`       // a rerun: do not skip
+	OwnVariant  bool           `json:"own_variant"` // this content is a variant a plugin made
+	Settings    map[string]any `json:"settings"`
 }
 
 // ClaimSteps hands out work: to a polling plugin, or to the worker for
@@ -354,6 +327,29 @@ func (s *Service) ClaimSteps(ctx context.Context, plugin string, limit int) ([]S
 				return err
 			}
 		}
+		// nothing to do where no space takes this plugin's results
+		rows, err = tx.Query(ctx, `UPDATE blob_steps b SET status='unsupported', access='open', updated_at=now()
+			WHERE b.plugin=$1 AND b.status='pending' AND NOT EXISTS (SELECT 1 FROM document_versions v JOIN documents d ON d.id = v.document_id
+				JOIN spaces sp ON sp.id = d.space_id WHERE v.sha256 = b.sha256 AND sp.write_policy <> 'frozen' AND plugin_applies(d.space_id, $1))
+			RETURNING b.sha256`, plugin)
+		if err != nil {
+			return err
+		}
+		skipped, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+		if err != nil {
+			return err
+		}
+		for _, raw := range skipped {
+			var sha blob.SHA256
+			copy(sha[:], raw)
+			if err := s.advanceTx(ctx, tx, sha); err != nil {
+				return err
+			}
+		}
+		settings, err := s.pluginSettings(ctx, tx, plugin)
+		if err != nil {
+			return err
+		}
 		capacity := m.Concurrency
 		if capacity <= 0 {
 			capacity = 4
@@ -374,14 +370,15 @@ func (s *Service) ClaimSteps(ctx context.Context, plugin string, limit int) ([]S
 				ORDER BY updated_at FOR UPDATE SKIP LOCKED LIMIT $2)
 			UPDATE blob_steps s SET status='processing', attempts=attempts+1, lease_until=$3, updated_at=now()
 			FROM picked, blobs b WHERE s.id = picked.id AND b.sha256 = s.sha256
-			RETURNING s.id::text, encode(s.sha256,'hex'), b.mime, b.size`, plugin, capacity, s.now().Add(stepLease))
+			RETURNING s.id::text, encode(s.sha256,'hex'), b.mime, b.size, s.force,
+				EXISTS (SELECT 1 FROM blob_derivatives x WHERE x.derived_sha256 = s.sha256)`, plugin, capacity, s.now().Add(stepLease))
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			j := StepJob{Plugin: plugin}
-			if err := rows.Scan(&j.ID, &j.SHA256, &j.MIME, &j.Size); err != nil {
+			j := StepJob{Plugin: plugin, Settings: settings}
+			if err := rows.Scan(&j.ID, &j.SHA256, &j.MIME, &j.Size, &j.Force, &j.OwnVariant); err != nil {
 				return err
 			}
 			j.ContentPath, j.TextPath = "/api/v1/plugin/jobs/"+j.ID+"/content", "/api/v1/plugin/jobs/"+j.ID+"/text"
@@ -426,7 +423,7 @@ func (s *Service) StepText(ctx context.Context, plugin, id string) (string, erro
 		return "", err
 	}
 	var text string
-	err = s.DB.QueryRow(ctx, `SELECT content FROM blob_texts WHERE sha256=text_sha($1)`, sha[:]).Scan(&text)
+	err = s.DB.QueryRow(ctx, `SELECT content FROM blob_texts WHERE sha256=$1`, sha[:]).Scan(&text)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", errf(ErrNotFound, "no text available")
 	}
@@ -435,7 +432,7 @@ func (s *Service) StepText(ctx context.Context, plugin, id string) (string, erro
 
 // StepChanges are a plugin's results; core applies them under the normal rules.
 type StepChanges struct {
-	Status string `json:"status"` // done (default) | unsupported
+	Status string `json:"status"` // done (default) | partial | unsupported
 	Access string `json:"access"` // "" | open | blocked
 	Reason string `json:"reason"`
 	Tags   struct {
@@ -443,6 +440,7 @@ type StepChanges struct {
 		Remove []string `json:"remove"`
 	} `json:"tags"`
 	Text   *string        `json:"text"`
+	Facts  []Fact         `json:"facts"`
 	Result map[string]any `json:"result"` // stored as it is, for the plugin's own use and the API
 }
 
@@ -456,13 +454,13 @@ func (c *StepChanges) check(m PluginManifest) error {
 	if c.Status == "" {
 		c.Status = StatusDone
 	}
-	if c.Status != StatusDone && c.Status != StatusUnsupported {
-		return errf(ErrInvalid, "status must be done or unsupported")
+	if c.Status != StatusDone && c.Status != StatusUnsupported && c.Status != StatusPartial {
+		return errf(ErrInvalid, "status must be done, partial or unsupported")
 	}
 	if c.Access != "" && c.Access != "open" && c.Access != "blocked" {
 		return errf(ErrInvalid, "access must be open or blocked")
 	}
-	return errors.Join(need(c.Access == "blocked", ChangeAccess), need(len(c.Tags.Add)+len(c.Tags.Remove) > 0, ChangeTags), need(c.Text != nil, ChangeText))
+	return errors.Join(need(c.Access == "blocked", ChangeAccess), need(len(c.Tags.Add)+len(c.Tags.Remove) > 0, ChangeTags), need(c.Text != nil, ChangeText), need(len(c.Facts) > 0, ChangeFacts))
 }
 
 type stepDoc struct{ id, space string }
@@ -518,11 +516,14 @@ func (s *Service) CompleteStep(ctx context.Context, plugin, id string, c StepCha
 		}
 	}
 	if c.Text != nil {
-		if err := s.StoreText(ctx, sha, "plugin", *c.Text); err != nil {
+		if err := s.StoreText(ctx, sha, plugin, *c.Text); err != nil {
 			return err
 		}
 	}
 	result := stepResult(c.Result)
+	if len(c.Facts) > 0 {
+		result["facts"] = c.Facts
+	}
 	if len(c.Tags.Add) > 0 {
 		result["tags"] = c.Tags.Add // a later copy of this content gets them too
 	}
@@ -531,7 +532,7 @@ func (s *Service) CompleteStep(ctx context.Context, plugin, id string, c StepCha
 		access = "blocked"
 	}
 	return s.tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE blob_steps SET status=$2, access=$3, reason=$4, result=$5, error='', lease_until=NULL, updated_at=now() WHERE id=$1`,
+		if _, err := tx.Exec(ctx, `UPDATE blob_steps SET status=$2, access=$3, reason=$4, result=$5, error='', force=false, lease_until=NULL, updated_at=now() WHERE id=$1`,
 			id, c.Status, access, c.Reason, result); err != nil {
 			return err
 		}
@@ -660,17 +661,166 @@ func (s *Service) applyStoredResultsTx(ctx context.Context, tx pgx.Tx, docID, sp
 	return nil
 }
 
+// AddStepVariant stores a file a plugin derived from a job's content. input is
+// what it ran on: the content or one of its variants ("": the content).
+func (s *Service) AddStepVariant(ctx context.Context, plugin, id string, d Derivation, input string, r io.Reader) (blob.SHA256, error) {
+	var out blob.SHA256
+	m, ok := s.Plugins.Get(plugin)
+	if !ok {
+		return out, errf(ErrNotFound, "no such plugin")
+	}
+	if !m.declares(ChangeVariant) {
+		return out, errf(ErrForbidden, "the plugin did not declare %q", ChangeVariant)
+	}
+	if !stepKindRe.MatchString(d.Kind) {
+		return out, errf(ErrInvalid, "invalid variant name")
+	}
+	sha, err := s.runningStep(ctx, s.DB, plugin, id)
+	if err != nil {
+		return out, err
+	}
+	d.Input, d.Plugin = sha, plugin
+	if input != "" && input != sha.Hex() {
+		if d.Input, err = blob.ParseSHA256(input); err != nil {
+			return out, errf(ErrInvalid, "invalid input")
+		}
+		var known bool
+		if err := s.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM blob_derivatives WHERE source_sha256=$1 AND derived_sha256=$2)`, sha[:], d.Input[:]).Scan(&known); err != nil {
+			return out, err
+		}
+		if !known {
+			return out, errf(ErrInvalid, "input is not this job's content or one of its variants")
+		}
+	}
+	st, err := s.Blobs.Stage(r, s.Cfg.MaxUploadBytes)
+	if errors.Is(err, blob.ErrTooLarge) {
+		return out, errf(ErrTooLarge, "file exceeds the upload limit")
+	}
+	if err != nil {
+		return out, err
+	}
+	out = st.SHA256
+	return out, s.StoreDerivative(ctx, sha, d, st)
+}
+
+// SettingDef is one setting a plugin offers on the Administration page.
+type SettingDef struct {
+	Key     string   `json:"key"`
+	Type    string   `json:"type"` // select | multiselect | bool
+	Options []string `json:"options"`
+	Default any      `json:"default"`
+}
+
+// PublishPluginSettings records what a plugin offers; what can be chosen can
+// depend on how the plugin was built.
+func (s *Service) PublishPluginSettings(ctx context.Context, plugin string, defs []SettingDef) error {
+	for _, d := range defs {
+		if !stepKindRe.MatchString(d.Key) || !slices.Contains([]string{"select", "multiselect", "bool"}, d.Type) {
+			return errf(ErrInvalid, "invalid setting %q", d.Key)
+		}
+	}
+	_, err := s.DB.Exec(ctx, `UPDATE instance_plugins SET setting_defs=$2 WHERE plugin=$1`, plugin, defs)
+	return err
+}
+
+// pluginSettings are the plugin's defaults with what admins chose on top.
+func (s *Service) pluginSettings(ctx context.Context, q db.Querier, plugin string) (map[string]any, error) {
+	var defs []SettingDef
+	var values map[string]any
+	if err := q.QueryRow(ctx, `SELECT setting_defs, settings FROM instance_plugins WHERE plugin=$1`, plugin).Scan(&defs, &values); err != nil {
+		return nil, err
+	}
+	out := map[string]any{}
+	for _, d := range defs {
+		out[d.Key] = d.Default
+		if v, ok := values[d.Key]; ok {
+			out[d.Key] = v
+		}
+	}
+	return out, nil
+}
+
+func checkSetting(d SettingDef, v any) error {
+	bad := errf(ErrInvalid, "invalid value for %q", d.Key)
+	switch d.Type {
+	case "bool":
+		if _, ok := v.(bool); !ok {
+			return bad
+		}
+	case "select":
+		if x, ok := v.(string); !ok || !slices.Contains(d.Options, x) {
+			return bad
+		}
+	case "multiselect":
+		list, ok := v.([]any)
+		if !ok {
+			return bad
+		}
+		for _, e := range list {
+			if x, ok := e.(string); !ok || !slices.Contains(d.Options, x) {
+				return bad
+			}
+		}
+	}
+	return nil
+}
+
+// Fact is something a plugin reports about content; label and value can be
+// labels of the plugin.
+type Fact struct {
+	Plugin string `json:"plugin,omitempty"`
+	Label  string `json:"label"`
+	Value  string `json:"value"`
+}
+
+func (s *Service) factsOf(ctx context.Context, sha blob.SHA256) ([]Fact, error) {
+	rows, err := s.DB.Query(ctx, `SELECT b.plugin, f->>'label', f->>'value'
+		FROM blob_steps b JOIN instance_plugins p ON p.plugin = b.plugin AND p.enabled AND p.installed,
+		LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(b.result->'facts') = 'array' THEN b.result->'facts' ELSE '[]' END) f
+		WHERE b.sha256=$1 ORDER BY p.priority, b.plugin`, sha[:])
+	if err != nil {
+		return nil, err
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Fact])
+	if out == nil {
+		out = []Fact{}
+	}
+	return out, err
+}
+
+// PluginLabels returns the display names of the enabled plugins:
+// plugin -> locale -> key -> text.
+func (s *Service) PluginLabels(ctx context.Context) (map[string]map[string]map[string]string, error) {
+	rows, err := s.DB.Query(ctx, `SELECT plugin FROM instance_plugins WHERE enabled AND installed`)
+	if err != nil {
+		return nil, err
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]map[string]map[string]string{}
+	for _, n := range names {
+		if m, ok := s.Plugins.Get(n); ok && m.Labels != nil {
+			out[n] = m.Labels
+		}
+	}
+	return out, nil
+}
+
 // PluginInfo is one installed plugin as admins see it.
 type PluginInfo struct {
-	Name            string   `json:"name"`
-	Version         string   `json:"version"`
-	Builtin         bool     `json:"builtin"`
-	Access          string   `json:"access"`
-	Changes         []string `json:"changes"`
-	Mode            string   `json:"mode"` // builtin | poll | push
-	Enabled         bool     `json:"enabled"`
-	Priority        int      `json:"priority"`
-	SpacesMayOptOut bool     `json:"spaces_may_opt_out"`
+	Name            string                       `json:"name"`
+	Version         string                       `json:"version"`
+	Access          string                       `json:"access"`
+	Changes         []string                     `json:"changes"`
+	Mode            string                       `json:"mode"` // poll | push
+	Labels          map[string]map[string]string `json:"labels"`
+	SettingDefs     []SettingDef                 `json:"setting_defs"`
+	Settings        map[string]any               `json:"settings"`
+	Enabled         bool                         `json:"enabled"`
+	Priority        int                          `json:"priority"`
+	SpacesMayOptOut bool                         `json:"spaces_may_opt_out"`
 }
 
 // ListPlugins lists the installed plugins.
@@ -680,14 +830,16 @@ func (s *Service) ListPlugins(ctx context.Context, p *Principal) ([]PluginInfo, 
 	}
 	out := []PluginInfo{}
 	for _, m := range s.Plugins.List() {
-		i := PluginInfo{Name: m.Name, Version: m.Version, Builtin: m.Builtin, Access: m.Access, Changes: m.Changes, Mode: "poll"}
-		if m.Builtin {
-			i.Mode = "builtin"
-		} else if m.URL != "" {
+		i := PluginInfo{Name: m.Name, Version: m.Version, Access: m.Access, Changes: m.Changes, Mode: "poll", Labels: m.Labels}
+		if m.URL != "" {
 			i.Mode = "push"
 		}
-		if err := s.DB.QueryRow(ctx, `SELECT enabled, priority, spaces_may_opt_out FROM instance_plugins WHERE plugin=$1`, m.Name).
-			Scan(&i.Enabled, &i.Priority, &i.SpacesMayOptOut); err != nil {
+		if err := s.DB.QueryRow(ctx, `SELECT enabled, priority, spaces_may_opt_out, setting_defs FROM instance_plugins WHERE plugin=$1`, m.Name).
+			Scan(&i.Enabled, &i.Priority, &i.SpacesMayOptOut, &i.SettingDefs); err != nil {
+			return nil, err
+		}
+		var err error
+		if i.Settings, err = s.pluginSettings(ctx, s.DB, m.Name); err != nil {
 			return nil, err
 		}
 		out = append(out, i)
@@ -698,9 +850,10 @@ func (s *Service) ListPlugins(ctx context.Context, p *Principal) ([]PluginInfo, 
 
 // PluginUpdate changes the server's settings for a plugin; nil stays.
 type PluginUpdate struct {
-	Enabled         *bool `json:"enabled"`
-	Priority        *int  `json:"priority"`
-	SpacesMayOptOut *bool `json:"spaces_may_opt_out"`
+	Enabled         *bool          `json:"enabled"`
+	Priority        *int           `json:"priority"`
+	SpacesMayOptOut *bool          `json:"spaces_may_opt_out"`
+	Settings        map[string]any `json:"settings"` // only the keys given change
 }
 
 // UpdatePlugin enables or configures a plugin. Enabling processes what is
@@ -718,11 +871,29 @@ func (s *Service) UpdatePlugin(ctx context.Context, p *Principal, name string, u
 		if err := tx.QueryRow(ctx, `SELECT enabled FROM instance_plugins WHERE plugin=$1 FOR UPDATE`, name).Scan(&was); err != nil {
 			return err
 		}
+		if len(u.Settings) > 0 {
+			var defs []SettingDef
+			if err := tx.QueryRow(ctx, `SELECT setting_defs FROM instance_plugins WHERE plugin=$1`, name).Scan(&defs); err != nil {
+				return err
+			}
+			for k, v := range u.Settings {
+				i := slices.IndexFunc(defs, func(d SettingDef) bool { return d.Key == k })
+				if i < 0 {
+					return errf(ErrInvalid, "unknown setting %q", k)
+				}
+				if err := checkSetting(defs[i], v); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(ctx, `UPDATE instance_plugins SET settings = settings || $2 WHERE plugin=$1`, name, u.Settings); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(ctx, `UPDATE instance_plugins SET enabled=coalesce($2, enabled), priority=coalesce($3, priority),
 			spaces_may_opt_out=coalesce($4, spaces_may_opt_out), updated_at=now() WHERE plugin=$1`, name, u.Enabled, u.Priority, u.SpacesMayOptOut); err != nil {
 			return err
 		}
-		if err := s.audit(ctx, tx, p, "plugin.update", "plugin", name, "", map[string]any{"enabled": u.Enabled, "priority": u.Priority, "spaces_may_opt_out": u.SpacesMayOptOut}); err != nil {
+		if err := s.audit(ctx, tx, p, "plugin.update", "plugin", name, "", map[string]any{"enabled": u.Enabled, "priority": u.Priority, "spaces_may_opt_out": u.SpacesMayOptOut, "settings": u.Settings}); err != nil {
 			return err
 		}
 		if was || u.Enabled == nil || !*u.Enabled {
@@ -770,27 +941,26 @@ func (s *Service) RerunPlugin(ctx context.Context, p *Principal, name string) (i
 	if err := requireInst(p, InstPlugins); err != nil {
 		return 0, err
 	}
-	m, ok := s.Plugins.Get(name)
-	if !ok {
+	if _, ok := s.Plugins.Get(name); !ok {
 		return 0, errf(ErrNotFound, "no such plugin")
 	}
 	n := 0
 	err := s.tx(ctx, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `UPDATE blob_steps SET status='pending', error='', attempts=0, lease_until=NULL, updated_at=now()
-			WHERE plugin=$1 AND status <> 'waiting' RETURNING encode(sha256,'hex')`, name)
+		rows, err := tx.Query(ctx, `UPDATE blob_steps SET status='waiting', force=true, error='', attempts=0, lease_until=NULL, updated_at=now()
+			WHERE plugin=$1 AND status <> 'waiting' RETURNING sha256`, name)
 		if err != nil {
 			return err
 		}
-		shas, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		shas, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
 		if err != nil {
 			return err
 		}
 		n = len(shas)
-		if m.Builtin {
-			for _, sha := range shas {
-				if err := enqueueStep(ctx, tx, sha, name, true); err != nil {
-					return err
-				}
+		for _, raw := range shas {
+			var sha blob.SHA256
+			copy(sha[:], raw)
+			if err := s.advanceTx(ctx, tx, sha); err != nil {
+				return err
 			}
 		}
 		return s.audit(ctx, tx, p, "plugin.rerun", "plugin", name, "", map[string]any{"files": n})
@@ -861,27 +1031,30 @@ func (s *Service) SetSpacePluginOptOut(ctx context.Context, p *Principal, spaceI
 		if err := s.audit(ctx, tx, p, "space.plugin", "space", spaceID, spaceID, map[string]any{"plugin": plugin, "opted_out": optOut}); err != nil {
 			return err
 		}
-		if !optOut && tag.RowsAffected() > 0 && plugin == PluginOCR {
-			return s.requeueOCRTx(ctx, tx, spaceID)
+		if !optOut && tag.RowsAffected() > 0 {
+			return s.requeueSpaceTx(ctx, tx, spaceID, plugin)
 		}
 		return nil
 	})
 }
 
-// requeueOCRTx: what OCR left out in this space can run now.
-func (s *Service) requeueOCRTx(ctx context.Context, tx pgx.Tx, spaceID string) error {
-	rows, err := tx.Query(ctx, `SELECT DISTINCT encode(v.sha256, 'hex') FROM document_versions v
-		JOIN documents d ON d.id = v.document_id JOIN blob_ocr bp ON bp.sha256 = v.sha256
-		WHERE d.space_id = $1 AND bp.status = 'done' AND bp.kind IN ('pdf-scanned', 'pdf-mixed', 'pdf-ocred')`, spaceID)
+// requeueSpaceTx: what a plugin left out in this space can run now ("": any plugin).
+func (s *Service) requeueSpaceTx(ctx context.Context, tx pgx.Tx, spaceID, plugin string) error {
+	rows, err := tx.Query(ctx, `UPDATE blob_steps b SET status='waiting', force=true, updated_at=now()
+		FROM document_versions v JOIN documents d ON d.id = v.document_id
+		WHERE d.space_id = $1 AND v.sha256 = b.sha256 AND b.status = 'unsupported' AND ($2 = '' OR b.plugin = $2)
+		RETURNING b.sha256`, spaceID, plugin)
 	if err != nil {
 		return err
 	}
-	shas, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	shas, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
 	if err != nil {
 		return err
 	}
-	for _, sha := range shas {
-		if err := enqueueProcess(ctx, tx, sha, true); err != nil {
+	for _, raw := range shas {
+		var sha blob.SHA256
+		copy(sha[:], raw)
+		if err := s.advanceTx(ctx, tx, sha); err != nil {
 			return err
 		}
 	}

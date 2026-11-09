@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tildoc/tildoc/internal/blob"
 	"github.com/tildoc/tildoc/internal/core"
 )
 
@@ -33,8 +34,6 @@ func TestPluginHoldAndRelease(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.put(t, f.alice, f.home.ID, "/old.txt", "before the plugin")
-	_, err := f.svc.DB.Exec(f.ctx, `UPDATE blob_steps SET status='done'`) // OCR has finished
-	noErr(t, err)
 	installFake(t, f, core.AccessHold, core.ChangeAccess, core.ChangeTags, core.ChangeText)
 
 	// what exists is processed but stays readable
@@ -48,7 +47,7 @@ func TestPluginHoldAndRelease(t *testing.T) {
 
 	// new content is held everywhere
 	doc := f.put(t, f.alice, f.home.ID, "/new.txt", "findme secretword")
-	_, err = f.svc.OpenFile(f.ctx, f.alice, doc.File)
+	_, err := f.svc.OpenFile(f.ctx, f.alice, doc.File)
 	wantKind(t, err, core.ErrHeld)
 	_, _, err = f.svc.OpenDocument(f.ctx, f.alice, doc.File.DocumentID, 0, "", false)
 	wantKind(t, err, core.ErrHeld)
@@ -56,11 +55,6 @@ func TestPluginHoldAndRelease(t *testing.T) {
 	wantKind(t, err, core.ErrHeld)
 	if d := ck(f.svc.GetDocument(f.ctx, f.alice, doc.File.DocumentID)); d.Access != "held" {
 		t.Fatalf("access %q", d.Access)
-	}
-
-	// its turn comes first: OCR waits
-	if n := f.count(t, `SELECT count(*) FROM blob_steps WHERE plugin='tildoc-ocr' AND status='waiting'`); n != 1 {
-		t.Fatalf("OCR rows waiting: %d", n)
 	}
 
 	jobs := claim(t, f, 1)
@@ -84,9 +78,6 @@ func TestPluginHoldAndRelease(t *testing.T) {
 	}
 	if n := f.count(t, `SELECT count(*) FROM document_tags WHERE source='fake'`); n != 1 {
 		t.Fatalf("tag source: %d", n)
-	}
-	if n := f.count(t, `SELECT count(*) FROM blob_steps WHERE plugin='tildoc-ocr' AND status='pending'`); n != 1 {
-		t.Fatalf("OCR did not start after the plugin: %d", n)
 	}
 	if n := f.count(t, `SELECT count(*) FROM audit_events WHERE action='plugin.result' AND actor='plugin:fake'`); n != 2 {
 		t.Fatalf("audit entries: %d", n)
@@ -127,7 +118,7 @@ func TestPluginBlockOptOutAndRelease(t *testing.T) {
 	wantKind(t, err, core.ErrBlocked)
 	wantKind(t, f.svc.SetSpacePluginOptOut(f.ctx, f.alice, f.home.ID, "fake", true), core.ErrForbidden)
 	l := ck(f.svc.ListSpacePlugins(f.ctx, f.alice, f.home.ID))
-	if len(l) != 2 || l[0].Name != "fake" || l[0].MayOptOut {
+	if len(l) != 1 || l[0].Name != "fake" || l[0].MayOptOut {
 		t.Fatalf("space plugins %+v", l)
 	}
 
@@ -196,16 +187,69 @@ func TestPluginManifests(t *testing.T) {
 		{Name: "x", Access: core.AccessOpen, Token: "short"},
 		{Name: "x", Access: core.AccessOpen, Token: fakeToken, Changes: []string{"everything"}},
 		{Name: "x", Access: core.AccessOpen, Token: fakeToken, URL: "ftp://x"},
-		{Name: core.PluginOCR, Access: core.AccessOpen, Token: fakeToken},
 	} {
 		if f.svc.Plugins.Register(m) == nil {
 			t.Errorf("accepted %+v", m)
 		}
 	}
-	// OCR is preinstalled and preenabled, and follows the same definition
-	admin := session(t, f.svc, "admin", "supersecret")
-	l := ck(f.svc.ListPlugins(f.ctx, admin))
-	if len(l) != 1 || l[0].Name != core.PluginOCR || !l[0].Enabled || !l[0].Builtin || l[0].Access != core.AccessOpen {
-		t.Fatalf("plugins %+v", l)
+}
+
+// markDone records a finished step, as a plugin would.
+func markDone(t *testing.T, f *fixture, sha blob.SHA256) {
+	t.Helper()
+	_, err := f.svc.DB.Exec(f.ctx, `INSERT INTO blob_steps(sha256, plugin, status) VALUES($1, 'fake', 'done')
+		ON CONFLICT (sha256, plugin) DO UPDATE SET status='done'`, sha[:])
+	noErr(t, err)
+}
+
+func TestPluginOnlyOfferedWhereItApplies(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	admin := installFake(t, f, core.AccessOpen, core.ChangeText, core.ChangeVariant, core.ChangeFacts)
+	a := f.put(t, f.alice, f.home.ID, "/a.pdf", "%PDF same")
+	other := ck(f.svc.CreateSpace(f.ctx, f.alice, "zweite", "", ""))
+	f.put(t, f.alice, other.ID, "/a.pdf", "%PDF same")
+
+	// one space opting out is not enough; all of them is
+	noErr(t, f.svc.SetSpacePluginOptOut(f.ctx, f.alice, f.home.ID, "fake", true))
+	jobs := claim(t, f, 1)
+	noErr(t, f.svc.FailStep(f.ctx, "fake", jobs[0].ID, "", true))
+	noErr(t, f.svc.SetSpacePluginOptOut(f.ctx, f.alice, other.ID, "fake", true))
+	claim(t, f, 0)
+	if d := ck(f.svc.GetDocument(f.ctx, f.alice, a.File.DocumentID)); d.Status != core.StatusUnsupported {
+		t.Fatalf("status %s", d.Status)
 	}
+
+	// back in: it runs now, and says it is a rerun
+	noErr(t, f.svc.SetSpacePluginOptOut(f.ctx, f.alice, f.home.ID, "fake", false))
+	jobs = claim(t, f, 1)
+	if !jobs[0].Force {
+		t.Fatalf("%+v", jobs[0])
+	}
+
+	// variants, facts and text go through the same job
+	v := ck(f.svc.AddStepVariant(f.ctx, "fake", jobs[0].ID, core.Derivation{Kind: "better", Description: "d", ProvidesText: true}, "", strings.NewReader("%PDF variant")))
+	_, err := f.svc.AddStepVariant(f.ctx, "fake", jobs[0].ID, core.Derivation{Kind: "x"}, strings.Repeat("a", 64), strings.NewReader("y"))
+	wantKind(t, err, core.ErrInvalid)
+	text := "found words"
+	noErr(t, f.svc.CompleteStep(f.ctx, "fake", jobs[0].ID, core.StepChanges{Status: core.StatusPartial, Text: &text, Facts: []core.Fact{{Label: "fact.kind", Value: "kind.x"}}}))
+	d := ck(f.svc.GetDocument(f.ctx, f.alice, a.File.DocumentID))
+	if d.Status != core.StatusPartial || !d.HasText || len(d.Variants) != 1 || d.Variants[0].SHA256 != v || !d.Variants[0].SearchText || len(d.Facts) != 1 {
+		t.Fatalf("%+v", d)
+	}
+	rc, _ := ck3(f.svc.OpenDocument(f.ctx, f.alice, a.File.DocumentID, 0, "better", false))
+	rc.Close()
+
+	// settings: only what the plugin offers
+	noErr(t, f.svc.PublishPluginSettings(f.ctx, "fake", []core.SettingDef{{Key: "lang", Type: "select", Options: []string{"eng"}, Default: "eng"}}))
+	noErr(t, f.svc.UpdatePlugin(f.ctx, admin, "fake", core.PluginUpdate{Settings: map[string]any{"lang": "eng"}}))
+	wantKind(t, f.svc.UpdatePlugin(f.ctx, admin, "fake", core.PluginUpdate{Settings: map[string]any{"lang": "xxx"}}), core.ErrInvalid)
+	wantKind(t, f.svc.UpdatePlugin(f.ctx, admin, "fake", core.PluginUpdate{Settings: map[string]any{"other": "x"}}), core.ErrInvalid)
+}
+
+func ck3[A, B any](a A, b B, err error) (A, B) {
+	if err != nil {
+		panic(err)
+	}
+	return a, b
 }

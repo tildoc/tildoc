@@ -73,7 +73,7 @@ func TestEventsFilteredByPermission(t *testing.T) {
 	noEvent(t, bs, "bob must not see alice's space")
 
 	// processing status of the blob reaches the documents that use it
-	noErr(t, f.svc.SetProcessing(f.ctx, r.File.SHA256, core.StatusDone, "text", nil, ""))
+	markDone(t, f, r.File.SHA256)
 	waitEvent(t, as, "processing", func(e core.Event) bool {
 		return e.Type == "space" && e.SpaceID == f.home.ID && slices.Contains(e.Documents, r.File.DocumentID)
 	})

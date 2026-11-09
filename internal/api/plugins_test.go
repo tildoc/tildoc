@@ -79,12 +79,12 @@ func TestPluginOverREST(t *testing.T) {
 	}
 	var steps []core.StepInfo
 	alice.ok("GET", "/api/v1/documents/"+up.File.DocumentID+"/steps", nil, &steps)
-	if len(steps) != 2 || steps[0].Plugin != "rest" || steps[0].Status != "done" {
+	if len(steps) != 1 || steps[0].Plugin != "rest" || steps[0].Status != "done" {
 		t.Fatalf("steps %+v", steps)
 	}
 	var sps []core.SpacePlugin
 	alice.ok("GET", "/api/v1/spaces/"+sp.ID+"/plugins", nil, &sps)
-	if len(sps) != 2 {
+	if len(sps) != 1 {
 		t.Fatalf("space plugins %+v", sps)
 	}
 }

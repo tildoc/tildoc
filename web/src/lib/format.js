@@ -1,4 +1,5 @@
 import { tx, labels, formatLocale } from './i18n/index.js';
+import { labelAnywhere } from './pluginLabels.js';
 
 // where the source code is offered (AGPL section 13): shown on the program name
 export const SOURCE_URL = 'https://github.com/tildoc/tildoc';
@@ -48,7 +49,7 @@ export function shortType(mime, name = '') {
   return ext || base.split('/').pop();
 }
 
-export const statusLabel = labels({ pending: 'status_pending', processing: 'status_processing', done: 'status_done', partial: 'status_ocr_pending', unsupported: 'status_unsupported', failed: 'status_failed' });
+export const statusLabel = labels({ pending: 'status_pending', processing: 'status_processing', done: 'status_done', partial: 'status_partial', unsupported: 'status_unsupported', failed: 'status_failed' });
 
 export function iconFor(row) {
   if (row.kind === 'folder') return 'folder';
@@ -59,16 +60,14 @@ export function iconFor(row) {
   return 'file';
 }
 
-// textVariant names the PDF whose text the server uses for search: tildoc's
-// OCR when it is the search text, otherwise the original.
+// textVariant names the file whose text the server uses for search.
 export function textVariant(doc) {
-  return doc?.variants?.some((v) => v.kind === 'searchable_pdf' && v.search_text) ? 'searchable' : 'original';
+  return doc?.variants?.find((v) => v.search_text)?.kind ?? 'original';
 }
 
 // What is shown of a document is one node of its history: a version
-// (0 = current) and a variant of it: 'original' | 'searchable' | 'image_only'.
-export const VARIANT_KIND = { searchable: 'searchable_pdf', image_only: 'image_only_pdf' };
-export const VARIANT_NAME = labels({ original: 'variant_original', searchable: 'variant_searchable', image_only: 'variant_image_only' });
+// (0 = current) and a variant of it: 'original' or the variant's kind.
+export const variantName = (kind) => (kind === 'original' ? tx('variant_original') : labelAnywhere(`variant.${kind}`, kind));
 
 // shownVersion returns the version entry for a version number (0 = current).
 export function shownVersion(doc, version = 0) {
@@ -79,17 +78,15 @@ export function shownVersion(doc, version = 0) {
 export function hasVariant(doc, version, variant) {
   if (variant === 'original') return true;
   const vs = shownVersion(doc, version)?.variants ?? (version ? [] : doc?.variants ?? []);
-  return vs.some((x) => x.kind === VARIANT_KIND[variant]);
+  return vs.some((x) => x.kind === variant);
 }
 
 // defaultVariant: what opens when nothing is chosen is the latest node of
-// the version's history, i.e. its newest derived variant (tildoc's OCR at
-// the end of original -> image only -> OCR), or the version itself.
-const PARAM = { searchable_pdf: 'searchable', image_only_pdf: 'image_only' };
+// the version's history, i.e. its newest derived variant, or the version itself.
 export function defaultVariant(doc, version = 0) {
   const vs = shownVersion(doc, version)?.variants ?? (version ? [] : doc?.variants ?? []);
   const latest = vs.reduce((a, b) => (!a || (b.created_at ?? '') >= (a.created_at ?? '') ? b : a), null);
-  return latest ? PARAM[latest.kind] ?? 'original' : 'original';
+  return latest?.kind ?? 'original';
 }
 
 // shownVariant: the chosen variant if that version has it, else the default.

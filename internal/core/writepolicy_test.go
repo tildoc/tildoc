@@ -52,9 +52,6 @@ func TestWritePolicies(t *testing.T) {
 	wantKind(t, f.svc.TagDocument(f.ctx, f.alice, docID, tag.ID), core.ErrForbidden)
 	_, err := f.svc.UpdateSpaceSettings(f.ctx, f.alice, f.home.ID, core.SpaceSettings{WritePolicy: core.WriteFrozen, AllowDropIn: true})
 	wantKind(t, err, core.ErrForbidden)
-	if ck(f.svc.OCRAllowed(f.ctx, doc.File.SHA256)) {
-		t.Fatal("OCR runs in a frozen space")
-	}
 	ck(f.svc.GetDocument(f.ctx, f.alice, docID)) // reading goes on
 
 	// omitted: stays as it is, a partial update can't open a space

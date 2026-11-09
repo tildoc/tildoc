@@ -16,27 +16,24 @@ import (
 
 // Document is the identity of a piece of content in a space.
 type Document struct {
-	ID            string        `json:"id"`
-	SpaceID       string        `json:"space_id"`
-	Version       int           `json:"version"`
-	SHA256        blob.SHA256   `json:"sha256"`
-	MD5           string        `json:"md5"`
-	Size          int64         `json:"size"`
-	MIME          string        `json:"mime"`
-	Status        string        `json:"status"`
-	Kind          string        `json:"kind"`
-	Pages         *int          `json:"pages"`
-	ProcessError  string        `json:"process_error,omitempty"`
-	Access        string        `json:"access"` // open | held | blocked (processing plugins)
-	CreatedAt     time.Time     `json:"created_at"`
-	UpdatedAt     time.Time     `json:"updated_at"`
-	DeletedAt     *time.Time    `json:"deleted_at"`
-	ForkedFrom    *string       `json:"forked_from"`
-	HasText       bool          `json:"has_text"`
-	TextMethod    string        `json:"text_method,omitempty"`
-	HasSearchable bool          `json:"has_searchable"`
-	Versions      []VersionInfo `json:"versions"`
-	Links         []LinkRef     `json:"links"`
+	ID           string        `json:"id"`
+	SpaceID      string        `json:"space_id"`
+	Version      int           `json:"version"`
+	SHA256       blob.SHA256   `json:"sha256"`
+	MD5          string        `json:"md5"`
+	Size         int64         `json:"size"`
+	MIME         string        `json:"mime"`
+	Status       string        `json:"status"`
+	ProcessError string        `json:"process_error,omitempty"`
+	Facts        []Fact        `json:"facts"`
+	Access       string        `json:"access"` // open | held | blocked (processing plugins)
+	CreatedAt    time.Time     `json:"created_at"`
+	UpdatedAt    time.Time     `json:"updated_at"`
+	DeletedAt    *time.Time    `json:"deleted_at"`
+	ForkedFrom   *string       `json:"forked_from"`
+	HasText      bool          `json:"has_text"`
+	Versions     []VersionInfo `json:"versions"`
+	Links        []LinkRef     `json:"links"`
 	// SameContent: places of other documents with identical current content
 	// (e.g. the same file uploaded to a personal and a team space; stored and
 	// processed once, but a separate document per space). Only places in
@@ -50,23 +47,22 @@ type Document struct {
 	Tags          []TagRef        `json:"tags"`
 	Collections   []CollectionRef `json:"collections"` // the caller's collections containing it
 	Variants      []Variant       `json:"variants"`    // derived variants of the current content
-	ForeignOCR    bool            `json:"foreign_ocr"` // the original came with someone else's OCR layer
-	OCRPreference string          `json:"ocr_preference"`
-	Name          string          `json:"name"` // name of the first live link (or last deleted)
+	Name          string          `json:"name"`        // name of the first live link (or last deleted)
 }
 
 // Variant is a derived variant of the current content. Variants form a
-// tree through Input: original -> searchable_pdf, or original ->
-// image_only_pdf -> searchable_pdf.
+// tree through Input, the file the plugin ran on.
 type Variant struct {
-	Kind       string         `json:"kind"` // searchable_pdf | image_only_pdf
-	SHA256     blob.SHA256    `json:"sha256"`
-	Input      blob.SHA256    `json:"input"`
-	Engine     string         `json:"engine"`
-	Meta       map[string]any `json:"meta"`
-	Size       int64          `json:"size"`
-	CreatedAt  time.Time      `json:"created_at"`
-	SearchText bool           `json:"search_text"` // its text is used for search and the text view
+	Kind        string         `json:"kind"` // named by the plugin
+	SHA256      blob.SHA256    `json:"sha256"`
+	Input       blob.SHA256    `json:"input"`
+	Engine      string         `json:"engine"`
+	Meta        map[string]any `json:"meta"`
+	Size        int64          `json:"size"`
+	CreatedAt   time.Time      `json:"created_at"`
+	Plugin      string         `json:"plugin"`
+	Description string         `json:"description"`
+	SearchText  bool           `json:"search_text"` // its text is used for search and the text view
 }
 
 // VersionInfo describes one version with its own variant tree.
@@ -79,12 +75,12 @@ type VersionInfo struct {
 	CreatedBy string            `json:"created_by"`
 	Source    string            `json:"source"`
 	Meta      map[string]string `json:"meta,omitempty"`
-	Kind      string            `json:"kind"` // processing kind of its content (pdf-scanned, pdf-ocred, ...)
+	Facts     []Fact            `json:"facts"`
 	Variants  []Variant         `json:"variants"`
 	// RestoredFrom: this version re-added the content of an earlier one.
 	RestoredFrom *int `json:"restored_from,omitempty"`
 	// ContinuedFrom: the content equals a variant (or the original) of an
-	// earlier version, e.g. tildoc's OCR PDF uploaded as a new version.
+	// earlier version, e.g. a variant uploaded as a new version.
 	// Derived from the content hashes, not stored.
 	ContinuedFrom *Continuation `json:"continued_from,omitempty"`
 }
@@ -172,15 +168,13 @@ func (s *Service) GetDocument(ctx context.Context, p *Principal, id string) (*Do
 	var sha, md5 []byte
 	err := s.DB.QueryRow(ctx, `
 		SELECT d.space_id::text, d.current_version, d.sha256, b.md5, b.size, b.mime,
-		       coalesce(bp.status,'unsupported'), coalesce(bp.kind,''), bp.pages, coalesce(bp.error,''),
+		       blob_status(d.sha256), blob_step_error(d.sha256),
 		       d.created_at, d.updated_at, d.deleted_at, d.forked_from::text,
-		       coalesce(t.method,''), t.sha256 IS NOT NULL,
-		       EXISTS(SELECT 1 FROM blob_derivatives x WHERE x.source_sha256=d.sha256 AND x.kind='searchable_pdf')
+		       t.sha256 IS NOT NULL
 		FROM document_heads d JOIN blobs b ON b.sha256=d.sha256
-		LEFT JOIN blob_ocr bp ON bp.sha256=d.sha256
-		LEFT JOIN blob_texts t ON t.sha256=text_sha(d.sha256)
-		WHERE d.id=$1`, id).Scan(&d.SpaceID, &d.Version, &sha, &md5, &d.Size, &d.MIME, &d.Status, &d.Kind, &d.Pages,
-		&d.ProcessError, &d.CreatedAt, &d.UpdatedAt, &d.DeletedAt, &d.ForkedFrom, &d.TextMethod, &d.HasText, &d.HasSearchable)
+		LEFT JOIN blob_texts t ON t.sha256=d.sha256
+		WHERE d.id=$1`, id).Scan(&d.SpaceID, &d.Version, &sha, &md5, &d.Size, &d.MIME, &d.Status,
+		&d.ProcessError, &d.CreatedAt, &d.UpdatedAt, &d.DeletedAt, &d.ForkedFrom, &d.HasText)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errf(ErrNotFound, "document not found")
 	}
@@ -199,9 +193,8 @@ func (s *Service) GetDocument(ctx context.Context, p *Principal, id string) (*Do
 	d.MD5 = hex.EncodeToString(md5)
 
 	rows, err := s.DB.Query(ctx, `SELECT v.version, v.sha256, b.size, b.mime, v.created_at, coalesce(u.username,''), v.source, v.meta,
-		v.restored_from, coalesce(bp.kind, '')
+		v.restored_from
 		FROM document_versions v JOIN blobs b ON b.sha256=v.sha256 LEFT JOIN users u ON u.id=v.created_by
-		LEFT JOIN blob_ocr bp ON bp.sha256=v.sha256
 		WHERE v.document_id=$1 ORDER BY v.version`, id)
 	if err != nil {
 		return nil, err
@@ -210,7 +203,7 @@ func (s *Service) GetDocument(ctx context.Context, p *Principal, id string) (*Do
 	for rows.Next() {
 		var v VersionInfo
 		var vs []byte
-		if err := rows.Scan(&v.Version, &vs, &v.Size, &v.MIME, &v.CreatedAt, &v.CreatedBy, &v.Source, &v.Meta, &v.RestoredFrom, &v.Kind); err != nil {
+		if err := rows.Scan(&v.Version, &vs, &v.Size, &v.MIME, &v.CreatedAt, &v.CreatedBy, &v.Source, &v.Meta, &v.RestoredFrom); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -276,6 +269,14 @@ func (s *Service) GetDocument(ctx context.Context, p *Principal, id string) (*Do
 	if err := s.loadVariants(ctx, d); err != nil {
 		return nil, err
 	}
+	if d.Facts, err = s.factsOf(ctx, d.SHA256); err != nil {
+		return nil, err
+	}
+	for i := range d.Versions {
+		if d.Versions[i].Facts, err = s.factsOf(ctx, d.Versions[i].SHA256); err != nil {
+			return nil, err
+		}
+	}
 	if d.SameContent, err = s.sameContentPlaces(ctx, p, id, d.SHA256); err != nil {
 		return nil, err
 	}
@@ -297,10 +298,6 @@ func (s *Service) GetDocument(ctx context.Context, p *Principal, id string) (*Do
 }
 
 func (s *Service) loadVariants(ctx context.Context, d *Document) error {
-	d.ForeignOCR = d.Kind == "pdf-ocred"
-	if err := s.DB.QueryRow(ctx, `SELECT ocr_preference FROM instance_settings`).Scan(&d.OCRPreference); err != nil {
-		return err
-	}
 	vs, err := s.variantsOf(ctx, [][]byte{d.SHA256[:]})
 	if err != nil {
 		return err
@@ -316,7 +313,7 @@ func (s *Service) loadVariants(ctx context.Context, d *Document) error {
 func (s *Service) variantsOf(ctx context.Context, sources [][]byte) (map[blob.SHA256][]Variant, error) {
 	out := map[blob.SHA256][]Variant{}
 	rows, err := s.DB.Query(ctx, `SELECT x.source_sha256, x.kind, x.derived_sha256, x.input_sha256, x.engine, x.meta, b.size, x.created_at,
-		x.derived_sha256 = text_sha(x.source_sha256)
+		x.provides_text, x.plugin, x.description
 		FROM blob_derivatives x JOIN blobs b ON b.sha256 = x.derived_sha256
 		WHERE x.source_sha256 = ANY($1) ORDER BY x.created_at`, sources)
 	if err != nil {
@@ -326,7 +323,7 @@ func (s *Service) variantsOf(ctx context.Context, sources [][]byte) (map[blob.SH
 	for rows.Next() {
 		var v Variant
 		var src, der, in []byte
-		if err := rows.Scan(&src, &v.Kind, &der, &in, &v.Engine, &v.Meta, &v.Size, &v.CreatedAt, &v.SearchText); err != nil {
+		if err := rows.Scan(&src, &v.Kind, &der, &in, &v.Engine, &v.Meta, &v.Size, &v.CreatedAt, &v.SearchText, &v.Plugin, &v.Description); err != nil {
 			return nil, err
 		}
 		copy(v.SHA256[:], der)
@@ -349,8 +346,7 @@ type ContentInfo struct {
 }
 
 // OpenDocument opens the content of a document version. version 0 means
-// current; variant "searchable" returns tildoc's OCR PDF, "image_only" the
-// original without its text layer.
+// current; variant names one of its variants.
 //
 // inline: for showing it in the browser, which needs only view; anything else
 // (and any type the browser can't render itself) needs download.
@@ -375,15 +371,10 @@ func (s *Service) OpenDocument(ctx context.Context, p *Principal, docID string, 
 	if err := s.requireReadable(ctx, s.DB, sha, d.SpaceID); err != nil {
 		return nil, nil, err
 	}
-	kinds := map[string]string{"searchable": "searchable_pdf", "image_only": "image_only_pdf"}
-	if variant != "" {
-		kind, ok := kinds[variant]
-		if !ok {
-			return nil, nil, errf(ErrInvalid, "unknown variant %q", variant)
-		}
+	if variant != "" && variant != "original" {
 		var derived []byte
 		err := s.DB.QueryRow(ctx, `SELECT derived_sha256 FROM blob_derivatives WHERE source_sha256=$1 AND kind=$2`,
-			sha[:], kind).Scan(&derived)
+			sha[:], variant).Scan(&derived)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil, errf(ErrNotFound, "this variant does not exist")
 		}
@@ -464,14 +455,14 @@ func (s *Service) DocumentText(ctx context.Context, p *Principal, docID string) 
 		return "", "", err
 	}
 	var content, method string
-	err = s.DB.QueryRow(ctx, `SELECT content, method FROM blob_texts WHERE sha256=text_sha($1)`, d.SHA256[:]).Scan(&content, &method)
+	err = s.DB.QueryRow(ctx, `SELECT content, plugin FROM blob_texts WHERE sha256=$1`, d.SHA256[:]).Scan(&content, &method)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", errf(ErrNotFound, "no text available")
 	}
 	return content, method, err
 }
 
-// Reprocess re-runs processing for a document's current content.
+// Reprocess runs all plugins again on a document's current content.
 func (s *Service) Reprocess(ctx context.Context, p *Principal, docID string) error {
 	d, err := s.GetDocument(ctx, p, docID)
 	if err != nil {
@@ -481,44 +472,40 @@ func (s *Service) Reprocess(ctx context.Context, p *Principal, docID string) err
 		return err
 	}
 	return s.tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE blob_steps SET status='pending', error='', updated_at=now() WHERE plugin='tildoc-ocr' AND sha256=$1`, d.SHA256[:]); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE blob_steps SET status='waiting', force=true, error='', attempts=0, lease_until=NULL, updated_at=now() WHERE sha256=$1`, d.SHA256[:]); err != nil {
 			return err
 		}
-		return enqueueProcess(ctx, tx, d.SHA256.Hex(), true)
+		return s.advanceTx(ctx, tx, d.SHA256)
 	})
 }
 
-// ReprocessAll re-queues processing for blobs with the given statuses
-// (admin only). Empty statuses = all blobs.
+// ReprocessAll queues the steps with the given statuses again (admin only).
+// Empty statuses = everything.
 func (s *Service) ReprocessAll(ctx context.Context, p *Principal, statuses []string) (int, error) {
 	if err := requireInst(p, InstSettings); err != nil {
 		return 0, err
 	}
 	n := 0
 	err := s.tx(ctx, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `UPDATE blob_steps SET status='pending', error='', updated_at=now()
-			WHERE plugin='tildoc-ocr' AND (cardinality($1::text[]) = 0 OR status = ANY($1::text[]))
+		rows, err := tx.Query(ctx, `UPDATE blob_steps SET status='waiting', force=true, error='', attempts=0, lease_until=NULL, updated_at=now()
+			WHERE (cardinality($1::text[]) = 0 OR status = ANY($1::text[]))
 			  AND sha256 NOT IN (SELECT derived_sha256 FROM blob_derivatives)
 			RETURNING sha256`, statuses)
 		if err != nil {
 			return err
 		}
-		var shas [][]byte
-		for rows.Next() {
-			var sh []byte
-			if err := rows.Scan(&sh); err != nil {
-				rows.Close()
-				return err
-			}
-			shas = append(shas, sh)
-		}
-		rows.Close()
-		for _, sh := range shas {
-			if err := enqueueProcess(ctx, tx, hex.EncodeToString(sh), true); err != nil {
-				return err
-			}
+		shas, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+		if err != nil {
+			return err
 		}
 		n = len(shas)
+		for _, raw := range shas {
+			var sha blob.SHA256
+			copy(sha[:], raw)
+			if err := s.advanceTx(ctx, tx, sha); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	return n, err

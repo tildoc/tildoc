@@ -88,36 +88,6 @@ func (s *Service) PruneJobs(ctx context.Context, age time.Duration) error {
 	return err
 }
 
-// ProcessingState returns the processing status of a blob.
-func (s *Service) ProcessingState(ctx context.Context, sha blob.SHA256) (string, error) {
-	var st string
-	err := s.DB.QueryRow(ctx, `SELECT status FROM blob_ocr WHERE sha256=$1`, sha[:]).Scan(&st)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
-	}
-	return st, err
-}
-
-// IsTildocOCR reports whether a blob is one of tildoc's own OCR results
-// (a searchable_pdf variant), e.g. when it is uploaded as a new version.
-func (s *Service) IsTildocOCR(ctx context.Context, sha blob.SHA256) (bool, error) {
-	var ok bool
-	err := s.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM blob_derivatives WHERE derived_sha256=$1 AND kind='searchable_pdf')`, sha[:]).Scan(&ok)
-	return ok, err
-}
-
-// SetProcessing records the processing result of a blob.
-func (s *Service) SetProcessing(ctx context.Context, sha blob.SHA256, status, kind string, pages *int, errMsg string) error {
-	if len(errMsg) > 2000 {
-		errMsg = errMsg[:2000]
-	}
-	_, err := s.DB.Exec(ctx, `INSERT INTO blob_steps(sha256, plugin, status, result, error)
-		VALUES($1, $2, $3, jsonb_strip_nulls(jsonb_build_object('kind', $4::text, 'pages', $5::integer)), $6)
-		ON CONFLICT (sha256, plugin) DO UPDATE SET status=EXCLUDED.status, result=EXCLUDED.result, error=EXCLUDED.error, updated_at=now()`,
-		sha[:], PluginOCR, status, kind, pages, errMsg)
-	return err
-}
-
 // sanitizeText makes text storable in PostgreSQL (valid UTF-8, no NUL).
 func sanitizeText(t string) string {
 	if len(t) > MaxTextBytes {
@@ -130,15 +100,15 @@ func sanitizeText(t string) string {
 }
 
 // StoreText saves extracted text for a blob and indexes it.
-func (s *Service) StoreText(ctx context.Context, sha blob.SHA256, method, text string) error {
+func (s *Service) StoreText(ctx context.Context, sha blob.SHA256, plugin, text string) error {
 	text = sanitizeText(text)
 	// Positions enable phrase search and better ranking; very large texts
 	// exceed PostgreSQL's tsvector size limit (54000) and are stored stripped.
 	for _, vec := range []string{`to_tsvector('simple', $3)`, `strip(to_tsvector('simple', $3))`} {
-		_, err := s.DB.Exec(ctx, `INSERT INTO blob_texts(sha256, method, content, tsv)
+		_, err := s.DB.Exec(ctx, `INSERT INTO blob_texts(sha256, plugin, content, tsv)
 			VALUES($1, $2, $3, `+vec+`)
-			ON CONFLICT (sha256) DO UPDATE SET method=EXCLUDED.method, content=EXCLUDED.content, tsv=EXCLUDED.tsv, created_at=now()`,
-			sha[:], method, text)
+			ON CONFLICT (sha256) DO UPDATE SET plugin=EXCLUDED.plugin, content=EXCLUDED.content, tsv=EXCLUDED.tsv, created_at=now()`,
+			sha[:], plugin, text)
 		var pe *pgconn.PgError
 		if errors.As(err, &pe) && pe.Code == "54000" {
 			continue
@@ -150,10 +120,13 @@ func (s *Service) StoreText(ctx context.Context, sha blob.SHA256, method, text s
 
 // Derivation describes how a derived variant was produced.
 type Derivation struct {
-	Kind   string         // searchable_pdf | image_only_pdf
-	Input  blob.SHA256    // the blob the tool ran on (source or another variant)
-	Engine string         // e.g. "ocrmypdf 16.10 / tesseract 5.5"
-	Meta   map[string]any // e.g. {"langs": "deu+eng"}
+	Kind         string // named by the plugin
+	Plugin       string
+	Description  string      // a label of the plugin
+	ProvidesText bool        // the search text came from this file
+	Input        blob.SHA256 // the blob the tool ran on (source or another variant)
+	Engine       string
+	Meta         map[string]any
 }
 
 // StoreDerivative stores a derived variant of a source blob.
@@ -171,11 +144,11 @@ func (s *Service) StoreDerivative(ctx context.Context, source blob.SHA256, d Der
 			ON CONFLICT (sha256) DO NOTHING`, st.SHA256[:], st.MD5[:], st.Size, DetectMIME(st.Head)); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO blob_derivatives(source_sha256, kind, derived_sha256, input_sha256, engine, meta)
-			VALUES($1,$2,$3,$4,$5,$6)
+		_, err := tx.Exec(ctx, `INSERT INTO blob_derivatives(source_sha256, kind, derived_sha256, input_sha256, engine, meta, plugin, description, provides_text)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
 			ON CONFLICT (source_sha256, kind) DO UPDATE SET derived_sha256=EXCLUDED.derived_sha256, input_sha256=EXCLUDED.input_sha256,
-				engine=EXCLUDED.engine, meta=EXCLUDED.meta, created_at=now()`,
-			source[:], d.Kind, st.SHA256[:], d.Input[:], d.Engine, d.Meta)
+				engine=EXCLUDED.engine, meta=EXCLUDED.meta, plugin=EXCLUDED.plugin, description=EXCLUDED.description, provides_text=EXCLUDED.provides_text, created_at=now()`,
+			source[:], d.Kind, st.SHA256[:], d.Input[:], d.Engine, d.Meta, d.Plugin, d.Description, d.ProvidesText)
 		return err
 	})
 }

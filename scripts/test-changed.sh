@@ -26,7 +26,8 @@ while read -r f; do
     test/e2e/*) add stack ;;
     internal/api/*|internal/core/*|internal/db/*) add go ui ;;
     internal/s3/*|internal/dav/*|internal/sftpd/*|internal/vfs/*) add go e2e ;;
-    internal/worker/*) add go ocr ;;
+    internal/worker/*) add go ;;
+    plugins/*) add plugin stack ;;
     internal/blob/*|internal/config/*|internal/oidc/*|internal/testutil/*|internal/version/*|cmd/*) add go ;;
     *) add all ;;
   esac
@@ -49,7 +50,7 @@ i18n_check() { (cd web && npm run i18n:check); }
 run i18n i18n_check
 run web web_tests
 run go make test
-run ocr make test-docker
+run plugin bash -c 'cd plugins/tildoc-ocr && go test ./...'
 run e2e make e2e
 run ui test/ui/run.sh
 run stack test/e2e/compose.sh

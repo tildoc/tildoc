@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -156,4 +157,42 @@ func (s *Server) releaseDocument(w http.ResponseWriter, r *http.Request) error {
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+func (s *Server) jobVariant(w http.ResponseWriter, r *http.Request) error {
+	q := r.URL.Query()
+	d := core.Derivation{Kind: r.PathValue("kind"), Engine: q.Get("engine"), Description: q.Get("description"), ProvidesText: q.Get("provides_text") == "1"}
+	if raw := q.Get("meta"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &d.Meta); err != nil {
+			return &core.Error{Kind: core.ErrInvalid, Msg: "meta must be a JSON object"}
+		}
+	}
+	s.limitUpload(w, r)
+	sha, err := s.Svc.AddStepVariant(r.Context(), pluginOf(r), r.PathValue("id"), d, q.Get("input"), r.Body)
+	if err != nil {
+		return uploadError(err)
+	}
+	return writeJSON(w, 201, map[string]string{"sha256": sha.Hex()})
+}
+
+func (s *Server) publishSettings(w http.ResponseWriter, r *http.Request) error {
+	var b struct {
+		Settings []core.SettingDef `json:"settings"`
+	}
+	if err := readJSON(r, &b); err != nil {
+		return err
+	}
+	if err := s.Svc.PublishPluginSettings(r.Context(), pluginOf(r), b.Settings); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) pluginLabels(w http.ResponseWriter, r *http.Request) error {
+	l, err := s.Svc.PluginLabels(r.Context())
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, 200, l)
 }

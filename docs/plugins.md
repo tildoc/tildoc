@@ -1,6 +1,6 @@
 # Processing plugins
 
-A plugin does work on files: text recognition, classification, virus scanning. tildoc's own OCR (`tildoc-ocr`) is one, preinstalled and preenabled, and follows the same definition.
+A plugin does work on files: text extraction, OCR, classification, virus scanning. tildoc knows nothing about what a plugin does. Text extraction and OCR are plugins too, shipped as a separate program in the git submodule `plugins/tildoc-ocr` and enabled by default in the compose setup.
 
 ## Install and enable
 
@@ -16,7 +16,9 @@ Only the server administrator can install a plugin, by placing a manifest on the
   "mime": [],
   "concurrency": 4,
   "url": "http://scanner:8000/jobs",
-  "token": "at least 32 characters, keep this file private"
+  "token": "at least 32 characters, keep this file private",
+  "default_enabled": false,
+  "labels": { "en-us": { "name": "Scanner", "fact.result": "Result" } }
 }
 ```
 
@@ -24,9 +26,12 @@ Only the server administrator can install a plugin, by placing a manifest on the
 |---|---|
 | `priority` | Lower runs first, one after the other per file. Suggested: scanners 10, `tildoc-ocr` 100, classification 200 |
 | `access` | `open`: the file stays readable while the plugin works. `hold`: unreadable until it is done |
-| `changes` | What its results may touch: `access`, `tags`, `text`, `version` |
+| `changes` | What its results may touch: `access`, `tags`, `text`, `facts`, `variant`, `version` |
 | `mime` | Type prefixes it applies to; empty means everything |
 | `url` | Set: tildoc pushes jobs there. Empty: the plugin polls |
+| `token` / `token_env` | The plugin's credential, or the environment variable holding it |
+| `default_enabled` | Enabled when first seen; an admin decides afterwards |
+| `labels` | Display names by locale: `name`, `opt_out`, `opt_out_help`, `variant.<kind>`, `setting.<key>`, `setting.<key>.<option>`, and any label used in facts |
 
 A new plugin starts disabled. Admins (permission `plugins.manage`) enable it on the Administration page, change its priority, and decide whether spaces may opt out. If they may not, the switch in the space settings is read-only.
 
@@ -39,6 +44,8 @@ POST /api/v1/plugin/jobs/claim?limit=1     polling: take jobs
 GET  /api/v1/plugin/jobs/{id}/content      the file
 GET  /api/v1/plugin/jobs/{id}/text         its extracted text
 PUT  /api/v1/plugin/jobs/{id}/version      output as a new document version
+PUT  /api/v1/plugin/jobs/{id}/variants/{kind}  a derived file (input, engine, description, provides_text, meta)
+PUT  /api/v1/plugin/settings               the settings it offers on the Administration page
 POST /api/v1/plugin/jobs/{id}/complete     results
 POST /api/v1/plugin/jobs/{id}/fail         {"error": "...", "retry": true}
 ```
@@ -47,17 +54,19 @@ A job looks the same pushed or polled:
 
 ```json
 {"id": "...", "plugin": "scanner", "sha256": "...", "mime": "application/pdf", "size": 1234,
- "content_path": "/api/v1/plugin/jobs/.../content", "text_path": "/api/v1/plugin/jobs/.../text"}
+ "content_path": "/api/v1/plugin/jobs/.../content", "text_path": "/api/v1/plugin/jobs/.../text",
+ "force": false, "own_variant": false, "settings": {"languages": ["eng"]}}
 ```
 
 Results:
 
 ```json
 {"status": "done", "access": "blocked", "reason": "Found: EICAR",
- "tags": {"add": ["Invoice"], "remove": []}, "text": "...", "result": {"any": "data"}}
+ "tags": {"add": ["Invoice"], "remove": []}, "text": "...",
+ "facts": [{"label": "fact.result", "value": "clean"}], "result": {"any": "data"}}
 ```
 
-Only what the manifest declares is accepted. A job not finished within 15 minutes goes back in the queue, up to five attempts. Results follow each space's rules: a frozen space gets no new tags, an append-only space no new version.
+`status` is `done`, `partial` or `unsupported`. A later plugin's text replaces an earlier one's as the search text. Only what the manifest declares is accepted. A job is not offered where no space takes the plugin's results (opted out or frozen). A job not finished within 15 minutes goes back in the queue, up to five attempts. Results follow each space's rules: a frozen space gets no new tags, an append-only space no new version.
 
 ## Readable or not
 

@@ -104,12 +104,11 @@ When the user requests a programming task, **do not start coding immediately.**
   API and docs.
 - **Architecture rules:** only `internal/core` accesses PostgreSQL and the blob
   store. Protocol adapters (`api`, `s3`, `dav`, `sftpd`) go through `core`
-  (and `vfs` for path-based access). New document types = new case in
-  `internal/worker/processor.go`; derived data is keyed by blob SHA-256.
+  (and `vfs` for path-based access). Processing of files only through plugins; derived data is keyed by
+  blob SHA-256.
 - **Testing:** `make test-changed` runs the suites a change needs (`ARGS=--list`
   only names them); `make test-full` runs everything. Single suites: `make test`
-  (Postgres via Docker, uses Go's test cache), `make test-docker` (incl. OCR),
-  `make e2e` (aws-cli/rclone), `test/e2e/compose.sh` (full stack),
+  (Postgres via Docker, uses Go's test cache), `make e2e` (aws-cli/rclone), `test/e2e/compose.sh` (full stack),
   `test/ui/run.sh` (Chromium). New top-level paths need a line in
   `scripts/test-changed.sh`; unknown paths run everything.
 - **Dev data** lives in `.data/` (gitignored; dot-dir so `go ./...` ignores it).
@@ -183,8 +182,10 @@ When the user requests a programming task, **do not start coding immediately.**
   Files are i18next JSON v4 (Weblate-compatible). Whole sentences only: no
   gluing of fragments or English in placeholder values; inline emphasis through
   `Rich.svelte`; plurals through `count`. Module-level names use `labels()`.
-- **Plugins** (`internal/core/plugins.go`, `docs/plugins.md`): tildoc's OCR is the
-  first one. One manifest, results applied by `core` under `Via: "plugin"`.
+- **Plugins** (`internal/core/plugins.go`, `docs/plugins.md`): text extraction and
+  OCR are one, in the git submodule `plugins/tildoc-ocr` (REST only). The main
+  application must stay unaware of what plugins do: `internal/separation` fails
+  otherwise. One manifest, results applied by `core` under `Via: "plugin"`.
   Reading content goes through `requireReadable`; text queries check
   `blob_access`. Permissions and spaces rules apply to plugins too.
 - **Questions to the user** are overlays: `askConfirm` / `askText`

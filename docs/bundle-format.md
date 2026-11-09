@@ -1,4 +1,4 @@
-# tildoc bundle format, version 5
+# tildoc bundle format, version 6
 
 A bundle moves spaces, collections or a whole server between tildoc
 instances. It is a POSIX tar stream (PAX headers); exports use the file
@@ -17,11 +17,11 @@ name, and treat the whole bundle as untrusted input.
 
 | Field | Content |
 |-------|---------|
-| `format`, `version` | `"tildoc-bundle"`, `5` |
+| `format`, `version` | `"tildoc-bundle"`, `6` |
 | `kind` | `space` (one space), `collection` (one collection, documents without folders), `server` (backup) |
 | `created_at`, `instance` | time and UUID of the exporting instance |
 | `backup` | server backups: `{id, mode: full\|differential, base_id}` |
-| `settings` | server backups: instance id, OCR preference, backup retention |
+| `settings` | server backups: instance id, backup retention |
 | `people` | users referenced by the bundle (`id`, `username`); imports map them by username |
 | `users`, `identities`, `teams`, `team_links`, `roles`, `grants`, `share_links`, `api_keys`, `purge_log`, `audit_events`, `imports`, `access_keys`, `ssh_keys` | server backups only (passwords, link tokens and API keys only as hashes; access key secrets stay encrypted with the master key) |
 | `tags` | `{id, name, color, created_by, created_at}` |
@@ -52,7 +52,7 @@ UUIDs (remapping); `tildoc restore` keeps them.
 | Current files in the shown structure | yes | yes | yes |
 | All versions, places, original paths | – | yes | yes |
 | Tags, collections | – | yes (the exporter's collections) | yes (all) |
-| Extracted text, OCR variants | – | yes | yes |
+| Extracted text, plugin variants | – | yes | yes |
 | Trash | – | – | yes |
 | Users, teams, shares, keys | – | – | yes |
 

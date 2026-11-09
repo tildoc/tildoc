@@ -21,7 +21,7 @@ import (
 // text). See docs/bundle-format.md.
 const (
 	BundleFormat  = "tildoc-bundle"
-	BundleVersion = 5
+	BundleVersion = 6
 	manifestName  = "manifest.json"
 	maxManifest   = 1 << 30
 )
@@ -67,10 +67,9 @@ type MBackup struct {
 
 // MSettings are the instance settings (server backups).
 type MSettings struct {
-	InstanceID    string `json:"instance_id"`
-	OCRPreference string `json:"ocr_preference"`
-	BackupKeep    int    `json:"backup_keep"`
-	PublicLinks   bool   `json:"public_links"`
+	InstanceID  string `json:"instance_id"`
+	BackupKeep  int    `json:"backup_keep"`
+	PublicLinks bool   `json:"public_links"`
 }
 
 // MPerson is a user referenced by a bundle (author of versions etc.).
@@ -348,15 +347,16 @@ type MBlob struct {
 	CreatedAt  time.Time `json:"created_at"`
 	Included   bool      `json:"included"`
 	Steps      []MStep   `json:"steps,omitempty"`
-	TextMethod string    `json:"text_method,omitempty"` // text/<sha> present
+	TextPlugin string    `json:"text_method,omitempty"` // text/<sha> present
 }
 
 // MPlugin is the server's setting for one plugin.
 type MPlugin struct {
-	Plugin          string `json:"plugin"`
-	Enabled         bool   `json:"enabled"`
-	Priority        int    `json:"priority"`
-	SpacesMayOptOut bool   `json:"spaces_may_opt_out"`
+	Plugin          string         `json:"plugin"`
+	Enabled         bool           `json:"enabled"`
+	Priority        int            `json:"priority"`
+	SpacesMayOptOut bool           `json:"spaces_may_opt_out"`
+	Settings        map[string]any `json:"settings,omitempty"`
 }
 
 // MStep is one plugin's work on a blob.
@@ -370,15 +370,18 @@ type MStep struct {
 	Error   string         `json:"error,omitempty"`
 }
 
-// MDerivative is a derived variant (OCR PDF, image-only PDF).
+// MDerivative is a variant a plugin derived.
 type MDerivative struct {
-	Source    string         `json:"source"`
-	Kind      string         `json:"kind"`
-	Derived   string         `json:"derived"`
-	Input     string         `json:"input"`
-	Engine    string         `json:"engine"`
-	Meta      map[string]any `json:"meta"`
-	CreatedAt time.Time      `json:"created_at"`
+	Source       string         `json:"source"`
+	Kind         string         `json:"kind"`
+	Derived      string         `json:"derived"`
+	Input        string         `json:"input"`
+	Engine       string         `json:"engine"`
+	Meta         map[string]any `json:"meta"`
+	Plugin       string         `json:"plugin"`
+	Description  string         `json:"description,omitempty"`
+	ProvidesText bool           `json:"provides_text,omitempty"`
+	CreatedAt    time.Time      `json:"created_at"`
 }
 
 // ---------------------------------------------------------------- snapshot readers
@@ -619,7 +622,7 @@ func (b *manifestBuilder) finish(exclude map[string]bool) error {
 	rows.Close()
 
 	sources := hexList(keys(b.blobs))
-	drows, err := b.tx.Query(b.ctx, `SELECT source_sha256, kind, derived_sha256, input_sha256, engine, meta, created_at
+	drows, err := b.tx.Query(b.ctx, `SELECT source_sha256, kind, derived_sha256, input_sha256, engine, meta, plugin, description, provides_text, created_at
 		FROM blob_derivatives WHERE source_sha256 = ANY($1) ORDER BY source_sha256, kind`, sources)
 	if err != nil {
 		return err
@@ -627,7 +630,7 @@ func (b *manifestBuilder) finish(exclude map[string]bool) error {
 	for drows.Next() {
 		var d MDerivative
 		var src, der, in []byte
-		if err := drows.Scan(&src, &d.Kind, &der, &in, &d.Engine, &d.Meta, &d.CreatedAt); err != nil {
+		if err := drows.Scan(&src, &d.Kind, &der, &in, &d.Engine, &d.Meta, &d.Plugin, &d.Description, &d.ProvidesText, &d.CreatedAt); err != nil {
 			drows.Close()
 			return err
 		}
@@ -656,7 +659,7 @@ func (b *manifestBuilder) finish(exclude map[string]bool) error {
 	if err := srows.Err(); err != nil {
 		return err
 	}
-	brows, err := b.tx.Query(b.ctx, `SELECT b.sha256, b.md5, b.size, b.mime, b.created_at, coalesce(t.method,'')
+	brows, err := b.tx.Query(b.ctx, `SELECT b.sha256, b.md5, b.size, b.mime, b.created_at, coalesce(t.plugin,'')
 		FROM blobs b LEFT JOIN blob_texts t ON t.sha256 = b.sha256
 		WHERE b.sha256 = ANY($1) ORDER BY b.sha256`, hexList(keys(b.blobs)))
 	if err != nil {
@@ -665,7 +668,7 @@ func (b *manifestBuilder) finish(exclude map[string]bool) error {
 	for brows.Next() {
 		var mb MBlob
 		var sha, md5 []byte
-		if err := brows.Scan(&sha, &md5, &mb.Size, &mb.MIME, &mb.CreatedAt, &mb.TextMethod); err != nil {
+		if err := brows.Scan(&sha, &md5, &mb.Size, &mb.MIME, &mb.CreatedAt, &mb.TextPlugin); err != nil {
 			brows.Close()
 			return err
 		}
@@ -869,7 +872,7 @@ func (s *Service) writeBundle(ctx context.Context, m *Manifest, w io.Writer, sea
 			return n, err
 		}
 		n++
-		if mb.TextMethod != "" {
+		if mb.TextPlugin != "" {
 			var text string
 			if err := s.DB.QueryRow(ctx, `SELECT content FROM blob_texts WHERE sha256=$1`, sha[:]).Scan(&text); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return n, err

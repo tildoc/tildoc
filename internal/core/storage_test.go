@@ -79,6 +79,7 @@ func (f *fixture) readDoc(p *core.Principal, docID string) (string, error) {
 func TestCrossSpaceMoveRemapsReferenceOnly(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
+	installFake(t, f, core.AccessOpen)
 	bobUser := ck(f.svc.UserByName(f.ctx, "bob"))
 	team := ck(f.svc.CreateTeam(f.ctx, f.alice, "Steuer"))
 	if err := f.svc.SetMember(f.ctx, f.alice, team.ID, bobUser.ID, "member"); err != nil {
@@ -96,7 +97,7 @@ func TestCrossSpaceMoveRemapsReferenceOnly(t *testing.T) {
 
 	files := blobFiles(t, f)
 	blobs := f.count(t, `SELECT count(*) FROM blobs`)
-	jobs := f.count(t, `SELECT count(*) FROM jobs WHERE kind='process_step'`)
+	jobs := f.count(t, `SELECT count(*) FROM blob_steps`)
 
 	// sole link: document moves with identity and full history
 	m := ck(f.svc.MoveLink(f.ctx, f.alice, r.File.LinkID, tdir.ID, "", false))
@@ -107,7 +108,7 @@ func TestCrossSpaceMoveRemapsReferenceOnly(t *testing.T) {
 		t.Fatalf("history after move: %+v", d.Versions)
 	}
 	sameFiles(t, "move into team space", files, blobFiles(t, f))
-	if f.count(t, `SELECT count(*) FROM blobs`) != blobs || f.count(t, `SELECT count(*) FROM jobs WHERE kind='process_step'`) != jobs {
+	if f.count(t, `SELECT count(*) FROM blobs`) != blobs || f.count(t, `SELECT count(*) FROM blob_steps`) != jobs {
 		t.Fatal("a move must neither store nor reprocess content")
 	}
 
@@ -273,10 +274,11 @@ func TestStoredOnceVisibleOnlyWithAccess(t *testing.T) {
 func TestPurgeDeletesContentAtOnce(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
+	installFake(t, f, core.AccessOpen)
 	r := f.put(t, f.alice, f.home.ID, "/scan.pdf", "%PDF same bytes")
 	sha := r.File.SHA256
 	// as if the worker had processed it: status, text, an OCR variant
-	noErr(t, f.svc.SetProcessing(f.ctx, sha, core.StatusDone, "pdf-scanned", nil, ""))
+	markDone(t, f, sha)
 	noErr(t, f.svc.StoreText(f.ctx, sha, "ocr", "old recognised text"))
 	ocr := ck(f.env.Blobs.Stage(strings.NewReader("%PDF old ocr result"), 0))
 	noErr(t, f.svc.StoreDerivative(f.ctx, sha, core.Derivation{Kind: "searchable_pdf", Input: sha, Engine: "test"}, ocr))
@@ -303,7 +305,7 @@ func TestPurgeDeletesContentAtOnce(t *testing.T) {
 	if d.Status != core.StatusPending || d.HasText || len(d.Variants) != 0 {
 		t.Fatalf("re-upload reuses old data: status %s text %v variants %d", d.Status, d.HasText, len(d.Variants))
 	}
-	if f.count(t, `SELECT count(*) FROM jobs WHERE kind='process_step' AND status='queued'`) == 0 {
+	if f.count(t, `SELECT count(*) FROM blob_steps WHERE status='pending'`) == 0 {
 		t.Fatal("re-upload not queued for processing")
 	}
 

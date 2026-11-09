@@ -40,13 +40,7 @@ type Config struct {
 	SessionTTL       time.Duration
 
 	WorkerConcurrency int
-	OCREnabled        bool
 	PluginDir         string // manifests of installed plugins (optional)
-	OCRLangs          string
-	PdftotextBin      string
-	OcrmypdfBin       string
-	GhostscriptBin    string
-	OCRRedoForeign    bool // re-OCR PDFs that come with a foreign OCR layer (image-only variant + own OCR)
 	ProcessTimeout    time.Duration
 
 	// Office documents (Collabora Online via WOPI); OfficeURL empty = off.
@@ -75,10 +69,6 @@ func Load() (*Config, error) {
 		PublicURL:          strings.TrimRight(env("TILDOC_PUBLIC_URL", "https://localhost:8443"), "/"),
 		S3PublicURL:        strings.TrimRight(env("TILDOC_S3_PUBLIC_URL", "https://localhost:9443"), "/"),
 		SFTPPublicAddr:     env("TILDOC_SFTP_PUBLIC_ADDR", "localhost:2222"),
-		OCRLangs:           env("TILDOC_OCR_LANGS", "deu+eng"),
-		PdftotextBin:       env("TILDOC_PDFTOTEXT_BIN", "pdftotext"),
-		OcrmypdfBin:        env("TILDOC_OCRMYPDF_BIN", "ocrmypdf"),
-		GhostscriptBin:     env("TILDOC_GHOSTSCRIPT_BIN", "gs"),
 		UIDir:              env("TILDOC_UI_DIR", ""),
 		OfficeURL:          strings.TrimRight(env("TILDOC_OFFICE_URL", ""), "/"),
 		WOPIURL:            strings.TrimRight(env("TILDOC_WOPI_URL", ""), "/"),
@@ -90,8 +80,6 @@ func Load() (*Config, error) {
 	var errs []error
 	c.CookieSecure = boolEnv("TILDOC_COOKIE_SECURE", true, &errs)
 	c.PluginDir = env("TILDOC_PLUGIN_DIR", "")
-	c.OCREnabled = boolEnv("TILDOC_OCR_ENABLED", true, &errs)
-	c.OCRRedoForeign = boolEnv("TILDOC_OCR_REDO_FOREIGN", true, &errs)
 	c.TrashRetention = durEnv("TILDOC_TRASH_RETENTION", 30*24*time.Hour, &errs)
 	c.ProvenanceWindow = durEnv("TILDOC_PROVENANCE_WINDOW", 2*time.Minute, &errs)
 	c.MultipartMaxAge = durEnv("TILDOC_MULTIPART_MAX_AGE", 7*24*time.Hour, &errs)

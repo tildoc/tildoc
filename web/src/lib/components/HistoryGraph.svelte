@@ -1,4 +1,5 @@
 <script>
+  import { pluginText } from '../pluginLabels.js';
   import { tx } from '#lib/i18n/index.js';
   import { canDownload } from '../perms.js';
   // History of a document as one graph: versions on the main line, derived
@@ -8,7 +9,7 @@
   // Every node is selectable: selecting shows it (version + variant) in the
   // preview or viewer; only the shown node is marked.
   import Icon from './Icon.svelte';
-  import { layoutHistory, edgePath, nodeVariant, nodeSelection, nodeName, VARIANT_LABEL } from '../history.js';
+  import { layoutHistory, edgePath, nodeVariant, nodeSelection, nodeName, variantLabel } from '../history.js';
   import { size, date, shownVariant } from '../format.js';
 
   // viewVersion: 0 = current; viewVariant: '' = the default for that version
@@ -29,14 +30,13 @@
   }
   const contentURL = $derived(`/api/v1/documents/${doc.id}/content`);
 
-  const ORIGINAL = { 'pdf-ocred': tx('historygraph_scan_with_an_existing_ocr_layer'), 'pdf-scanned': tx('historygraph_scan_without_text'), 'pdf-mixed': tx('historygraph_partly_scanned'),
-    'pdf-digital': tx('historygraph_with_a_text_layer'), 'pdf-tildoc-ocr': tx('historygraph_tildoc_ocr_result') };
+  const factsText = (facts) => (facts ?? []).map((f) => pluginText(f.plugin, f.value, f.value)).join(', ');
 
   function relation(v) {
     if (v.restored_from) return tx('historygraph_restored_from_version_x', { restored_from: v.restored_from });
     const c = v.continued_from;
     if (!c) return '';
-    return c.variant ? tx('historygraph_continued_from_x_of_version_x', { variant: VARIANT_LABEL[c.variant] ?? c.variant, version: c.version }) : tx('historygraph_same_content_as_version_x', { version: c.version });
+    return c.variant ? tx('historygraph_continued_from_x_of_version_x', { variant: variantLabel(c.variant), version: c.version }) : tx('historygraph_same_content_as_version_x', { version: c.version });
   }
 
   // Row metadata, always in this order: date | size | where it came from
@@ -47,10 +47,10 @@
   const variantInfo = (x) => [date(x.created_at), size(x.size), x.engine || tx('historygraph_unknown_program')].join(' | ');
 
   function versionTip(v) {
-    return [versionInfo(v), v.created_by ? `by ${v.created_by}` : '', v.variants?.length ? ORIGINAL[v.kind] : ''].filter(Boolean).join(', ');
+    return [versionInfo(v), v.created_by ? `by ${v.created_by}` : '', factsText(v.facts)].filter(Boolean).join(', ');
   }
   function variantTip(x) {
-    const what = x.kind === 'image_only_pdf' ? tx('historygraph_existing_text_removed') : x.meta?.mode === 'skip-text' ? tx('historygraph_pages_without_text_recognised') : tx('historygraph_all_pages_recognised');
+    const what = x.description ? pluginText(x.plugin, x.description, '') : '';
     return [variantInfo(x), what, x.meta?.langs].filter(Boolean).join(', ');
   }
 
@@ -83,7 +83,7 @@
     {#each graph.rows as r (r.id)}
       <li class={r.kind} class:shown={isShown(r)}>
         <button class="pick" aria-pressed={isShown(r)} onclick={() => select(r)}
-          aria-label={r.kind === 'version' ? tx('historygraph_show_version', { version: r.version }) : tx('historygraph_show_variant', { variant: VARIANT_LABEL[r.variant] ?? r.variant, version: r.version })}></button>
+          aria-label={r.kind === 'version' ? tx('historygraph_show_version', { version: r.version }) : tx('historygraph_show_variant', { variant: variantLabel(r.variant), version: r.version })}></button>
         {#if r.kind === 'version'}
           {@const v = r.data}
           <div class="title">
@@ -99,11 +99,11 @@
         {:else}
           {@const vx = r.data}
           <div class="title">
-            <span class="vname">{VARIANT_LABEL[r.variant] ?? r.variant}</span>
+            <span class="vname">{variantLabel(r.variant)}</span>
             {#if vx.search_text && r.version === doc.version}<span class="pill search">{tx('historygraph_used_for_search')}</span>{/if}
             <span class="acts">
               {#if canDownload(doc)}<a class="btn small ghost" href={`${contentURL}?${variantQuery(r)}`} download
-                title={tx('historygraph_download_this_variant')} aria-label={tx('historygraph_download_variant', { variant: VARIANT_LABEL[r.variant], version: r.version })}><Icon name="download" size={14} /></a>{/if}
+                title={tx('historygraph_download_this_variant')} aria-label={tx('historygraph_download_variant', { variant: variantLabel(r.variant), version: r.version })}><Icon name="download" size={14} /></a>{/if}
             </span>
           </div>
           <span class="meta" title={variantTip(vx)}>{variantInfo(vx)}</span>

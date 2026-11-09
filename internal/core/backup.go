@@ -36,11 +36,10 @@ type Backup struct {
 
 // Settings are the server-wide settings.
 type Settings struct {
-	InstanceID    string `json:"instance_id"`
-	OCRPreference string `json:"ocr_preference"` // existing | tildoc
-	BackupKeep    int    `json:"backup_keep"`    // full backups kept (with their differentials)
-	BackupDir     string `json:"backup_dir"`
-	PublicLinks   bool   `json:"public_links"` // public and drop links may be created and used
+	InstanceID  string `json:"instance_id"`
+	BackupKeep  int    `json:"backup_keep"` // full backups kept (with their differentials)
+	BackupDir   string `json:"backup_dir"`
+	PublicLinks bool   `json:"public_links"` // public and drop links may be created and used
 }
 
 // GetSettings returns the server settings (administrators).
@@ -49,30 +48,21 @@ func (s *Service) GetSettings(ctx context.Context, p *Principal) (*Settings, err
 		return nil, err
 	}
 	st := &Settings{BackupDir: s.Cfg.BackupDir}
-	err := s.DB.QueryRow(ctx, `SELECT instance_id::text, ocr_preference, backup_keep, public_links FROM instance_settings`).
-		Scan(&st.InstanceID, &st.OCRPreference, &st.BackupKeep, &st.PublicLinks)
+	err := s.DB.QueryRow(ctx, `SELECT instance_id::text, backup_keep, public_links FROM instance_settings`).
+		Scan(&st.InstanceID, &st.BackupKeep, &st.PublicLinks)
 	return st, err
 }
 
 // SettingsUpdate changes settings; nil fields stay unchanged.
 type SettingsUpdate struct {
-	OCRPreference *string `json:"ocr_preference"`
-	BackupKeep    *int    `json:"backup_keep"`
-	PublicLinks   *bool   `json:"public_links"`
+	BackupKeep  *int  `json:"backup_keep"`
+	PublicLinks *bool `json:"public_links"`
 }
 
 // UpdateSettings changes the server settings (administrators).
 func (s *Service) UpdateSettings(ctx context.Context, p *Principal, u SettingsUpdate) (*Settings, error) {
 	if err := requireInst(p, InstSettings); err != nil {
 		return nil, err
-	}
-	if u.OCRPreference != nil {
-		if *u.OCRPreference != "existing" && *u.OCRPreference != "tildoc" {
-			return nil, errf(ErrInvalid, "OCR preference must be existing or tildoc")
-		}
-		if _, err := s.DB.Exec(ctx, `UPDATE instance_settings SET ocr_preference=$1, updated_at=now()`, *u.OCRPreference); err != nil {
-			return nil, err
-		}
 	}
 	if u.PublicLinks != nil {
 		if _, err := s.DB.Exec(ctx, `UPDATE instance_settings SET public_links=$1, updated_at=now()`, *u.PublicLinks); err != nil {
@@ -87,7 +77,7 @@ func (s *Service) UpdateSettings(ctx context.Context, p *Principal, u SettingsUp
 			return nil, err
 		}
 	}
-	if err := s.audit(ctx, s.DB, p, "settings.update", "instance", "", "", map[string]any{"ocr_preference": u.OCRPreference, "backup_keep": u.BackupKeep, "public_links": u.PublicLinks}); err != nil {
+	if err := s.audit(ctx, s.DB, p, "settings.update", "instance", "", "", map[string]any{"backup_keep": u.BackupKeep, "public_links": u.PublicLinks}); err != nil {
 		return nil, err
 	}
 	return s.GetSettings(ctx, p)
@@ -190,8 +180,8 @@ func (s *Service) serverManifest(ctx context.Context, b *Backup, exclude map[str
 		m = mb.m
 		m.Backup = &MBackup{ID: b.ID, Mode: b.Mode, BaseID: b.BaseID}
 		m.Settings = &MSettings{}
-		if err := tx.QueryRow(ctx, `SELECT instance_id::text, ocr_preference, backup_keep, public_links FROM instance_settings`).
-			Scan(&m.Settings.InstanceID, &m.Settings.OCRPreference, &m.Settings.BackupKeep, &m.Settings.PublicLinks); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT instance_id::text, backup_keep, public_links FROM instance_settings`).
+			Scan(&m.Settings.InstanceID, &m.Settings.BackupKeep, &m.Settings.PublicLinks); err != nil {
 			return err
 		}
 		if err := collectRows(ctx, tx, `SELECT id::text, username, display_name, status, pdf_viewer, locale, created_at
@@ -216,9 +206,9 @@ func (s *Service) serverManifest(ctx context.Context, b *Backup, exclude map[str
 		}); err != nil {
 			return err
 		}
-		if err := collectRows(ctx, tx, `SELECT plugin, enabled, priority, spaces_may_opt_out FROM instance_plugins ORDER BY plugin`, func(r pgx.Rows) error {
+		if err := collectRows(ctx, tx, `SELECT plugin, enabled, priority, spaces_may_opt_out, settings FROM instance_plugins ORDER BY plugin`, func(r pgx.Rows) error {
 			var pl MPlugin
-			if err := r.Scan(&pl.Plugin, &pl.Enabled, &pl.Priority, &pl.SpacesMayOptOut); err != nil {
+			if err := r.Scan(&pl.Plugin, &pl.Enabled, &pl.Priority, &pl.SpacesMayOptOut, &pl.Settings); err != nil {
 				return err
 			}
 			m.Plugins = append(m.Plugins, pl)
@@ -761,8 +751,8 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 		_, err := tx.Exec(ctx, sql, args...)
 		return err
 	}
-	if err := ex(`UPDATE instance_settings SET instance_id=$1, ocr_preference=$2, backup_keep=$3, public_links=$4, updated_at=now()`,
-		m.Settings.InstanceID, m.Settings.OCRPreference, m.Settings.BackupKeep, m.Settings.PublicLinks); err != nil {
+	if err := ex(`UPDATE instance_settings SET instance_id=$1, backup_keep=$2, public_links=$3, updated_at=now()`,
+		m.Settings.InstanceID, m.Settings.BackupKeep, m.Settings.PublicLinks); err != nil {
 		return err
 	}
 	for _, u := range m.Users {
@@ -829,7 +819,7 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 		}
 		restart = append(restart, h)
 		if text, ok := br.texts[mb.SHA256]; ok {
-			if err := storeTextTx(ctx, tx, h, mb.TextMethod, text, true); err != nil {
+			if err := storeTextTx(ctx, tx, h, mb.TextPlugin, text, true); err != nil {
 				return err
 			}
 		}
@@ -839,8 +829,8 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 		if d.Meta == nil {
 			d.Meta = map[string]any{}
 		}
-		if err := ex(`INSERT INTO blob_derivatives(source_sha256, kind, derived_sha256, input_sha256, engine, meta, created_at)
-			VALUES($1,$2,$3,$4,$5,$6,$7)`, src[:], d.Kind, der[:], in[:], d.Engine, d.Meta, d.CreatedAt); err != nil {
+		if err := ex(`INSERT INTO blob_derivatives(source_sha256, kind, derived_sha256, input_sha256, engine, meta, plugin, description, provides_text, created_at)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, src[:], d.Kind, der[:], in[:], d.Engine, d.Meta, d.Plugin, d.Description, d.ProvidesText, d.CreatedAt); err != nil {
 			return err
 		}
 	}
@@ -965,9 +955,9 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 		}
 	}
 	for _, pl := range m.Plugins {
-		if err := ex(`INSERT INTO instance_plugins(plugin, enabled, priority, spaces_may_opt_out) VALUES($1,$2,$3,$4)
-			ON CONFLICT (plugin) DO UPDATE SET enabled=EXCLUDED.enabled, priority=EXCLUDED.priority, spaces_may_opt_out=EXCLUDED.spaces_may_opt_out`,
-			pl.Plugin, pl.Enabled, pl.Priority, pl.SpacesMayOptOut); err != nil {
+		if err := ex(`INSERT INTO instance_plugins(plugin, enabled, priority, spaces_may_opt_out, settings) VALUES($1,$2,$3,$4,$5)
+			ON CONFLICT (plugin) DO UPDATE SET enabled=EXCLUDED.enabled, priority=EXCLUDED.priority, spaces_may_opt_out=EXCLUDED.spaces_may_opt_out, settings=EXCLUDED.settings`,
+			pl.Plugin, pl.Enabled, pl.Priority, pl.SpacesMayOptOut, stepResult(pl.Settings)); err != nil {
 			return err
 		}
 	}

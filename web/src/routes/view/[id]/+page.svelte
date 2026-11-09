@@ -8,7 +8,7 @@
   import { get, cachedData, revalidate } from '#lib/api.js';
   import { errorToast, session, stored, store } from '#lib/state.svelte.js';
   import { COLUMNS, loadView } from '#lib/columns.js';
-  import { shownVariant, hasVariant, opensInOffice } from '#lib/format.js';
+  import { shownVariant, hasVariant, textVariant, opensInOffice } from '#lib/format.js';
   import Icon from '#lib/components/Icon.svelte';
   import DocView from '#lib/components/viewer/DocView.svelte';
   import ShareDialog from '#lib/components/ShareDialog.svelte';
@@ -73,7 +73,7 @@
     const show = ({ document: d, ...f }) => {
       file = f;
       doc = d;
-      viewVariant = ['original', 'searchable', 'image_only'].includes(sp.get('variant')) ? sp.get('variant') : '';
+      viewVariant = sp.get('variant') ?? '';
       loadSiblings(f);
     };
     const cached = cachedData(path);
@@ -303,8 +303,8 @@
       <button class="icon" onclick={() => view?.findPrev()} disabled={!matchCount} aria-label={tx('view_previous_match')} title={tx('view_previous_match_shift_enter')}><Icon name="up" size={16} /></button>
       <button class="icon" onclick={() => view?.findNext()} disabled={!matchCount} aria-label={tx('view_next_match')} title={tx('view_next_match_enter')}><Icon name="down" size={16} /></button>
       <button class="icon" onclick={closeFind} aria-label={tx('view_close_find')}><Icon name="close" size={16} /></button>
-      {#if query && !matchCount && !searching && hasVariant(doc, viewVersion, 'searchable') && variant === 'original'}
-        <span class="hint-ocr">{tx('view_scanned_pages_are_only_searchable_in')} <button class="link" onclick={() => (viewVariant = 'searchable')}>{tx('view_switch')}</button></span>
+      {#if query && !matchCount && !searching && textVariant(doc) !== 'original' && hasVariant(doc, viewVersion, textVariant(doc)) && variant === 'original'}
+        <span class="hint-text">{tx('view_scanned_pages_are_only_searchable_in')} <button class="link" onclick={() => (viewVariant = textVariant(doc))}>{tx('view_switch')}</button></span>
       {/if}
     </div>
   {/if}
@@ -363,8 +363,8 @@
   .find input { width: min(320px, 50vw); min-height: 30px; background: var(--stage); border-color: rgb(255 255 255 / 0.15); color: var(--stage-ink); }
   .find .count { min-width: 7.5em; font-size: var(--t-sm); }
   .find :global(button.icon) { color: var(--stage-ink-2); }
-  .hint-ocr { font-size: var(--t-sm); color: var(--stage-ink); }
-  .hint-ocr .link { color: var(--highlight); text-decoration: underline; }
+  .hint-text { font-size: var(--t-sm); color: var(--stage-ink); }
+  .hint-text .link { color: var(--highlight); text-decoration: underline; }
 
   .stage { grid-area: stage; min-height: 0; min-width: 0; position: relative; }
   .msg { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--stage-ink-2); }

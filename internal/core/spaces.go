@@ -9,7 +9,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/tildoc/tildoc/internal/blob"
 	"github.com/tildoc/tildoc/internal/db"
 )
 
@@ -32,7 +31,7 @@ type Space struct {
 }
 
 // SpaceSettings are off by default: enabling one adds a way of sharing, stops
-// all writing, or stops tildoc's OCR and image-only step.
+// all writing.
 // Write policies of a space (spaces.write_policy).
 const (
 	WriteOpen       = "open"
@@ -206,8 +205,7 @@ func addTeamDefaultGrantTx(ctx context.Context, tx pgx.Tx, spaceID, teamID strin
 	return err
 }
 
-// UpdateSpaceSettings replaces the settings of a space. Switching OCR back
-// on processes the scans that were left without it.
+// UpdateSpaceSettings replaces the settings of a space.
 func (s *Service) UpdateSpaceSettings(ctx context.Context, p *Principal, spaceID string, st SpaceSettings) (*Space, error) {
 	if err := requireLoginOrKey(p); err != nil {
 		return nil, err
@@ -244,21 +242,12 @@ func (s *Service) UpdateSpaceSettings(ctx context.Context, p *Principal, spaceID
 		if was.WritePolicy != WriteFrozen || st.WritePolicy == WriteFrozen {
 			return nil
 		}
-		return s.requeueOCRTx(ctx, tx, spaceID) // unfrozen: what was left out can run now
+		return s.requeueSpaceTx(ctx, tx, spaceID, "") // unfrozen: what was left out can run now
 	})
 	if err != nil {
 		return nil, err
 	}
 	return s.GetSpace(ctx, p, spaceID)
-}
-
-// OCRAllowed: content is stored and processed once, so tildoc's OCR runs if
-// at least one space holding this content allows it.
-func (s *Service) OCRAllowed(ctx context.Context, sha blob.SHA256) (bool, error) {
-	var ok bool
-	err := s.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM document_versions v JOIN documents d ON d.id = v.document_id
-		JOIN spaces s ON s.id = d.space_id WHERE v.sha256 = $1 AND s.write_policy <> 'frozen' AND plugin_applies(s.id, $2))`, sha[:], PluginOCR).Scan(&ok)
-	return ok, err
 }
 
 // TransferSpace hands a space to another user or team at once. confirm must

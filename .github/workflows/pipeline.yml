@@ -26,6 +26,7 @@ jobs:
         with:
           fetch-depth: 0 # compared with the base branch
           persist-credentials: false
+          submodules: true
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
@@ -46,6 +47,7 @@ jobs:
         with:
           fetch-depth: 0 # the version comes from git describe
           persist-credentials: false
+          submodules: true
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
@@ -101,10 +103,12 @@ jobs:
         with:
           fetch-depth: 0 # the version comes from git describe
           persist-credentials: false
+          submodules: true
       - run: |
           for target in server worker nginx; do
             docker build --target "$target" --tag "tildoc-$target:$GITHUB_SHA" .
           done
+          docker build --tag "tildoc-ocr:$GITHUB_SHA" plugins/tildoc-ocr
 
   vulncheck-source:
     if: github.event_name == 'schedule'

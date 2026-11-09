@@ -2,6 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { layoutHistory, edgePath } from './history.js';
+import { pluginLabels } from './pluginLabels.js';
+
+pluginLabels.all = { p: { 'en-us': { 'variant.searchable_pdf': 'tildoc OCR', 'variant.image_only_pdf': 'Image only' } } };
 
 const sha = (n) => n.toString(16).padStart(64, '0');
 const lanesOf = (rows) => Object.fromEntries(rows.map((r) => [r.id, [r.row, r.lane]]));

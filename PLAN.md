@@ -1646,7 +1646,7 @@ database credentials or master key.
 | `PluginOCR`, `OCRAllowed`, `IsTildocOCR`, `SetProcessing`, `requeueOCRTx`, reprocess calls | generic: rerun per plugin; a job is only offered if some space applies and allows the change |
 | `blob_ocr` view, seeded plugin row, `partial` | status summed up from all plugins' `blob_steps` |
 | `blob_derivatives.kind` limited to two values | any name the plugin declares; labels from the manifest |
-| `blob_texts` one text per blob, `method` limited, `text_sha()` | `blob_texts(sha256, plugin, content, tsv)`; search covers all; the plugin decides what it reports |
+| `blob_texts` one text per blob, `method` limited, `text_sha()` | `blob_texts(sha256, plugin, content, tsv)`, one search text per file, a later plugin replaces it; the plugin decides what it reports |
 | `instance_settings.ocr_preference`, `TILDOC_OCR_*` | the plugin's own settings |
 | Document fields `kind`, `pages`, `has_searchable`, `foreign_ocr`, `ocr_preference`, `text_method` | generic `facts` a plugin reports, shown as label and value |
 | `?variant=searchable`, `.tildoc-ocr.pdf` | `?variant=<name>`, file name from the manifest |
@@ -1673,13 +1673,13 @@ database credentials or master key.
 
 #### Steps
 
-- [ ] 37.1 Plugin interface additions, generic `blob_texts`, variants and facts; bundle v6; breaking, stacks are recreated
-- [ ] 37.2 The new program: extraction and OCR ported, REST only, polling
-- [ ] 37.3 Its image and compose service, network limited to the tildoc server
-- [ ] 37.4 Remove OCR from `internal/`, `cmd/`, schema, Dockerfile targets of the server and worker
-- [ ] 37.5 Web UI generic
-- [ ] 37.6 Tests move: OCR suite with the program; stack test end to end; a check that fails if the main application mentions OCR
-- [ ] 37.7 Docs
+- [x] 37.1 Plugin interface additions, generic `blob_texts`, variants and facts; bundle v6; breaking, stacks are recreated
+- [x] 37.2 The new program: extraction and OCR ported, REST only, polling
+- [x] 37.3 Its image and compose service, network limited to the tildoc server
+- [x] 37.4 Remove OCR from `internal/`, `cmd/`, schema, Dockerfile targets of the server and worker
+- [x] 37.5 Web UI generic
+- [x] 37.6 Tests move: OCR suite with the program; stack test end to end; a check that fails if the main application mentions OCR
+- [x] 37.7 Docs
 
 ## Open Topics
 
