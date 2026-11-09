@@ -7,6 +7,8 @@
   import { openPDF, pdfjs, resolveDest } from '../../viewer/pdfjs.js';
   import { terms as parseTerms, findAll } from '../../viewer/find.js';
   import { revalidate } from '../../api.js';
+  import { describe } from '../../viewer/pdfinfo.js';
+  import { publishPdfInfo, clearPdfInfo } from '../../viewer/pdfinfo.svelte.js';
 
   let {
     url,
@@ -72,11 +74,13 @@
   });
 
   let loadGen = 0;
+  const infoOwner = {};
   async function load(u) {
     const gen = ++loadGen;
     loading = true;
     error = '';
     password = null;
+    clearPdfInfo(infoOwner);
     sizes = [];
     matches = [];
     pageHits = {};
@@ -101,6 +105,7 @@
       const vp = first.getViewport({ scale: 1 });
       sizes = Array.from({ length: pdf.numPages }, () => ({ w: vp.width * CSS_UNITS, h: vp.height * CSS_UNITS }));
       loading = false;
+      readInfo(gen, vp);
     } catch (e) {
       if (!alive || gen !== loadGen) return;
       loading = false;
@@ -108,7 +113,18 @@
     }
   }
 
+  async function readInfo(gen, vp) {
+    try {
+      const [meta, permissions] = await Promise.all([pdf.getMetadata(), pdf.getPermissions()]);
+      if (gen !== loadGen) return;
+      publishPdfInfo(infoOwner, describe({ info: meta.info, permissions, pages: pdf.numPages, width: vp.width, height: vp.height }));
+    } catch {
+      // the information is optional, the document itself is showing
+    }
+  }
+
   function teardown() {
+    clearPdfInfo(infoOwner);
     loadGen++;
     findGen++;
     for (const n of [...rendered.keys()]) release(n);

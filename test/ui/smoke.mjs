@@ -29,7 +29,8 @@ function pdf(...pages) {
   out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF\n`;
   return out;
 }
-writeFileSync(join(FIX, 'Quartalsbericht.pdf'), pdf('Quartalsbericht Umsatz Hamburg 2026'));
+writeFileSync(join(FIX, 'Quartalsbericht.pdf'), pdf('Quartalsbericht Umsatz Hamburg 2026')
+  .replace('/Root 1 0 R >>', '/Root 1 0 R /Info << /Title (https://example.org/<b>x</b>) /CreationDate (D:20260102030405Z) >> >>'));
 writeFileSync(join(FIX, 'Handbuch.pdf'), pdf('Handbuch Einleitung', 'Kapitel zwei Grundlagen', 'Kapitel drei Wartung', 'Anhang Zebra Tabelle', 'Index und Register'));
 writeFileSync(join(FIX, 'scan.pdf'), pdf('Scan Original Seite'));
 writeFileSync(join(FIX, 'scan-ocr.pdf'), pdf('Erkannter OCR Text'));
@@ -118,6 +119,8 @@ await step('peek panel renders pdf', async () => {
   await page.locator('aside.peek .status.done').waitFor({ timeout: 20000 });
   await page.locator('aside.peek .tabs').getByRole('tab', { name: 'Text' }).click();
   await page.locator('aside.peek pre', { hasText: 'Hamburg' }).waitFor();
+  await page.locator('aside.peek .tabs').getByRole('tab', { name: 'PDF', exact: true }).click();
+  await page.locator('aside.peek .pdfinfo dd', { hasText: 'https://example.org/<b>x</b>' }).waitFor();
 });
 
 await step('places tab', async () => {
@@ -151,6 +154,21 @@ await step('row click previews, name opens', async () => {
   await page.locator('.viewer .bar').getByRole('button', { name: /^Close/ }).click();
   await page.waitForURL('**/f/**');
   await page.locator('tr.sel', { hasText: 'notes.txt' }).waitFor();
+});
+
+await step('pdf information is plain text', async () => {
+  await row('Quartalsbericht.pdf').getByRole('button', { name: 'Quartalsbericht.pdf' }).click();
+  await page.waitForURL('**/view/**');
+  await page.locator('.viewer .pg canvas').first().waitFor();
+  const drawer = page.locator('.viewer aside.drawer');
+  if (!(await drawer.isVisible())) await page.keyboard.press('i');
+  await drawer.getByRole('tab', { name: 'PDF' }).click();
+  await drawer.locator('.pdfinfo dd', { hasText: 'https://example.org/<b>x</b>' }).waitFor();
+  await drawer.locator('.pdfinfo dd', { hasText: '1.4' }).waitFor();
+  if (await drawer.locator('.pdfinfo a, .pdfinfo dd b').count()) throw new Error('a value from the file became markup');
+  await page.keyboard.press('i');
+  await page.locator('.viewer .bar').getByRole('button', { name: /^Close/ }).click();
+  await page.waitForURL('**/f/**');
 });
 
 await step('tag a document', async () => {

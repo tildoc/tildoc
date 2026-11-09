@@ -1,4 +1,5 @@
 <script>
+  import { untrack } from 'svelte';
   import { pluginText } from '../pluginLabels.js';
   import { askConfirm } from '#lib/dialogs.svelte.js';
   import { tx } from '#lib/i18n/index.js';
@@ -8,6 +9,8 @@
   import TagEditor from './TagEditor.svelte';
   import CollectionPicker from './CollectionPicker.svelte';
   import HistoryGraph from './HistoryGraph.svelte';
+  import PdfInfo from './PdfInfo.svelte';
+  import { pdfInfo } from '../viewer/pdfinfo.svelte.js';
   import { get, post, del, api } from '../api.js';
   import { toast, errorToast, session, refreshCollections } from '../state.svelte.js';
   import { size, date, shortType, statusLabel } from '../format.js';
@@ -36,6 +39,12 @@
     }
   }
   let tab = $state('details');
+  $effect(() => {
+    doc?.id; // the next document may not be a PDF
+    untrack(() => {
+      if (tab === 'pdf') tab = 'details';
+    });
+  });
   let text = $state(null);
   let versionInput = $state();
 
@@ -107,7 +116,8 @@
     ['details', tx('common_details')],
     ['history', doc.versions.length > 1 ? tx('docdetails_history_x', { number: doc.versions.length }) : tx('docdetails_history')],
     ['links', placeCount > 1 ? tx('docdetails_places_x', { placeCount }) : tx('docdetails_places')],
-    ['text', tx('docdetails_text')]
+    ['text', tx('docdetails_text')],
+    ...(pdfInfo.current || tab === 'pdf' ? [['pdf', tx('pdfinfo_tab')]] : [])
   ]);
 </script>
 
@@ -159,6 +169,8 @@
         </p>
       {/if}
       {#if doc.forked_from}<p class="muted small">{tx('docdetails_this_document_was_split_off_from')}</p>{/if}
+    {:else if tab === 'pdf'}
+      {#if pdfInfo.current}<PdfInfo info={pdfInfo.current} />{:else}<p class="muted">{tx('common_opening_document')}</p>{/if}
     {:else if tab === 'history'}
       <HistoryGraph {doc} {canWrite} bind:viewVersion bind:viewVariant onrestore={restore} onpurge={purgeVersion} />
     {:else if tab === 'links'}

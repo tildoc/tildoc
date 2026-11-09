@@ -1801,22 +1801,19 @@ flowchart LR
 
 **Breaks:** `TILDOC_SERVER_NAME` is gone (`TILDOC_DOMAIN`); S3 clients need the new endpoint; real certificates must cover the S3 name; a self-signed certificate must be regenerated (remove the certs volume).
 
+### Phase 44 — PDF information in the viewer
+
+- [x] 44.1 A "PDF" tab in the one properties view (`DocDetails`), in the preview and the viewer alike: what the file says about itself from pdf.js (`lib/viewer/pdfinfo.js`, `PdfInfo.svelte`), no backend or schema change
+- [x] 44.2 Values are untrusted: cleaned of control and direction characters, cut when long, plain text only
+- [x] 44.3 Signatures only as "present", with a note that they are not checked; restrictions labelled as the author's requests
+- [x] 44.4 pdf.js 6.5 and Vite 8.3.7; Docker build and pipeline on Node 26
+
 ## Open Topics
 
 Collected 2026-11-08; each becomes a phase or step when picked up.
 
 **Planned, not started**
 
-- [ ] **PDF information panel in the viewer:** small panel in `PdfView`, no
-  backend or schema change, labels through `tx()`. From `pdfjs-dist`:
-  `getMetadata()` (PDF version, title, author, creator program, producer,
-  created and modified dates, linearized, forms, XFA, signatures present,
-  encryption filter), `getPermissions()` (printing, copying, modifying), page
-  count and size. Values come from the untrusted file: plain text only, links
-  never clickable. "Signatures present" is no validity check; permission flags
-  are the author's requests, not protection. Only available while the PDF is
-  open; to search or filter by it, a plugin declaring `facts` (e.g. `pdfinfo`;
-  Poppler is GPL, fine in a separate container).
 - [ ] **Signature verification, a separate phase on its own** (not part of the
   PDF information panel): show for each signature whether it is valid and whether
   its signer is trusted. Separate states, never one green tick: changed after
