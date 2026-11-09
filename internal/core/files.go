@@ -63,7 +63,7 @@ const fileSelect = `
 SELECT l.id::text, l.document_id::text, l.space_id::text, l.parent_id::text, l.name,
        folder_path(l.parent_id) || '/' || l.name,
        b.size, b.sha256, b.md5, b.mime, d.current_version, blob_status(d.sha256),
-       (SELECT count(*) FROM entries x WHERE x.document_id = d.id AND x.deleted_at IS NULL),
+       (SELECT count(*) FROM entries x WHERE x.document_id = d.id AND x.kind = 'link' AND x.deleted_at IS NULL),
        l.created_at, d.updated_at, l.original_path, l.import_id::text, d.meta, ` + tagsColumn + `,
        EXISTS (SELECT 1 FROM office_sessions o WHERE o.document_id = d.id AND o.expires_at > now())
 FROM entries l
@@ -606,6 +606,6 @@ func trashOrphans(ctx context.Context, tx pgx.Tx, docIDs []string) error {
 	}
 	_, err := tx.Exec(ctx, `UPDATE documents d SET deleted_at = now()
 		WHERE d.id = ANY($1::uuid[]) AND d.deleted_at IS NULL
-		AND NOT EXISTS (SELECT 1 FROM entries l WHERE l.document_id = d.id AND l.deleted_at IS NULL)`, docIDs)
+		AND NOT EXISTS (SELECT 1 FROM entries l WHERE l.document_id = d.id AND l.kind = 'link' AND l.deleted_at IS NULL)`, docIDs)
 	return err
 }

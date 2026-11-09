@@ -398,6 +398,8 @@ CREATE INDEX entries_document ON entries(document_id) WHERE kind = 'link';
 CREATE INDEX entries_import ON entries(import_id) WHERE import_id IS NOT NULL;
 CREATE INDEX entries_trashed ON entries(parent_id, name, deleted_at) WHERE deleted_at IS NOT NULL;
 CREATE INDEX entries_name_trgm ON entries USING gin (name gin_trgm_ops) WHERE kind = 'link';
+-- search: words in file names, the expression must match searchSQL
+CREATE INDEX entries_name_tsv ON entries USING gin (to_tsvector('simple', regexp_replace(name, '[._-]+', ' ', 'g'))) WHERE kind = 'link';
 
 -- A document is in the trash exactly when none of its links is live.
 CREATE FUNCTION check_document_trash() RETURNS trigger LANGUAGE plpgsql AS $$

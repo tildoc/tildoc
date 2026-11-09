@@ -1892,6 +1892,15 @@ Saved before this trial: `git stash list`, "Phase 45 UI corrections, before the 
 
 **Breaks:** databases are recreated; API keys and custom roles with `share.*` permissions must be set up again.
 
+### Phase 51 — Search performance
+
+Measured on 300,000 documents in 1,000 spaces (`.data/perf`, gitignored).
+
+- [x] 51.1 Search starts from the indexes (words, then names), not from every readable document; expensive columns only for the returned page; joins only for what filters and sorting need
+- [x] 51.2 Just-in-time compilation off for tildoc's connections
+- [x] 51.3 Index for words in file names; the link count uses its index in search and folder listings
+- [x] 51.4 Tests
+
 ## Open Topics
 
 Collected 2026-11-08; each becomes a phase or step when picked up.

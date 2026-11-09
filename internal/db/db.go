@@ -38,6 +38,11 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
+	// Just-in-time compilation adds seconds to the queries here and gains nothing.
+	if cfg.ConnConfig.RuntimeParams == nil {
+		cfg.ConnConfig.RuntimeParams = map[string]string{}
+	}
+	cfg.ConnConfig.RuntimeParams["jit"] = "off"
 	if cfg.MaxConns < 10 {
 		cfg.MaxConns = 20
 	}
