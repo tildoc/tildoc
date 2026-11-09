@@ -25,6 +25,9 @@ func (s *Service) audit(ctx context.Context, q db.Querier, p *Principal, action,
 	if details == nil {
 		details = map[string]any{}
 	}
+	if p != nil && p.Via == "apikey" {
+		details["api_key"] = p.KeyID
+	}
 	b, err := json.Marshal(details)
 	if err != nil {
 		return err

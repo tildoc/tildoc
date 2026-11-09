@@ -1100,6 +1100,17 @@ await step('text editor: one editor at a time, live hand-over', async () => {
   await ctx2.close();
 });
 
+await step('API key: extended in Settings', async () => {
+  await api('POST', '/me/api-keys', { label: 'ui-key', permissions: ['view'], space_ids: [] });
+  await page.goto(`${BASE}/settings`);
+  await page.locator('tr', { hasText: 'ui-key' }).getByRole('button', { name: 'Edit' }).click();
+  await page.getByLabel('Add', { exact: true }).first().check();
+  await page.getByRole('button', { name: 'Save permissions' }).click();
+  await page.locator('.toast', { hasText: 'Saved the permissions of the key' }).first().waitFor();
+  const k = (await api('GET', '/me/api-keys')).find((x) => x.label === 'ui-key');
+  if (!k.permissions.includes('add')) throw new Error(`permissions ${k.permissions}`);
+});
+
 await step('append only: uploading stays, changing goes', async () => {
   const [sp] = await api('GET', '/spaces');
   await api('PATCH', `/spaces/${sp.id}/settings`, { write_policy: 'append_only' });

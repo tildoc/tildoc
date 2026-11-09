@@ -75,7 +75,7 @@ func (s *Service) publicLinksEnabled(ctx context.Context) (bool, error) {
 
 // CreateShareLink makes a link; its token is returned only here.
 func (s *Service) CreateShareLink(ctx context.Context, p *Principal, n NewShareLink) (*ShareLink, string, error) {
-	if err := requireSession(p); err != nil {
+	if err := requireLoginOrKey(p); err != nil {
 		return nil, "", err
 	}
 	if (n.SpaceID == "") == (n.DocumentID == "") {
@@ -167,7 +167,7 @@ func (s *Service) CreateShareLink(ctx context.Context, p *Principal, n NewShareL
 
 // ListShareLinks lists the active links of a space or a file.
 func (s *Service) ListShareLinks(ctx context.Context, p *Principal, spaceID, docID string) ([]ShareLink, error) {
-	if err := requireSession(p); err != nil {
+	if err := requireLoginOrKey(p); err != nil {
 		return nil, err
 	}
 	where, arg := ` WHERE l.space_id = $1 AND l.revoked_at IS NULL`, spaceID
@@ -211,7 +211,7 @@ func (s *Service) ListShareLinks(ctx context.Context, p *Principal, spaceID, doc
 
 // RevokeShareLink ends a link: its creator, or anyone who may manage the space.
 func (s *Service) RevokeShareLink(ctx context.Context, p *Principal, id string) error {
-	if err := requireSession(p); err != nil {
+	if err := requireLoginOrKey(p); err != nil {
 		return err
 	}
 	if !looksLikeUUID(id) {
@@ -224,7 +224,7 @@ func (s *Service) RevokeShareLink(ctx context.Context, p *Principal, id string) 
 	if err != nil {
 		return err
 	}
-	if l.creatorID != p.UserID {
+	if l.creatorID != p.UserID || p.Via == "apikey" { // a key is not its user: it needs the permission
 		spaceID := ""
 		if l.SpaceID != nil {
 			spaceID = *l.SpaceID

@@ -241,6 +241,20 @@ func (s *Server) approveUser(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, 200, u)
 }
 
+func (s *Server) updateAPIKey(w http.ResponseWriter, r *http.Request) error {
+	var b struct {
+		Permissions []string `json:"permissions"`
+	}
+	if err := readJSON(r, &b); err != nil {
+		return err
+	}
+	k, err := s.Svc.UpdateAPIKeyPermissions(r.Context(), principal(r), r.PathValue("id"), b.Permissions)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, 200, k)
+}
+
 func (s *Server) revokeAPIKey(w http.ResponseWriter, r *http.Request) error {
 	if err := s.Svc.RevokeAPIKey(r.Context(), principal(r), r.PathValue("id")); err != nil {
 		return err

@@ -184,6 +184,7 @@ var apiDocs = map[string]routeDoc{
 	"DELETE /api/v1/me/ssh-keys/{id}":    {Summary: "Remove an SSH key.", Tag: tagKeys},
 	"GET /api/v1/me/api-keys":            {Summary: "List the caller's API keys.", Tag: tagKeys, Auth: authSession, Resp: typ[[]core.APIKey]()},
 	"POST /api/v1/me/api-keys":           {Summary: "Create an API key.", Tag: tagKeys, Auth: authSession, Body: typ[createAPIKeyBody](), Resp: typ[apiKeyCreated](), Status: 201, Note: "The token is returned only here.", Errs: []int{404}},
+	"PATCH /api/v1/me/api-keys/{id}":     {Summary: "Replace the permissions of an API key.", Tag: tagKeys, Auth: authSession, Body: typ[updateAPIKeyBody](), Resp: typ[core.APIKey](), Note: "A key never gains permissions on its own. Newly added ones must be held by the user.", Errs: []int{404}},
 	"DELETE /api/v1/me/api-keys/{id}":    {Summary: "Revoke an API key.", Tag: tagKeys, Auth: authSession},
 	"POST /api/v1/me/drop-in-keys":       {Summary: "Create a Drop-In key for one space or folder.", Tag: tagKeys, Auth: authSession, Body: typ[createDropInKeyBody](), Resp: typ[dropInKeyCreated](), Status: 201, Note: "The token is returned only here.", Errs: []int{404}},
 	"PUT /api/v1/drop/{name}":            {Summary: "Upload one new file with a Drop-In key.", Tag: tagKeys, Auth: authDropKey, RawBody: contentStream, Errs: []int{400, 409, 413}},
@@ -197,23 +198,23 @@ var apiDocs = map[string]routeDoc{
 
 	// teams
 	"GET /api/v1/teams":                        {Summary: "List the caller's teams.", Tag: tagTeams, Resp: typ[[]core.Team]()},
-	"POST /api/v1/teams":                       {Summary: "Create a team.", Tag: tagTeams, Auth: authSession, Body: typ[teamNameBody](), Resp: typ[core.Team](), Status: 201, Errs: []int{409}},
+	"POST /api/v1/teams":                       {Summary: "Create a team.", Tag: tagTeams, Body: typ[teamNameBody](), Resp: typ[core.Team](), Status: 201, Errs: []int{409}},
 	"GET /api/v1/teams/{id}":                   {Summary: "Read a team.", Tag: tagTeams, Resp: typ[core.Team]()},
-	"PATCH /api/v1/teams/{id}":                 {Summary: "Rename a team.", Tag: tagTeams, Auth: authSession, Body: typ[teamNameBody](), Resp: typ[core.Team](), Errs: []int{409}},
-	"DELETE /api/v1/teams/{id}":                {Summary: "Delete a team that owns nothing.", Tag: tagTeams, Auth: authSession, Errs: []int{409}},
+	"PATCH /api/v1/teams/{id}":                 {Summary: "Rename a team.", Tag: tagTeams, Body: typ[teamNameBody](), Resp: typ[core.Team](), Errs: []int{409}},
+	"DELETE /api/v1/teams/{id}":                {Summary: "Delete a team that owns nothing.", Tag: tagTeams, Errs: []int{409}},
 	"GET /api/v1/teams/{id}/members":           {Summary: "List the members of a team.", Tag: tagTeams, Resp: typ[[]core.Member]()},
-	"PUT /api/v1/teams/{id}/members/{user}":    {Summary: "Add a member or change their role.", Tag: tagTeams, Auth: authSession, Body: typ[setMemberBody](), Resp: typ[[]core.Member]()},
-	"DELETE /api/v1/teams/{id}/members/{user}": {Summary: "Remove a member.", Tag: tagTeams, Auth: authSession, Errs: []int{400}},
+	"PUT /api/v1/teams/{id}/members/{user}":    {Summary: "Add a member or change their role.", Tag: tagTeams, Body: typ[setMemberBody](), Resp: typ[[]core.Member]()},
+	"DELETE /api/v1/teams/{id}/members/{user}": {Summary: "Remove a member.", Tag: tagTeams, Errs: []int{400}},
 
 	// spaces
 	"GET /api/v1/spaces":                 {Summary: "List the spaces the caller can read.", Tag: tagSpaces, Resp: typ[[]core.Space]()},
-	"POST /api/v1/spaces":                {Summary: "Create a space.", Tag: tagSpaces, Auth: authSession, Body: typ[createSpaceBody](), Resp: typ[core.Space](), Status: 201, Note: "Needs spaces.create, or a team the caller may create spaces for.", Errs: []int{409}},
+	"POST /api/v1/spaces":                {Summary: "Create a space.", Tag: tagSpaces, Body: typ[createSpaceBody](), Resp: typ[core.Space](), Status: 201, Note: "Needs spaces.create, or a team the caller may create spaces for.", Errs: []int{409}},
 	"GET /api/v1/spaces/{id}":            {Summary: "Read a space by id or slug.", Tag: tagSpaces, Resp: typ[core.Space]()},
-	"PATCH /api/v1/spaces/{id}":          {Summary: "Rename a space or change its slug.", Tag: tagSpaces, Auth: authSession, Body: typ[updateSpaceBody](), Resp: typ[core.Space](), Errs: []int{409}},
-	"DELETE /api/v1/spaces/{id}":         {Summary: "Delete an empty space.", Tag: tagSpaces, Auth: authSession, Errs: []int{400, 409}},
+	"PATCH /api/v1/spaces/{id}":          {Summary: "Rename a space or change its slug.", Tag: tagSpaces, Body: typ[updateSpaceBody](), Resp: typ[core.Space](), Errs: []int{409}},
+	"DELETE /api/v1/spaces/{id}":         {Summary: "Delete an empty space.", Tag: tagSpaces, Errs: []int{400, 409}},
 	"GET /api/v1/spaces/{id}/tree":       {Summary: "List all folders of a space.", Tag: tagSpaces, Resp: typ[[]core.FolderInfo]()},
-	"POST /api/v1/spaces/{id}/transfer":  {Summary: "Give a space to another user or team.", Tag: tagSpaces, Auth: authSession, Body: typ[transferSpaceBody](), Errs: []int{400}},
-	"PATCH /api/v1/spaces/{id}/settings": {Summary: "Replace a space's settings.", Tag: tagSpaces, Auth: authSession, Body: typ[spaceSettingsBody](), Resp: typ[core.Space]()},
+	"POST /api/v1/spaces/{id}/transfer":  {Summary: "Give a space to another user or team.", Tag: tagSpaces, Body: typ[transferSpaceBody](), Errs: []int{400}},
+	"PATCH /api/v1/spaces/{id}/settings": {Summary: "Replace a space's settings.", Tag: tagSpaces, Body: typ[spaceSettingsBody](), Resp: typ[core.Space]()},
 	"GET /api/v1/spaces/{id}/export": {Summary: "Download a space as ZIP or bundle.", Tag: tagSpaces, Content: "application/zip", ContentDesc: "The archive (application/zip, or application/x-tar for a bundle). Errors after the start abort the stream.",
 		Query: []param{q("format", "zip (default) or bundle.")}, Errs: []int{400, 403}},
 
@@ -228,14 +229,14 @@ var apiDocs = map[string]routeDoc{
 
 	// sharing
 	"GET /api/v1/spaces/{id}/grants":               {Summary: "List a space's grants.", Tag: tagSharing, Resp: typ[[]core.Grant](), Errs: []int{403}},
-	"POST /api/v1/spaces/{id}/grants":              {Summary: "Create or update a grant on a space.", Tag: tagSharing, Auth: authSession, Body: typ[grantBody](), Resp: typ[core.Grant]()},
+	"POST /api/v1/spaces/{id}/grants":              {Summary: "Create or update a grant on a space.", Tag: tagSharing, Body: typ[grantBody](), Resp: typ[core.Grant]()},
 	"DELETE /api/v1/spaces/{id}/grants/{grant}":    {Summary: "Delete a grant on a space.", Tag: tagSharing, Auth: authSession},
 	"GET /api/v1/documents/{id}/grants":            {Summary: "List a document's grants.", Tag: tagSharing, Resp: typ[[]core.Grant](), Errs: []int{403}},
-	"POST /api/v1/documents/{id}/grants":           {Summary: "Share one document with a user or team.", Tag: tagSharing, Auth: authSession, Body: typ[grantBody](), Resp: typ[core.Grant]()},
+	"POST /api/v1/documents/{id}/grants":           {Summary: "Share one document with a user or team.", Tag: tagSharing, Body: typ[grantBody](), Resp: typ[core.Grant]()},
 	"DELETE /api/v1/documents/{id}/grants/{grant}": {Summary: "Delete a grant on a document.", Tag: tagSharing},
-	"GET /api/v1/spaces/{id}/share-links":          {Summary: "List a space's share links.", Tag: tagSharing, Auth: authSession, Resp: typ[[]core.ShareLink]()},
-	"GET /api/v1/documents/{id}/share-links":       {Summary: "List a document's share links.", Tag: tagSharing, Auth: authSession, Resp: typ[[]core.ShareLink]()},
-	"POST /api/v1/share-links":                     {Summary: "Create a share link.", Tag: tagSharing, Auth: authSession, Body: typ[core.NewShareLink](), Resp: typ[shareLinkCreated](), Status: 201, Note: "The URL is returned only here; its fragment holds the token.", Errs: []int{404}},
+	"GET /api/v1/spaces/{id}/share-links":          {Summary: "List a space's share links.", Tag: tagSharing, Resp: typ[[]core.ShareLink]()},
+	"GET /api/v1/documents/{id}/share-links":       {Summary: "List a document's share links.", Tag: tagSharing, Resp: typ[[]core.ShareLink]()},
+	"POST /api/v1/share-links":                     {Summary: "Create a share link.", Tag: tagSharing, Body: typ[core.NewShareLink](), Resp: typ[shareLinkCreated](), Status: 201, Note: "The URL is returned only here; its fragment holds the token.", Errs: []int{404}},
 	"DELETE /api/v1/share-links/{id}":              {Summary: "Revoke a share link.", Tag: tagSharing, Auth: authSession},
 	"GET /api/v1/shared":                           {Summary: "List files shared with the caller.", Tag: tagSharing, Resp: typ[[]core.FileInfo]()},
 	"POST /api/v1/public/open": {Summary: "Open a share link with its token.", Tag: tagSharing, Auth: authPublic, Body: typ[shareOpenBody](), Resp: typ[core.ShareInfo](),
@@ -253,9 +254,9 @@ var apiDocs = map[string]routeDoc{
 	"POST /api/v1/roles":                     {Summary: "Create a role.", Tag: tagRoles, Auth: authSession, Inst: "roles.manage", Body: typ[createRoleBody](), Resp: typ[core.Role](), Status: 201, Errs: []int{409}},
 	"PATCH /api/v1/roles/{id}":               {Summary: "Change a role.", Tag: tagRoles, Auth: authSession, Inst: "roles.manage", Body: typ[updateRoleBody](), Resp: typ[core.Role](), Errs: []int{409}},
 	"DELETE /api/v1/roles/{id}":              {Summary: "Delete a role.", Tag: tagRoles, Auth: authSession, Inst: "roles.manage", Errs: []int{400, 409}},
-	"GET /api/v1/instance/grants":            {Summary: "List instance grants.", Tag: tagRoles, Auth: authSession, Inst: "roles.manage", Resp: typ[[]core.Grant]()},
-	"POST /api/v1/instance/grants":           {Summary: "Create or update an instance grant.", Tag: tagRoles, Auth: authSession, Inst: "roles.manage", Body: typ[grantBody](), Resp: typ[core.Grant]()},
-	"DELETE /api/v1/instance/grants/{grant}": {Summary: "Delete an instance grant.", Tag: tagRoles, Auth: authSession, Inst: "roles.manage"},
+	"GET /api/v1/instance/grants":            {Summary: "List instance grants.", Tag: tagRoles, Inst: "roles.manage", Resp: typ[[]core.Grant]()},
+	"POST /api/v1/instance/grants":           {Summary: "Create or update an instance grant.", Tag: tagRoles, Inst: "roles.manage", Body: typ[grantBody](), Resp: typ[core.Grant]()},
+	"DELETE /api/v1/instance/grants/{grant}": {Summary: "Delete an instance grant.", Tag: tagRoles, Inst: "roles.manage"},
 
 	// folders
 	"POST /api/v1/folders":           {Summary: "Create a folder.", Tag: tagFolders, Body: typ[createFolderBody](), Resp: typ[core.FolderInfo](), Status: 201, Errs: writeErrs},
@@ -266,7 +267,7 @@ var apiDocs = map[string]routeDoc{
 	"PUT /api/v1/folders/{id}/files": {Summary: "Upload a file into a folder.", Tag: tagFolders, RawBody: contentStream, Resp: typ[uploadResult](), AltStatus: 201, AltStatusDesc: "A new link was created.",
 		Note:  "Intermediate folders are created.",
 		Query: []param{qr("path", "File name or relative path."), q("import", "Import batch id.")}, Headers: uploadHeaders, Errs: uploadErrs},
-	"POST /api/v1/folders/{id}/new-file": {Summary: "Create an empty file.", Tag: tagFolders, Auth: authSession, Body: typ[teamNameBody](), Resp: typ[core.FileInfo](), Status: 201, Errs: writeErrs},
+	"POST /api/v1/folders/{id}/new-file": {Summary: "Create an empty file.", Tag: tagFolders, Body: typ[teamNameBody](), Resp: typ[core.FileInfo](), Status: 201, Errs: writeErrs},
 	"GET /api/v1/folders/{id}/export": {Summary: "Download a folder as ZIP.", Tag: tagFolders, Content: "application/zip", ContentDesc: "The archive. Errors after the start abort the stream.",
 		Query: []param{q("format", "zip (default).")}, Errs: []int{400, 403}},
 
@@ -312,7 +313,7 @@ var apiDocs = map[string]routeDoc{
 
 	// collections
 	"GET /api/v1/collections":                     {Summary: "List collections.", Tag: tagCollections, Resp: typ[[]core.Collection]()},
-	"POST /api/v1/collections":                    {Summary: "Create a collection.", Tag: tagCollections, Auth: authSession, Body: typ[createCollectionBody](), Resp: typ[core.Collection](), Status: 201, Errs: []int{409}},
+	"POST /api/v1/collections":                    {Summary: "Create a collection.", Tag: tagCollections, Body: typ[createCollectionBody](), Resp: typ[core.Collection](), Status: 201, Errs: []int{409}},
 	"GET /api/v1/collections/{id}":                {Summary: "Read a collection and its items.", Tag: tagCollections, Resp: typ[collectionDetail]()},
 	"PATCH /api/v1/collections/{id}":              {Summary: "Change a collection.", Tag: tagCollections, Body: typ[core.CollectionUpdate](), Resp: typ[core.Collection](), Errs: []int{403, 409}},
 	"DELETE /api/v1/collections/{id}":             {Summary: "Delete a collection.", Tag: tagCollections, Errs: []int{403}},
@@ -346,7 +347,7 @@ var apiDocs = map[string]routeDoc{
 	"POST /api/v1/imports": {Summary: "Start an import batch.", Tag: tagImports, Body: typ[createImportBody](), Resp: typ[core.Import](), Status: 201, Errs: []int{403, 404}},
 
 	// transfers
-	"POST /api/v1/transfers": {Summary: "Upload a ZIP or bundle for import.", Tag: tagTransfers, Auth: authSession, RawBody: contentStream, Resp: typ[core.Transfer](), Status: 202, Errs: []int{400, 404, 413},
+	"POST /api/v1/transfers": {Summary: "Upload a ZIP or bundle for import.", Tag: tagTransfers, RawBody: contentStream, Resp: typ[core.Transfer](), Status: 202, Errs: []int{400, 404, 413},
 		Query: []param{qr("kind", "import_bundle or import_zip."), q("space_name", "Name of a new space."), q("space_slug", "Slug of a new space."), q("team_id", "Team that owns a new space."), q("folder_id", "Target folder; required for import_zip.")}},
 	"GET /api/v1/transfers":      {Summary: "List the caller's transfers.", Tag: tagTransfers, Resp: typ[[]core.Transfer]()},
 	"GET /api/v1/transfers/{id}": {Summary: "Read a transfer.", Tag: tagTransfers, Resp: typ[core.Transfer]()},
@@ -506,6 +507,10 @@ type createAccessKeyBody struct {
 type addSSHKeyBody struct {
 	PublicKey string `json:"public_key" doc:"required"`
 	Label     string `json:"label"`
+}
+
+type updateAPIKeyBody struct {
+	Permissions []string `json:"permissions" doc:"required"`
 }
 
 type createAPIKeyBody struct {

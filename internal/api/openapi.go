@@ -32,7 +32,7 @@ const apiDescription = `The tildoc REST API. Everything lives under /api/v1.
 
 Authentication: send "Authorization: Bearer <token>" with a session token (POST /api/v1/auth/login) or an API key (tildoc_...), or use the session cookie. Unsafe methods with the cookie need the header ` + CSRFHeader + ` (any value).
 
-API keys hold no instance permissions, so routes that need one require a signed-in user. Routes described as "session only" reject API keys altogether.
+An API key can do what is ticked on it, and only while its user holds that permission. Keys never gain permissions on their own. Routes described as "session only" (credentials, the password, browser-bound work) reject API keys altogether.
 
 Errors are JSON: {"error": message, "code": code}. JSON GET responses carry an ETag and answer 304 to a matching If-None-Match.`
 

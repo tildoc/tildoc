@@ -84,8 +84,26 @@
   }
   $effect(() => {
     loadApiKeys().catch(errorToast);
-    get('/permissions').then((c) => (apiCatalogue = c.space.filter((p) => !p.startsWith('share.') && p !== 'transfer' && p !== 'drop_in'))).catch(() => {});
+    get('/permissions').then((c) => (apiCatalogue = [...c.space.filter((p) => p !== 'drop_in'), ...c.instance])).catch(() => {});
   });
+  // what can be ticked: only what the user has now, plus what the key already holds
+  const heldPerms = $derived(new Set([...session.spaces.flatMap((sp) => sp.held_caps ?? []), ...(session.user?.instance_permissions ?? [])]));
+  const keyChoices = (extra = []) => apiCatalogue.filter((p) => heldPerms.has(p) || extra.includes(p));
+  let editKey = $state(null), editPerms = $state([]);
+  function startEditKey(k) {
+    editKey = k.id;
+    editPerms = [...k.permissions];
+  }
+  async function saveKeyPerms(k) {
+    try {
+      await patch(`/me/api-keys/${k.id}`, { permissions: editPerms });
+      editKey = null;
+      toast(tx('settings_saved_key_permissions'), 'success');
+      loadApiKeys();
+    } catch (err) {
+      errorToast(err);
+    }
+  }
   async function createApiKey(e) {
     e.preventDefault();
     try {
@@ -256,13 +274,19 @@ directory_markers = true` : '');
         <tbody>
           {#each apiKeys.filter((k) => !k.revoked_at) as k (k.id)}
             <tr><td>{k.label}</td><td>{k.permissions.map(permLabel).join(', ')}</td><td>{k.all_spaces ? tx('search_all_spaces') : k.space_ids.map(spaceName).join(', ')}</td>
-              <td>{date(k.last_used_at) || tx('settings_never')}</td><td class="actions"><button class="small" onclick={() => revokeApiKey(k)}>{tx('settings_revoke')}</button></td></tr>
+              <td>{date(k.last_used_at) || tx('settings_never')}</td><td class="actions">{#if !k.permissions.includes('drop_in')}<button class="small" onclick={() => startEditKey(k)}>{tx('c_edit')}</button> {/if}<button class="small" onclick={() => revokeApiKey(k)}>{tx('settings_revoke')}</button></td></tr>
+            {#if editKey === k.id}
+              <tr><td colspan="5">
+                <div class="perms">{#each keyChoices(k.permissions) as p (p)}<label class="inline" title={permHelp(p)}><input type="checkbox" bind:group={editPerms} value={p} /> {permLabel(p)}</label>{/each}</div>
+                <div class="row end"><button class="small" onclick={() => (editKey = null)}>{tx('common_cancel')}</button> <button class="small primary" disabled={!editPerms.length} onclick={() => saveKeyPerms(k)}>{tx('settings_save_permissions')}</button></div>
+              </td></tr>
+            {/if}
           {:else}<tr><td colspan="5" class="muted">{tx('settings_no_api_keys_yet')}</td></tr>{/each}
         </tbody>
       </table>
     </div>
     <form onsubmit={createApiKey}>
-      <div class="perms">{#each apiCatalogue as p (p)}<label class="inline" title={permHelp(p)}><input type="checkbox" bind:group={apiPerms} value={p} /> {permLabel(p)}</label>{/each}</div>
+      <div class="perms">{#each keyChoices() as p (p)}<label class="inline" title={permHelp(p)}><input type="checkbox" bind:group={apiPerms} value={p} /> {permLabel(p)}</label>{/each}</div>
       <div class="row newkey">
         <input placeholder={tx('settings_label_for_example_backup_script')} bind:value={apiLabel} aria-label={tx('settings_api_key_label')} />
         <select bind:value={apiSpace} aria-label={tx('settings_api_key_space')}><option value="">{tx('search_all_spaces')}</option>{#each session.spaces as s}<option value={s.id}>{s.slug}</option>{/each}</select>

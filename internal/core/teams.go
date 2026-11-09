@@ -50,6 +50,30 @@ func (s *Service) teamRole(ctx context.Context, q db.Querier, p *Principal, team
 // canManageTeam: the team's managers, and instance administrators.
 func canManageTeam(p *Principal, role string) bool { return role == "manager" || p.Can(InstTeams) }
 
+// requireLoginOrKey allows a login session or an API key; the permission
+// checks that follow decide. Access keys and SSH sessions are for files only.
+func requireLoginOrKey(p *Principal) error {
+	if p == nil {
+		return ErrUnauthorized
+	}
+	if p.Via == "accesskey" || p.Via == "ssh" {
+		return errf(ErrForbidden, "not allowed with keys")
+	}
+	return nil
+}
+
+// requireKeyInst is for what depends on who the user is rather than on a
+// permission (team membership): an API key needs want ticked and held.
+func requireKeyInst(p *Principal, want InstCap) error {
+	if err := requireLoginOrKey(p); err != nil {
+		return err
+	}
+	if p.Via == "apikey" && !p.Can(want) {
+		return errf(ErrForbidden, "this API key does not have the permission")
+	}
+	return nil
+}
+
 func requireSession(p *Principal) error {
 	if p == nil {
 		return ErrUnauthorized
@@ -63,7 +87,7 @@ func requireSession(p *Principal) error {
 
 // CreateTeam creates a team; the creator becomes owner.
 func (s *Service) CreateTeam(ctx context.Context, p *Principal, name string) (*Team, error) {
-	if err := requireSession(p); err != nil {
+	if err := requireLoginOrKey(p); err != nil {
 		return nil, err
 	}
 	if !p.Can(InstTeamsCreate) && !p.Can(InstTeams) {
@@ -123,7 +147,7 @@ func (s *Service) GetTeam(ctx context.Context, p *Principal, id string) (*Team, 
 
 // RenameTeam renames a team (owner/admin).
 func (s *Service) RenameTeam(ctx context.Context, p *Principal, id, name string) error {
-	if err := requireSession(p); err != nil {
+	if err := requireKeyInst(p, InstTeams); err != nil {
 		return err
 	}
 	role, err := s.teamRole(ctx, s.DB, p, id)
@@ -146,7 +170,7 @@ func (s *Service) RenameTeam(ctx context.Context, p *Principal, id, name string)
 
 // DeleteTeam deletes a team. Only allowed when its spaces are empty.
 func (s *Service) DeleteTeam(ctx context.Context, p *Principal, id string) error {
-	if err := requireSession(p); err != nil {
+	if err := requireKeyInst(p, InstTeams); err != nil {
 		return err
 	}
 	return s.tx(ctx, func(tx pgx.Tx) error {
@@ -196,7 +220,7 @@ func (s *Service) ListMembers(ctx context.Context, p *Principal, teamID string) 
 
 // SetMember adds a member or changes whether they manage the team.
 func (s *Service) SetMember(ctx context.Context, p *Principal, teamID, userID, role string) error {
-	if err := requireSession(p); err != nil {
+	if err := requireKeyInst(p, InstTeams); err != nil {
 		return err
 	}
 	if !validRoles[role] {
@@ -241,7 +265,7 @@ func (s *Service) SetMember(ctx context.Context, p *Principal, teamID, userID, r
 
 // RemoveMember removes a member (a team manager, or the member itself).
 func (s *Service) RemoveMember(ctx context.Context, p *Principal, teamID, userID string) error {
-	if err := requireSession(p); err != nil {
+	if err := requireKeyInst(p, InstTeams); err != nil {
 		return err
 	}
 	return s.tx(ctx, func(tx pgx.Tx) error {

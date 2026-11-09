@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -80,7 +81,7 @@ func (s *Service) createKey(ctx context.Context, p *Principal, label string, per
 	if err := requireSession(p); err != nil {
 		return nil, "", err
 	}
-	if err := validRolePerms("space", perms); err != nil {
+	if err := s.checkKeyPerms(ctx, p, perms, spaces, nil); err != nil {
 		return nil, "", err
 	}
 	if expires != nil && !expires.After(s.now()) {
@@ -111,6 +112,84 @@ func (s *Service) createKey(ctx context.Context, p *Principal, label string, per
 	}
 	k, err := scanAPIKey(s.DB.QueryRow(ctx, apiKeySelect+` WHERE k.id = $1`, id))
 	return k, APIKeyPrefix + id + "_" + secret, err
+}
+
+// checkKeyPerms refuses unknown permissions and any the caller doesn't hold
+// now. kept are already on the key: a key may keep what its user has since
+// lost; it has no effect until the user holds it again.
+func (s *Service) checkKeyPerms(ctx context.Context, p *Principal, perms, spaces, kept []string) error {
+	var onSpace []string
+	allInst := InstCap(^uint16(0)).Names()
+	for _, x := range perms {
+		switch {
+		case !slices.Contains(allInst, x):
+			onSpace = append(onSpace, x)
+		case !slices.Contains(kept, x) && !p.Can(instFromNames([]string{x})):
+			return errf(ErrForbidden, "you do not have the permission %q", x)
+		}
+	}
+	if err := validRolePerms("space", onSpace); err != nil {
+		return err
+	}
+	if len(spaces) == 0 {
+		spaces = nil // all spaces
+	}
+	var held []string
+	err := s.DB.QueryRow(ctx, `SELECT coalesce(array_agg(DISTINCT x.p), '{}') FROM (
+		SELECT h AS p FROM spaces s, unnest(space_permissions_held(s.id, $1::uuid)) h WHERE $2::uuid[] IS NULL OR s.id = ANY($2)
+		UNION ALL
+		SELECT e.permission FROM grant_effective e WHERE $2::uuid[] IS NULL AND e.document_id IS NOT NULL
+			AND (e.user_id = $1::uuid OR e.team_id IN (SELECT team_id FROM team_members WHERE user_id = $1::uuid))) x`,
+		p.userRef(), spaces).Scan(&held)
+	if err != nil {
+		return err
+	}
+	for _, x := range onSpace {
+		if !slices.Contains(held, x) && !slices.Contains(kept, x) {
+			return errf(ErrForbidden, "you do not have the permission %q", x)
+		}
+	}
+	return nil
+}
+
+// UpdateAPIKeyPermissions replaces what one of the caller's keys may do. Keys
+// never gain anything on their own: new permissions have to be ticked here.
+func (s *Service) UpdateAPIKeyPermissions(ctx context.Context, p *Principal, id string, perms []string) (*APIKey, error) {
+	if err := requireSession(p); err != nil {
+		return nil, err
+	}
+	if !looksLikeUUID(id) {
+		return nil, errf(ErrNotFound, "API key not found")
+	}
+	if len(perms) == 0 {
+		return nil, errf(ErrInvalid, "choose at least one permission")
+	}
+	k, err := scanAPIKey(s.DB.QueryRow(ctx, apiKeySelect+` WHERE k.id = $1 AND k.user_id = $2 AND k.revoked_at IS NULL`, id, p.UserID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errf(ErrNotFound, "API key not found")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if slices.Contains(k.Permissions, "drop_in") || slices.Contains(perms, "drop_in") {
+		return nil, errf(ErrInvalid, "Drop-In is a key type of its own")
+	}
+	if err := s.checkKeyPerms(ctx, p, perms, k.SpaceIDs, k.Permissions); err != nil {
+		return nil, err
+	}
+	err = s.tx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM api_key_permissions WHERE key_id = $1`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO api_key_permissions(key_id, permission) SELECT $1, unnest($2::text[])`, id, perms); err != nil {
+			return err
+		}
+		return s.audit(ctx, tx, p, "api_key.update", "api_key", id, "", map[string]any{"before": k.Permissions, "permissions": perms})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return scanAPIKey(s.DB.QueryRow(ctx, apiKeySelect+` WHERE k.id = $1`, id))
 }
 
 // ListAPIKeys lists the caller's keys.
@@ -203,14 +282,14 @@ func (s *Service) APIKeyPrincipal(ctx context.Context, token string) (*Principal
 	}
 	p := &Principal{Via: "apikey", KeyID: id}
 	var hash []byte
-	var perms []string
+	var perms, held []string
 	err := s.DB.QueryRow(ctx, `SELECT k.secret_hash, u.id::text, u.username,
 		ARRAY(SELECT permission FROM api_key_permissions WHERE key_id = k.id),
 		ARRAY(SELECT space_id::text FROM api_key_spaces WHERE key_id = k.id),
-		(SELECT folder_id::text FROM api_key_spaces WHERE key_id = k.id AND folder_id IS NOT NULL LIMIT 1), k.all_spaces
+		(SELECT folder_id::text FROM api_key_spaces WHERE key_id = k.id AND folder_id IS NOT NULL LIMIT 1), k.all_spaces, instance_permissions(u.id)
 		FROM api_keys k JOIN users u ON u.id = k.user_id
 		WHERE k.id = $1 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now()) AND u.status = 'active'`, id).
-		Scan(&hash, &p.UserID, &p.Username, &perms, &p.KeySpaces, &p.KeyFolder, &p.KeyAllSpaces)
+		Scan(&hash, &p.UserID, &p.Username, &perms, &p.KeySpaces, &p.KeyFolder, &p.KeyAllSpaces, &held)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errf(ErrUnauthorized, "invalid API key")
 	}
@@ -221,6 +300,7 @@ func (s *Service) APIKeyPrincipal(ctx context.Context, token string) (*Principal
 		return nil, errf(ErrUnauthorized, "invalid API key")
 	}
 	p.KeyCaps = capsFromNames(perms)
+	p.Inst = instFromNames(perms) & instFromNames(held)                                                                                                   // what is ticked, and only while the user holds it
 	s.DB.Exec(ctx, `UPDATE api_keys SET last_used_at = now() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')`, id) //nolint:errcheck // only a usage hint
 	return p, nil
 }

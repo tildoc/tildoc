@@ -37,11 +37,15 @@ func (s *Service) transferDir() string { return filepath.Join(s.Cfg.DataDir, "tr
 
 // CreateTransfer stages an uploaded bundle or ZIP and queues its import.
 func (s *Service) CreateTransfer(ctx context.Context, p *Principal, kind string, r io.Reader, opt ImportOptions) (*Transfer, error) {
-	if err := requireSession(p); err != nil {
+	if err := requireLoginOrKey(p); err != nil {
 		return nil, err
 	}
 	if p.ReadOnly {
 		return nil, errf(ErrForbidden, "read-only access")
+	}
+	// the worker runs it as the user, so what the key may do is decided here
+	if p.Via == "apikey" && opt.TargetFolderID == "" && (opt.TeamID != "" && !p.Can(InstTeams) || opt.TeamID == "" && !p.Can(InstSpacesCreate)) {
+		return nil, errf(ErrForbidden, "this API key does not have the permission")
 	}
 	if kind != "import_bundle" && kind != "import_zip" {
 		return nil, errf(ErrInvalid, "unknown transfer kind %q", kind)

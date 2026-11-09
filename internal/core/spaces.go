@@ -132,7 +132,7 @@ func looksLikeUUID(s string) bool {
 
 // CreateSpace creates a personal space (teamID empty) or a team space.
 func (s *Service) CreateSpace(ctx context.Context, p *Principal, slug, name, teamID string) (*Space, error) {
-	if err := requireSession(p); err != nil {
+	if err := requireLoginOrKey(p); err != nil {
 		return nil, err
 	}
 	slug = strings.ToLower(strings.TrimSpace(slug))
@@ -148,6 +148,14 @@ func (s *Service) CreateSpace(ctx context.Context, p *Principal, slug, name, tea
 	}
 	if teamID == "" && !p.Can(InstSpacesCreate) {
 		return nil, errf(ErrForbidden, "not allowed to create spaces")
+	}
+	if teamID != "" {
+		if err := requireKeyInst(p, InstTeams); err != nil {
+			return nil, err
+		}
+	}
+	if p.Via == "apikey" && (!p.KeyAllSpaces || !p.KeyCaps.Has(CapView)) {
+		return nil, errf(ErrForbidden, "creating a space needs a key with view on all spaces")
 	}
 	var id string
 	err := s.tx(ctx, func(tx pgx.Tx) error {
@@ -202,7 +210,7 @@ func addTeamDefaultGrantTx(ctx context.Context, tx pgx.Tx, spaceID, teamID strin
 // UpdateSpaceSettings replaces the settings of a space. Switching OCR back
 // on processes the scans that were left without it.
 func (s *Service) UpdateSpaceSettings(ctx context.Context, p *Principal, spaceID string, st SpaceSettings) (*Space, error) {
-	if err := requireSession(p); err != nil {
+	if err := requireLoginOrKey(p); err != nil {
 		return nil, err
 	}
 	switch st.WritePolicy {
@@ -274,7 +282,7 @@ func (s *Service) OCRAllowed(ctx context.Context, sha blob.SHA256) (bool, error)
 // TransferSpace hands a space to another user or team at once. confirm must
 // be the space's slug. keepRole: a role for the previous owner ("" = none).
 func (s *Service) TransferSpace(ctx context.Context, p *Principal, spaceID, toUser, toTeam, keepRole, confirm string) error {
-	if err := requireSession(p); err != nil {
+	if err := requireLoginOrKey(p); err != nil {
 		return err
 	}
 	if !looksLikeUUID(spaceID) {
@@ -380,7 +388,7 @@ func (s *Service) uniqueSlug(ctx context.Context, tx pgx.Tx, base string) string
 // UpdateSpace renames a space and/or changes its slug (manage permission;
 // team spaces: team admin).
 func (s *Service) UpdateSpace(ctx context.Context, p *Principal, id string, name, slug *string) (*Space, error) {
-	if err := requireSession(p); err != nil {
+	if err := requireLoginOrKey(p); err != nil {
 		return nil, err
 	}
 	sp, err := s.GetSpace(ctx, p, id)
@@ -417,7 +425,7 @@ func (s *Service) UpdateSpace(ctx context.Context, p *Principal, id string, name
 
 // DeleteSpace deletes an empty space (no live documents).
 func (s *Service) DeleteSpace(ctx context.Context, p *Principal, id string) error {
-	if err := requireSession(p); err != nil {
+	if err := requireLoginOrKey(p); err != nil {
 		return err
 	}
 	sp, err := s.GetSpace(ctx, p, id)

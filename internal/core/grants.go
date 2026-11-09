@@ -158,7 +158,7 @@ func (s *Service) grantRow(ctx context.Context, q db.Querier, roleRef string, ex
 // SetGrant shares a space with a user or team: a role, individual
 // permissions, or both.
 func (s *Service) SetGrant(ctx context.Context, p *Principal, spaceID, user, teamID, role string, extra ...string) (*Grant, error) {
-	if err := requireSession(p); err != nil {
+	if err := requireLoginOrKey(p); err != nil {
 		return nil, err
 	}
 	if err := s.requireCap(ctx, s.DB, p, spaceID, CapShareSpacePeople); err != nil {
@@ -203,7 +203,7 @@ func (s *Service) oneGrant(ctx context.Context, id string) (*Grant, error) {
 
 // DeleteGrant revokes a share of a space.
 func (s *Service) DeleteGrant(ctx context.Context, p *Principal, spaceID, grantID string) error {
-	if err := requireSession(p); err != nil {
+	if err := requireLoginOrKey(p); err != nil {
 		return err
 	}
 	if err := s.requireCap(ctx, s.DB, p, spaceID, CapShareSpacePeople); err != nil {
@@ -255,7 +255,7 @@ func (s *Service) ListDocumentGrants(ctx context.Context, p *Principal, docID st
 
 // SetDocumentGrant shares a single file with a user or team.
 func (s *Service) SetDocumentGrant(ctx context.Context, p *Principal, docID, user, teamID, role string, extra ...string) (*Grant, error) {
-	if err := requireSession(p); err != nil {
+	if err := requireLoginOrKey(p); err != nil {
 		return nil, err
 	}
 	spaceID, err := s.docSpace(ctx, docID)
@@ -346,7 +346,7 @@ func (s *Service) ListInstanceGrants(ctx context.Context, p *Principal) ([]Grant
 
 // SetInstanceGrant gives a user or team instance permissions.
 func (s *Service) SetInstanceGrant(ctx context.Context, p *Principal, user, teamID, role string, extra ...string) (*Grant, error) {
-	if err := requireSession(p); err != nil {
+	if err := requireLoginOrKey(p); err != nil {
 		return nil, err
 	}
 	if err := requireInst(p, InstRoles); err != nil {
@@ -397,7 +397,7 @@ func (s *Service) SetInstanceGrant(ctx context.Context, p *Principal, user, team
 
 // DeleteInstanceGrant takes instance permissions away.
 func (s *Service) DeleteInstanceGrant(ctx context.Context, p *Principal, grantID string) error {
-	if err := requireSession(p); err != nil {
+	if err := requireLoginOrKey(p); err != nil {
 		return err
 	}
 	if err := requireInst(p, InstRoles); err != nil {

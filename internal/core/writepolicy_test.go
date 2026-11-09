@@ -8,6 +8,7 @@ import (
 )
 
 func TestWritePolicies(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	doc := f.put(t, f.alice, f.home.ID, "/a.txt", "one")
 	docID, linkID := doc.File.DocumentID, doc.File.LinkID
@@ -83,6 +84,7 @@ func TestWritePolicies(t *testing.T) {
 }
 
 func TestAddOnlyKey(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.put(t, f.alice, f.home.ID, "/a.txt", "one")
 	_, token := ck2(f.svc.CreateAPIKey(f.ctx, f.alice, "x", []string{"view", "add"}, []string{f.home.ID}, nil))
@@ -97,6 +99,7 @@ func TestAddOnlyKey(t *testing.T) {
 }
 
 func TestExternalReferences(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	put := func(ref, path, content string, opt core.PutOptions) (*core.PutResult, error) {
 		segs := ck(core.SplitPath(path))
@@ -160,6 +163,7 @@ func TestExternalReferences(t *testing.T) {
 
 // A key limited to one space must not be able to mint wider credentials.
 func TestAPIKeyCannotMintCredentials(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	_, token := ck2(f.svc.CreateAPIKey(f.ctx, f.alice, "x", []string{"view"}, []string{f.home.ID}, nil))
 	key := ck(f.svc.APIKeyPrincipal(f.ctx, token))
@@ -167,4 +171,76 @@ func TestAPIKeyCannotMintCredentials(t *testing.T) {
 	wantKind(t, err, core.ErrForbidden)
 	_, err = f.svc.AddSSHKey(f.ctx, key, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGJvb2dhbG9vZ2Fib29nYWxvb2dhYm9vZ2Fsb29nYWJvb2c x", "x")
 	wantKind(t, err, core.ErrForbidden)
+}
+
+func TestAPIKeyRights(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	admin := session(t, f.svc, "admin", "supersecret")
+	ck(f.svc.CreateUser(f.ctx, admin, "carol", "carolpass", "", false))
+	carol := session(t, f.svc, "carol", "carolpass")
+	keyOf := func(token string) *core.Principal { return ck(f.svc.APIKeyPrincipal(f.ctx, token)) }
+
+	// not more than the user has
+	_, _, err := f.svc.CreateAPIKey(f.ctx, carol, "x", []string{"users.manage"}, nil, nil)
+	wantKind(t, err, core.ErrForbidden)
+
+	// with the permission held and ticked the key does the job
+	g := ck(f.svc.SetInstanceGrant(f.ctx, admin, "carol", "", "", "users.manage", "spaces.create"))
+	carol = session(t, f.svc, "carol", "carolpass")
+	k, token := ck2(f.svc.CreateAPIKey(f.ctx, carol, "x", []string{"users.manage"}, nil, nil))
+	ck(f.svc.CreateUser(f.ctx, keyOf(token), "dave", "davepass1", "", false))
+
+	// nothing else comes along: spaces.create is held but not ticked
+	_, err = f.svc.CreateSpace(f.ctx, keyOf(token), "keyspace", "", "")
+	wantKind(t, err, core.ErrForbidden)
+
+	// the user loses it: so does the key, at once
+	noErr(t, f.svc.DeleteInstanceGrant(f.ctx, admin, g.ID))
+	_, err = f.svc.CreateUser(f.ctx, keyOf(token), "erin", "erinpass1", "", false)
+	wantKind(t, err, core.ErrForbidden)
+
+	// extending: a tick already there may stay, a new one must be held
+	ck(f.svc.SetInstanceGrant(f.ctx, admin, "carol", "", "", "spaces.create"))
+	carol = session(t, f.svc, "carol", "carolpass")
+	ck(f.svc.UpdateAPIKeyPermissions(f.ctx, carol, k.ID, []string{"users.manage", "spaces.create", "view"}))
+	ck(f.svc.CreateSpace(f.ctx, keyOf(token), "keyspace", "", ""))
+	_, err = f.svc.UpdateAPIKeyPermissions(f.ctx, carol, k.ID, []string{"users.manage", "backups.manage"})
+	wantKind(t, err, core.ErrForbidden)
+	_, err = f.svc.UpdateAPIKeyPermissions(f.ctx, f.bob, k.ID, []string{"view"})
+	wantKind(t, err, core.ErrNotFound)
+
+	// an old key gains nothing by itself
+	f.put(t, f.alice, f.home.ID, "/a.txt", "one")
+	view, viewToken := ck2(f.svc.CreateAPIKey(f.ctx, f.alice, "v", []string{"view"}, []string{f.home.ID}, nil))
+	_, err = f.svc.PutFile(f.ctx, keyOf(viewToken), f.home.ID, []string{"b.txt"}, strings.NewReader("x"), core.PutOptions{})
+	wantKind(t, err, core.ErrForbidden)
+	ck(f.svc.UpdateAPIKeyPermissions(f.ctx, f.alice, view.ID, []string{"view", "add"}))
+	_, err = f.svc.PutFile(f.ctx, keyOf(viewToken), f.home.ID, []string{"b.txt"}, strings.NewReader("x"), core.PutOptions{})
+	noErr(t, err)
+
+	// credentials and the password stay with the login
+	key := keyOf(viewToken)
+	_, _, err = f.svc.CreateAPIKey(f.ctx, key, "y", []string{"view"}, nil, nil)
+	wantKind(t, err, core.ErrForbidden)
+	_, err = f.svc.UpdateAPIKeyPermissions(f.ctx, key, view.ID, []string{"view", "write"})
+	wantKind(t, err, core.ErrForbidden)
+	wantKind(t, f.svc.ChangePassword(f.ctx, key, "x", "newpassword1"), core.ErrForbidden)
+	pw := "newpassword1"
+	_, err = f.svc.UpdateUser(f.ctx, key, key.UserID, core.UserUpdate{Password: &pw})
+	wantKind(t, err, core.ErrForbidden)
+
+	// team membership is not a ticked permission
+	team := ck(f.svc.CreateTeam(f.ctx, f.alice, "Kanzlei"))
+	wantKind(t, f.svc.RenameTeam(f.ctx, key, team.ID, "Neu"), core.ErrForbidden)
+
+	// the audit log names the key
+	ck(f.svc.UpdateSpaceSettings(f.ctx, f.alice, f.home.ID, core.SpaceSettings{}))
+	mgr, mgrToken := ck2(f.svc.CreateAPIKey(f.ctx, f.alice, "m", []string{"view", "manage"}, []string{f.home.ID}, nil))
+	ck(f.svc.UpdateSpaceSettings(f.ctx, keyOf(mgrToken), f.home.ID, core.SpaceSettings{NoOCR: true}))
+	var n int
+	noErr(t, f.svc.DB.QueryRow(f.ctx, `SELECT count(*) FROM audit_events WHERE details->>'api_key' = $1`, mgr.ID).Scan(&n))
+	if n != 1 {
+		t.Fatalf("audit entries naming the key: %d", n)
+	}
 }

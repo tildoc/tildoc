@@ -1433,12 +1433,112 @@ changes are a step to v2 once that is decided.
 - [x] 30.5 Tests: policies over REST, WebDAV, S3 and SFTP; external references
 - [x] 30.6 OpenAPI generator, `docs/api.md`
 
+### Phase 31 — Tests grouped by change
+
+**Goal:** after a change, run only the tests it needs; a full run stays possible
+on request and on every push to `main`.
+
+Measured locally: Go 70 s (of which `internal/core` 63 s), web 1 s, real clients
+119 s, browser 132 s, full stack 431 s; about 13 min plus OCR (`make test-docker`,
+not measured). CI runs no tests today, only lint, translations and builds.
+
+| Changed | Runs |
+|---|---|
+| `docs/`, `*.md` | nothing |
+| `locales/` | `i18n:check` |
+| `web/` | web tests, browser |
+| `internal/api`, `internal/core`, migrations | Go, browser |
+| `internal/s3`, `dav`, `sftpd`, `vfs` | Go, real clients |
+| `internal/worker` | Go, OCR in Docker |
+| `Dockerfile`, `deploy/`, `internal/wopi`, `go.mod` | everything |
+| anything not listed | everything |
+
+- [x] 31.1 `make test` without `-count=1`: Go's test cache then reruns only packages whose code or dependencies changed; `make test-full` keeps `-count=1`
+- [x] 31.2 `t.Parallel()` for `internal/core` (each test already has its own database); measure the gain
+- [x] 31.3 `scripts/test-changed.sh` (changes against `main` plus the working tree), `make test-changed`, `--list` shows the choice without running
+- [x] 31.4 `make test-full`: every suite
+- [x] 31.5 `pipeline.yml`: pull requests run the matching group; pushes to `main` and manual runs run everything
+
+### Phase 32 — API keys can do what their user can
+
+**Goal:** a key does the job when its user has the permission. Today keys hold no
+instance permissions and `requireSession` also refuses them ordinary operations
+(spaces, space settings, grants, share links, collections, teams, imports, new
+files, transfers). That was a cautious default from Phase 24, not a requirement.
+
+- A key's effective rights: its ticked permissions, limited to what its user holds at that moment, as for space permissions today.
+- Instance permissions and the `share.*`, `manage`, `transfer` permissions become selectable on a key.
+- Stays session-only: creating or revoking any credential (API, Drop-In and access keys, SSH keys), the password, and browser-bound work (edit leases, office sessions). A key must not be able to issue credentials wider than itself (privilege escalation).
+- Audit entries name the key, not only the user.
+
+- [x] 32.1 `APIKeyPrincipal` sets `Inst`; `createKey` accepts and limits instance permissions
+- [x] 32.2 Replace `requireSession` by the normal permission checks everywhere except the list above
+- [x] 32.3 Key form in Settings, OpenAPI markers, audit
+- [x] 32.4 Tests: allowed with the permission, refused without it, refused once the user loses it, no credential from a key
+
+Decided: permissions are ticked; never more than the user holds at that moment, checked on every request. Keys never gain permissions on their own; they can be extended (`PATCH /me/api-keys/{id}`, Settings).
+
+### Phase 33 — Client certificates at nginx (gate)
+
+**Goal:** nginx only lets clients with a valid certificate through; the normal
+login follows. tildoc itself does not change. Off unless a CA is provided.
+
+- `ca.pem` (optional `crl.pem`) in a mounted `client-ca` directory switches it on for the web/API server and the office server.
+- S3 port: separate switch, because not every S3 client can present a certificate.
+- Not covered: SFTP (does not go through nginx). Public and drop links then need a certificate too.
+
+- [ ] 33.1 `10-tildoc-cert.sh` renders the include only when `ca.pem` exists; compose mount
+- [ ] 33.2 `docs/client-certificates.md`
+- [ ] 33.3 Stack test: refused without a certificate, works with one, default setup unchanged
+
+### Phase 34 — API key form and dialogs
+
+**Goal:** creating an API key works like creating an access key; its rights are
+easy to read; every question to the user is an overlay, never a browser dialog.
+
+**API key form**, one row like access keys: label, space, access, Create.
+Access: Read only (`view`, `download`, `export`), Read and write (those plus
+`add`, `write`, `tag`, `move`, `delete`, `purge`), Custom. The new key appears in an
+overlay with Copy and a curl example, as for access keys. The table shows
+"Read only", "Read and write" or "Custom, 7 permissions".
+
+**Rights overlay**, for Custom and for editing a key: grouped, each right with its
+explanation visible, and a tick-all per group. Only what the user holds is offered; a
+right already on the key that the user has lost is marked and can only be removed.
+
+| Group | Rights |
+|---|---|
+| Reading | view, download, export |
+| Changing data | add, write, tag, move, delete, purge |
+| Sharing | `share.*` |
+| Managing the space | manage, transfer |
+| Server administration | instance permissions |
+
+**Dialogs:** 12 calls of browser `prompt`/`confirm` become overlays through one
+host in the layout (`await askConfirm(...)`, `await askText(...)`), so call sites
+stay simple. `i18n:check` refuses new ones. Only the browser's own warning when
+closing a tab can't be replaced.
+
+- [ ] 34.1 Dialog host, `askConfirm`, `askText` (password variant); replace all 12 calls; the editor's leave warning re-navigates after the answer
+- [ ] 34.2 Check against new browser dialogs
+- [ ] 34.3 API key row, created overlay, table summary
+- [ ] 34.4 Rights overlay with groups; "Manage the space" instead of the misleading "Rename space"
+- [ ] 34.5 Browser test: create by preset and custom, edit, a replaced dialog
+
 ## Open Topics
 
 Collected 2026-11-08; each becomes a phase or step when picked up.
 
 **Planned, not started**
 
+- [ ] **Reducing damage after a leak** (later): intrusion detection, irregular
+  behaviour of keys and accounts. Permissions describe what someone may do; they
+  are not the protection against a leaked key.
+- [ ] **Client certificate as a login** (possible later use, after the gate of
+  Phase 33): nginx passes the verification result and subject in headers it
+  always sets itself; tildoc adds a login type matching `identities` by issuer
+  and subject; a first login is `pending` until approved. The headers may be
+  trusted only from `TrustedProxies`, and port 8080 must never be exposed.
 - [ ] **Phase 14 — `age` encryption** of exports and backups (plan above).
   Open questions: backups without recipients (warn vs. refuse), exports
   encrypted to a public key stored in the user's profile, post-quantum

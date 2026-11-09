@@ -321,7 +321,7 @@ func validateManifest(m *Manifest, server bool) error {
 // the target space joins that document (histories merge). The metadata is
 // applied in one transaction.
 func (s *Service) ImportBundle(ctx context.Context, p *Principal, r io.Reader, opener Opener, opt ImportOptions, progress func(float64)) (*ImportResult, error) {
-	if err := requireSession(p); err != nil {
+	if err := requireLoginOrKey(p); err != nil {
 		return nil, err
 	}
 	// blob files are written while reading and recorded at the end: keep
@@ -409,6 +409,14 @@ func (s *Service) applyImport(ctx context.Context, tx pgx.Tx, p *Principal, br *
 				return errf(ErrForbidden, "only team managers can create team spaces")
 			}
 			owner, team = "", opt.TeamID
+		}
+		if opt.TeamID == "" && !p.Can(InstSpacesCreate) {
+			return errf(ErrForbidden, "not allowed to create spaces")
+		}
+		if opt.TeamID != "" {
+			if err := requireKeyInst(p, InstTeams); err != nil {
+				return err
+			}
 		}
 		slug := strings.ToLower(strings.TrimSpace(opt.NewSpaceSlug))
 		if slug == "" {

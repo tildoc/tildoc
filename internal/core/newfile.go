@@ -42,7 +42,7 @@ func init() {
 // editing one would change the others. The office server fills an empty
 // office file from its template when it is opened.
 func (s *Service) CreateEmptyFile(ctx context.Context, p *Principal, folderID, name string) (*FileInfo, error) {
-	if err := requireSession(p); err != nil {
+	if err := requireLoginOrKey(p); err != nil {
 		return nil, err
 	}
 	name, err := NormalizeName(name)

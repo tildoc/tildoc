@@ -188,8 +188,11 @@ func (s *Service) checkTagRef(ctx context.Context, tagID *string) (*string, erro
 // CreateCollection creates a personal collection (teamID empty) or a team
 // collection (team owner or admin).
 func (s *Service) CreateCollection(ctx context.Context, p *Principal, name, teamID string, tagID *string) (*Collection, error) {
-	if err := requireSession(p); err != nil {
+	if err := requireLoginOrKey(p); err != nil {
 		return nil, err
+	}
+	if p.Via == "apikey" && !p.KeyCaps.Has(CapTag) {
+		return nil, errf(ErrForbidden, "this API key does not have the permission")
 	}
 	name, err := normalizeCollectionName(name)
 	if err != nil {
@@ -202,6 +205,9 @@ func (s *Service) CreateCollection(ctx context.Context, p *Principal, name, team
 	if teamID == "" {
 		owner = &p.UserID
 	} else {
+		if err := requireKeyInst(p, InstTeams); err != nil {
+			return nil, err
+		}
 		role, err := s.teamRole(ctx, s.DB, p, teamID)
 		if err != nil {
 			return nil, err

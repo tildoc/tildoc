@@ -90,6 +90,7 @@ func (s *Server) routes(mux *http.ServeMux) []string {
 	h("DELETE /api/v1/instance/grants/{grant}", s.authed(s.deleteInstanceGrant))
 	h("GET /api/v1/me/api-keys", s.authed(s.listAPIKeys))
 	h("POST /api/v1/me/api-keys", s.authed(s.createAPIKey))
+	h("PATCH /api/v1/me/api-keys/{id}", s.authed(s.updateAPIKey))
 	h("DELETE /api/v1/me/api-keys/{id}", s.authed(s.revokeAPIKey))
 	h("POST /api/v1/me/drop-in-keys", s.authed(s.createDropInKey))
 	h("PUT /api/v1/drop/{name}", s.authed(s.dropIn))

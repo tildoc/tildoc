@@ -197,6 +197,11 @@ func (s *Service) UpdateUser(ctx context.Context, p *Principal, id string, upd U
 	if p == nil || (!p.Can(InstUsers) && !self) {
 		return nil, errf(ErrForbidden, "not allowed")
 	}
+	if upd.Password != nil { // a key must not be able to replace a login
+		if err := requireSession(p); err != nil {
+			return nil, err
+		}
+	}
 	if !p.Can(InstUsers) && (upd.IsAdmin != nil || upd.Disabled != nil || upd.Password != nil) {
 		return nil, errf(ErrForbidden, "admin only")
 	}
@@ -256,6 +261,9 @@ func (s *Service) UpdateUser(ctx context.Context, p *Principal, id string, upd U
 
 // ChangePassword lets a user change their own password.
 func (s *Service) ChangePassword(ctx context.Context, p *Principal, oldPW, newPW string) error {
+	if err := requireSession(p); err != nil {
+		return err
+	}
 	var hash string
 	err := s.DB.QueryRow(ctx, `SELECT password_hash FROM identities WHERE user_id=$1 AND provider=$2`, p.UserID, localProvider).Scan(&hash)
 	if errors.Is(err, pgx.ErrNoRows) {

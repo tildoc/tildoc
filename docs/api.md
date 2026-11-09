@@ -17,8 +17,10 @@ and attaches the file to every GitHub release.
 or an API key (`tildoc_…`, created in Settings). The session cookie works too;
 unsafe methods with the cookie also need the header `X-Tildoc-CSRF` (any value).
 
-API keys hold no instance permissions, so routes that need one require a
-signed-in user. Routes described as "session only" reject API keys altogether.
+An API key can do what is ticked on it, and only while its user holds that
+permission. Keys never gain permissions on their own; they can be extended with
+`PATCH /api/v1/me/api-keys/{id}` or in Settings. Routes described as "session
+only" (credentials, the password, browser-bound work) reject API keys altogether.
 
 ## Errors
 
