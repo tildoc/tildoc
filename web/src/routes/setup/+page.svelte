@@ -5,18 +5,25 @@
   import { post } from '#lib/api.js';
   import { loadSession } from '#lib/state.svelte.js';
   let username = $state('admin'), display = $state(''), password = $state(''), password2 = $state(''), error = $state('');
+  let busy = $state(false);
   async function submit(e) {
     e.preventDefault();
     if (password !== password2) {
       error = tx('setup_the_two_passwords_are_different');
       return;
     }
+    if (busy) return;
+    busy = true;
+    error = '';
     try {
       await post('/setup', { username, password, display_name: display });
       await loadSession();
       goto('/');
     } catch (err) {
-      error = err.message;
+      if (err.status === 403) goto('/login'); // already done: the account exists
+      else error = err.message;
+    } finally {
+      busy = false;
     }
   }
 </script>
@@ -31,7 +38,7 @@
     <label>{tx('common_password')}<input type="password" autocomplete="new-password" bind:value={password} required minlength="8" /><span class="hint">{tx('common_at_least_8_characters')}</span></label>
     <label>{tx('setup_repeat_password')}<input type="password" autocomplete="new-password" bind:value={password2} required /></label>
     {#if error}<p class="err" role="alert">{error}</p>{/if}
-    <button class="primary">{tx('setup_create_administrator')}</button>
+    <button class="primary" disabled={busy}>{tx('setup_create_administrator')}</button>
   </form>
 </div>
 

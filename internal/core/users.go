@@ -52,8 +52,12 @@ func (s *Service) NeedsSetup(ctx context.Context) (bool, error) {
 func (s *Service) SetupAdmin(ctx context.Context, username, password, displayName string) (*User, error) {
 	var u *User
 	err := s.tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `LOCK TABLE users IN EXCLUSIVE MODE`); err != nil {
+		var first bool // a second click is told at once instead of queueing
+		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(7426001)`).Scan(&first); err != nil {
 			return err
+		}
+		if !first {
+			return errf(ErrConflict, "setup is already running")
 		}
 		var exists bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users)`).Scan(&exists); err != nil {
@@ -73,6 +77,11 @@ func (s *Service) SetupAdmin(ctx context.Context, username, password, displayNam
 func (s *Service) CreateUser(ctx context.Context, p *Principal, username, password, displayName string, isAdmin bool) (*User, error) {
 	if err := requireInst(p, InstUsers); err != nil {
 		return nil, err
+	}
+	if isAdmin {
+		if err := s.requireAdministrator(ctx, s.DB, p); err != nil {
+			return nil, err
+		}
 	}
 	var u *User
 	err := s.tx(ctx, func(tx pgx.Tx) error {
@@ -147,6 +156,9 @@ func lastAdminCheck(ctx context.Context, tx pgx.Tx, userID string) error {
 
 // GetUser returns a user by id.
 func (s *Service) GetUser(ctx context.Context, id string) (*User, error) {
+	if !looksLikeUUID(id) {
+		return nil, errf(ErrNotFound, "user not found")
+	}
 	return scanUser(s.DB.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id=$1`, id))
 }
 
@@ -204,6 +216,11 @@ func (s *Service) UpdateUser(ctx context.Context, p *Principal, id string, upd U
 	}
 	if !p.Can(InstUsers) && (upd.IsAdmin != nil || upd.Disabled != nil || upd.Password != nil) {
 		return nil, errf(ErrForbidden, "admin only")
+	}
+	if upd.IsAdmin != nil {
+		if err := s.requireAdministrator(ctx, s.DB, p); err != nil {
+			return nil, err
+		}
 	}
 	if self && ((upd.IsAdmin != nil && !*upd.IsAdmin) || (upd.Disabled != nil && *upd.Disabled)) {
 		return nil, errf(ErrInvalid, "cannot demote or disable yourself")

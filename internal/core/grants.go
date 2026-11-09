@@ -367,10 +367,21 @@ func (s *Service) SetInstanceGrant(ctx context.Context, p *Principal, user, team
 	if role == "" && len(extra) == 0 {
 		return nil, errf(ErrInvalid, "choose a role or individual permissions")
 	}
+	if err := requireHoldsInst(p, extra); err != nil {
+		return nil, err
+	}
 	var roleID *string
 	if role != "" {
 		r, err := roleByRefTx(ctx, s.DB, role, "instance")
 		if err != nil {
+			return nil, err
+		}
+		if r.Slug == "administrator" {
+			if err := s.requireAdministrator(ctx, s.DB, p); err != nil {
+				return nil, err
+			}
+		}
+		if err := requireHoldsInst(p, r.Permissions); err != nil {
 			return nil, err
 		}
 		roleID = &r.ID
@@ -426,6 +437,11 @@ func (s *Service) DeleteInstanceGrant(ctx context.Context, p *Principal, grantID
 			FROM grants g LEFT JOIN roles r ON r.id = g.role_id WHERE g.id=$1 AND g.space_id IS NULL AND g.document_id IS NULL`, grantID).Scan(&userID, &admin)
 		if err != nil {
 			return errf(ErrNotFound, "grant not found")
+		}
+		if admin {
+			if err := s.requireAdministrator(ctx, tx, p); err != nil {
+				return err
+			}
 		}
 		if admin && userID != nil {
 			if err := lastAdminCheck(ctx, tx, *userID); err != nil {

@@ -151,7 +151,7 @@ func (c *Config) checkOffice() (errs []error) {
 			errs = append(errs, fmt.Errorf("%s must be an http(s) origin without a path: %q", name, v))
 			return ""
 		}
-		return strings.ToLower(u.Scheme + "://" + u.Host)
+		return normalOrigin(u)
 	}
 	office := origin("TILDOC_OFFICE_URL", c.OfficeURL)
 	origin("TILDOC_OFFICE_INTERNAL_URL", c.OfficeInternalURL)
@@ -160,10 +160,26 @@ func (c *Config) checkOffice() (errs []error) {
 	} else {
 		origin("TILDOC_WOPI_URL", c.WOPIURL)
 	}
-	if office != "" && office == strings.ToLower(c.PublicURL) {
+	public := ""
+	if u, err := url.Parse(c.PublicURL); err == nil {
+		public = normalOrigin(u)
+	}
+	if office != "" && office == public {
 		errs = append(errs, errors.New("TILDOC_OFFICE_URL must be a different origin than TILDOC_PUBLIC_URL (use a subdomain)"))
 	}
 	return errs
+}
+
+// normalOrigin compares equal for equal origins: https://h:443 is https://h.
+func normalOrigin(u *url.URL) string {
+	host := strings.ToLower(u.Host)
+	switch u.Scheme {
+	case "https":
+		host = strings.TrimSuffix(host, ":443")
+	case "http":
+		host = strings.TrimSuffix(host, ":80")
+	}
+	return strings.ToLower(u.Scheme) + "://" + host
 }
 
 func env(k, def string) string {

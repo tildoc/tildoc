@@ -67,6 +67,9 @@ func (s *Service) ListSSHKeys(ctx context.Context, p *Principal) ([]SSHKey, erro
 
 // DeleteSSHKey removes one of the caller's keys.
 func (s *Service) DeleteSSHKey(ctx context.Context, p *Principal, id string) error {
+	if !looksLikeUUID(id) {
+		return errf(ErrNotFound, "key not found")
+	}
 	tag, err := s.DB.Exec(ctx, `DELETE FROM ssh_keys WHERE id=$1 AND user_id=$2`, id, p.UserID)
 	if err != nil {
 		return err

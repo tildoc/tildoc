@@ -750,6 +750,9 @@ func (s *Service) PublishPluginSettings(ctx context.Context, plugin string, defs
 			return errf(ErrInvalid, "invalid setting %q", d.Key)
 		}
 	}
+	if defs == nil {
+		defs = []SettingDef{}
+	}
 	_, err := s.DB.Exec(ctx, `UPDATE instance_plugins SET setting_defs=$2 WHERE plugin=$1`, plugin, defs)
 	return err
 }

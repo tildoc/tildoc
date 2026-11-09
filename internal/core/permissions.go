@@ -152,6 +152,35 @@ func (s *Service) requireAddOrWrite(ctx context.Context, q db.Querier, p *Princi
 	return nil
 }
 
+// requireAdministrator: administrators are named only by administrators, with
+// a login: not through an API key, and not through roles.manage or users.manage.
+func (s *Service) requireAdministrator(ctx context.Context, q db.Querier, p *Principal) error {
+	if p != nil && p.Via == "system" {
+		return nil
+	}
+	if err := requireSession(p); err != nil {
+		return err
+	}
+	var admin bool
+	if err := q.QueryRow(ctx, `SELECT is_administrator($1::uuid)`, p.UserID).Scan(&admin); err != nil {
+		return err
+	}
+	if !admin {
+		return errf(ErrForbidden, "only an administrator can do this")
+	}
+	return nil
+}
+
+// requireHoldsInst: instance permissions can only be passed on by who holds them.
+func requireHoldsInst(p *Principal, perms []string) error {
+	for _, x := range perms {
+		if !p.Can(instFromNames([]string{x})) {
+			return errf(ErrForbidden, "you do not have the permission %q", x)
+		}
+	}
+	return nil
+}
+
 func requireInst(p *Principal, want InstCap) error {
 	if p == nil {
 		return ErrUnauthorized

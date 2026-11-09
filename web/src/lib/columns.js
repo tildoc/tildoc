@@ -31,7 +31,7 @@ export function loadView(view) {
   try {
     const v = JSON.parse(localStorage.getItem(storageKey(view)));
     if (v && Array.isArray(v.columns)) {
-      v.columns = v.columns.filter((c) => COLUMNS[c]);
+      v.columns = v.columns.filter((c) => Object.hasOwn(COLUMNS, c));
       if (!v.columns.includes('name')) v.columns.unshift('name');
       return v;
     }

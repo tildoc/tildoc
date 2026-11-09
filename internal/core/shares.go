@@ -501,6 +501,9 @@ func (s *Service) OpenShareContent(ctx context.Context, a *ShareAccess, fileLink
 		}
 		docID = f.DocumentID
 	}
+	if d, err := s.GetDocument(ctx, SystemPrincipal, docID); err != nil || d.DeletedAt != nil {
+		return nil, nil, notFound
+	}
 	if !inline && !a.can.Has(CapDownload) {
 		return nil, nil, errf(ErrForbidden, "this link does not allow downloads")
 	}

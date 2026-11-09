@@ -123,6 +123,11 @@ func (s *Service) CreateRole(ctx context.Context, p *Principal, name, scope stri
 	if err := validRolePerms(scope, perms); err != nil {
 		return nil, err
 	}
+	if scope == "instance" {
+		if err := requireHoldsInst(p, perms); err != nil {
+			return nil, err
+		}
+	}
 	var id string
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		slug := slugify(name)
@@ -174,6 +179,11 @@ func (s *Service) UpdateRole(ctx context.Context, p *Principal, id string, name 
 		}
 		if r.Slug == "administrator" {
 			return errf(ErrInvalid, "the Administrator role cannot be changed")
+		}
+		if r.Scope == "instance" {
+			if err := requireHoldsInst(p, perms); err != nil {
+				return err
+			}
 		}
 		if name != nil {
 			n := strings.TrimSpace(*name)

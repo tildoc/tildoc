@@ -1719,6 +1719,14 @@ No fixed order after OCR is needed: a new variant is new content and gets its ow
 - [x] 39.4 Both plugin programs are small HTTP servers
 - [x] 39.5 One internal network per plugin; compose without plugin secrets
 
+### Phase 40 — Bugs found by the new tests
+
+- [x] 40.1 Trashed files no longer readable through share links
+- [x] 40.2 Administrators are named only by administrators, with a login; instance permissions are only passed on by who holds them, in grants and role definitions
+- [x] 40.3 A refused move or copy costs nothing (paths inside each other are refused first)
+- [x] 40.4 Clearing S3 tags, office origin with default port, malformed password hashes, non-UUID ids, inherited column names
+- [x] 40.5 Setup: a second click is told at once instead of queueing; the form can't be sent twice; finished setup leads to the login. A plugin without settings no longer logs errors
+
 ## Open Topics
 
 Collected 2026-11-08; each becomes a phase or step when picked up.

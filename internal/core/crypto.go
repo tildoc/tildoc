@@ -52,6 +52,9 @@ func VerifyPassword(pw, encoded string) bool {
 	if err1 != nil || err2 != nil {
 		return false
 	}
+	if t == 0 || p == 0 || len(want) == 0 { // argon2 panics on these
+		return false
+	}
 	got := argon2.IDKey([]byte(pw), salt, t, m, p, uint32(len(want)))
 	return subtle.ConstantTimeCompare(got, want) == 1
 }

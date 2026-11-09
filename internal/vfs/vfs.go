@@ -336,6 +336,9 @@ func (fs *FS) Rename(ctx context.Context, p *core.Principal, from, to string, ov
 	if existing != nil && existing.Path == src.Path {
 		return nil
 	}
+	if overlapping(src.Path, to) {
+		return core.ErrConflict
+	}
 	if src.Kind == KindFile {
 		if existing != nil && existing.IsDir() {
 			if !overwrite {
@@ -360,6 +363,14 @@ func (fs *FS) Rename(ctx context.Context, p *core.Principal, from, to string, ov
 	return err
 }
 
+// overlapping: one path lies inside the other. Replacing the destination would
+// remove the source with it (or move a folder into itself), so this is refused
+// before anything is touched.
+func overlapping(a, b string) bool {
+	a, b = strings.TrimRight(a, "/"), strings.TrimRight(b, "/")
+	return strings.HasPrefix(a+"/", b+"/") || strings.HasPrefix(b+"/", a+"/")
+}
+
 // Copy copies a file or folder.
 func (fs *FS) Copy(ctx context.Context, p *core.Principal, from, to string, overwrite bool) error {
 	src, err := fs.Stat(ctx, p, from)
@@ -372,6 +383,9 @@ func (fs *FS) Copy(ctx context.Context, p *core.Principal, from, to string, over
 	_, parent, name, existing, err := fs.destination(ctx, p, to)
 	if err != nil {
 		return err
+	}
+	if overlapping(src.Path, to) {
+		return core.ErrConflict
 	}
 	if src.Kind == KindFile {
 		if existing != nil && existing.IsDir() {

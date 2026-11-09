@@ -268,7 +268,7 @@ func (s *Service) SetDocumentTagNames(ctx context.Context, p *Principal, docID s
 	if _, err := s.writableDocument(ctx, p, docID); err != nil {
 		return err
 	}
-	var ids []string
+	ids := []string{}
 	seen := map[string]bool{}
 	for _, n := range names {
 		t, err := s.CreateTag(ctx, p, n, "")

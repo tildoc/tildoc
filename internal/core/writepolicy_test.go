@@ -292,3 +292,10 @@ func TestCleanups(t *testing.T) {
 	_, _, err = f.svc.AccessKeySecret(f.ctx, k.ID)
 	wantKind(t, err, core.ErrUnauthorized)
 }
+
+func TestSetupOnlyOnce(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t) // the fixture has run setup
+	_, err := f.svc.SetupAdmin(f.ctx, "intruder", "intruderpass", "")
+	wantKind(t, err, core.ErrForbidden)
+}

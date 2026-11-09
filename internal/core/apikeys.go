@@ -134,6 +134,11 @@ func (s *Service) checkKeyPerms(ctx context.Context, p *Principal, perms, spaces
 	if len(spaces) == 0 {
 		spaces = nil // all spaces
 	}
+	for _, id := range spaces {
+		if !looksLikeUUID(id) {
+			return errf(ErrNotFound, "space not found")
+		}
+	}
 	var held []string
 	err := s.DB.QueryRow(ctx, `SELECT coalesce(array_agg(DISTINCT x.p), '{}') FROM (
 		SELECT h AS p FROM spaces s, unnest(space_permissions_held(s.id, $1::uuid)) h WHERE $2::uuid[] IS NULL OR s.id = ANY($2)

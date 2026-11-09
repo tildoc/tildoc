@@ -26,6 +26,10 @@
       goto('/setup');
       return;
     }
+    if (s.needs_setup === false && page.url.pathname === '/setup') {
+      goto(session.user ? '/' : '/login'); // setup is done: the account exists
+      return;
+    }
     if (!session.user && !publicRoutes.includes(page.url.pathname)) goto('/login');
   });
 
