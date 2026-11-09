@@ -27,8 +27,6 @@ TILDOC_SFTP_PUBLIC_ADDR=localhost:$SFTPP
 TILDOC_HTTPS_PORT=$HTTPS
 TILDOC_S3_PORT=$S3P
 TILDOC_SFTP_PORT=$SFTPP
-TILDOC_TEXT_TOKEN=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
-TILDOC_OCR_TOKEN=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
 ENV
 
 step "compose up"
@@ -203,5 +201,6 @@ step "plugins are locked down"
 "${DC[@]}" exec -T ocr sh -c 'touch /etc/x' 2>/dev/null && fail "plugin root filesystem is writable"
 "${DC[@]}" exec -T text bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' 2>/dev/null && fail "plugin reaches the internet"
 "${DC[@]}" exec -T ocr getent hosts postgres >/dev/null 2>&1 && fail "plugin reaches the database"
+"${DC[@]}" exec -T text getent hosts ocr >/dev/null 2>&1 && fail "one plugin reaches another"
 
 printf '\n\033[1;32mCOMPOSE E2E PASSED\033[0m\n'

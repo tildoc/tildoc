@@ -13,8 +13,7 @@ import (
 func TestPluginOverREST(t *testing.T) {
 	ts, srv := liveServer(t, "")
 	alice, sp := aliceClient(t, ts.URL)
-	token := "a-plugin-token-of-sufficient-length-1234"
-	if err := srv.Svc.Plugins.Register(core.PluginManifest{Name: "rest", Priority: 10, Access: core.AccessHold, Changes: []string{core.ChangeAccess, core.ChangeTags}, Token: token}); err != nil {
+	if err := srv.Svc.Plugins.Register(core.PluginManifest{Name: "rest", Priority: 10, Access: core.AccessHold, Changes: []string{core.ChangeAccess, core.ChangeTags}, URL: "http://plugin.invalid"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := srv.Svc.SyncPlugins(t.Context()); err != nil {
@@ -55,15 +54,13 @@ func TestPluginOverREST(t *testing.T) {
 		}
 		return resp.StatusCode
 	}
-	if c := call("POST", "/api/v1/plugin/jobs/claim", "", "wrong", nil); c != 401 {
+	jobs, err := srv.Svc.ClaimSteps(t.Context(), "rest", 5)
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("%v %+v", err, jobs)
+	}
+	token := jobs[0].ReplyToken
+	if c := call("POST", "/api/v1/plugin/jobs/"+jobs[0].ID+"/complete", `{}`, "wrong", nil); c != 401 {
 		t.Fatalf("wrong token: %d", c)
-	}
-	var jobs []core.StepJob
-	if c := call("POST", "/api/v1/plugin/jobs/claim", "", token, &jobs); c != 200 || len(jobs) != 1 {
-		t.Fatalf("claim: %d %+v", c, jobs)
-	}
-	if c := call("GET", jobs[0].ContentPath, "", token, nil); c != 200 {
-		t.Fatalf("content: %d", c)
 	}
 	if c := call("POST", "/api/v1/plugin/jobs/"+jobs[0].ID+"/complete", `{"text":"not declared"}`, token, nil); c != 403 {
 		t.Fatalf("undeclared change: %d", c)
@@ -71,7 +68,7 @@ func TestPluginOverREST(t *testing.T) {
 	if c := call("POST", "/api/v1/plugin/jobs/"+jobs[0].ID+"/complete", `{"tags":{"add":["Geprüft"]}}`, token, nil); c != 204 {
 		t.Fatalf("complete: %d", c)
 	}
-	if c := call("POST", "/api/v1/plugin/jobs/"+jobs[0].ID+"/complete", `{}`, token, nil); c != 404 {
+	if c := call("POST", "/api/v1/plugin/jobs/"+jobs[0].ID+"/complete", `{}`, token, nil); c != 401 {
 		t.Fatalf("second complete: %d", c)
 	}
 	if code := alice.do("GET", "/api/v1/documents/"+up.File.DocumentID+"/content", nil, nil); code != 200 {

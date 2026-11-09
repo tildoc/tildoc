@@ -4,7 +4,7 @@
   "access": "open",
   "changes": ["variant"],
   "mime": ["application/x-nothing"],
-  "token": "ui-test-plugin-token-with-enough-characters",
+  "url": "http://127.0.0.1:1",
   "default_enabled": true,
   "labels": { "en-us": {
     "name": "Testing",

@@ -184,7 +184,8 @@ When the user requests a programming task, **do not start coding immediately.**
   `Rich.svelte`; plurals through `count`. Module-level names use `labels()`.
 - **Plugins** (`internal/core/plugins.go`, `docs/plugins.md`): text extraction and
   OCR are separate plugins in the git submodules `plugins/tildoc-text` and
-  `plugins/tildoc-ocr` (REST only, hardened containers). The main
+  `plugins/tildoc-ocr` (hardened containers). tildoc hands over each job with a
+  one-job reply token; plugins hold no credential and can't fetch anything. The main
   application must stay unaware of what plugins do: `internal/separation` fails
   otherwise. One manifest, results applied by `core` under `Via: "plugin"`.
   Reading content goes through `requireReadable`; text queries check

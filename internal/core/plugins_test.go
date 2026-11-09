@@ -9,11 +9,11 @@ import (
 	"github.com/tildoc/tildoc/internal/core"
 )
 
-const fakeToken = "fake-plugin-token-with-enough-characters"
+const fakeURL = "http://plugin.invalid"
 
 func installFake(t *testing.T, f *fixture, access string, changes ...string) *core.Principal {
 	t.Helper()
-	noErr(t, f.svc.Plugins.Register(core.PluginManifest{Name: "fake", Version: "1", Priority: 10, Access: access, Changes: changes, Token: fakeToken}))
+	noErr(t, f.svc.Plugins.Register(core.PluginManifest{Name: "fake", Version: "1", Priority: 10, Access: access, Changes: changes, URL: fakeURL}))
 	noErr(t, f.svc.SyncPlugins(f.ctx))
 	admin := session(t, f.svc, "admin", "supersecret")
 	on := true
@@ -58,7 +58,12 @@ func TestPluginHoldAndRelease(t *testing.T) {
 	}
 
 	jobs := claim(t, f, 1)
-	rc := ck(f.svc.OpenStepContent(f.ctx, "fake", jobs[0].ID)) // the plugin reads past the hold
+	if p := ck(f.svc.AuthorizeStep(f.ctx, jobs[0].ID, jobs[0].ReplyToken)); p != "fake" {
+		t.Fatalf("plugin %q", p)
+	}
+	_, err = f.svc.AuthorizeStep(f.ctx, jobs[0].ID, "wrong")
+	wantKind(t, err, core.ErrUnauthorized)
+	rc := ck(f.svc.OpenStepBlob(doc.File.SHA256)) // handed over past the hold
 	b, err := io.ReadAll(rc)
 	noErr(t, err)
 	rc.Close()
@@ -69,6 +74,8 @@ func TestPluginHoldAndRelease(t *testing.T) {
 	c := core.StepChanges{Text: &text}
 	c.Tags.Add = []string{"Rechnung"}
 	noErr(t, f.svc.CompleteStep(f.ctx, "fake", jobs[0].ID, c))
+	_, err = f.svc.AuthorizeStep(f.ctx, jobs[0].ID, jobs[0].ReplyToken) // its one use is over
+	wantKind(t, err, core.ErrUnauthorized)
 
 	rd := ck(f.svc.OpenFile(f.ctx, f.alice, doc.File))
 	rd.Close()
@@ -170,23 +177,17 @@ func TestPluginFollowsTheRules(t *testing.T) {
 	}
 	_, err := f.svc.ClaimSteps(f.ctx, "nobody", 1)
 	wantKind(t, err, core.ErrNotFound)
-	if _, known := f.svc.Plugins.ByToken("wrong"); known {
-		t.Fatal("unknown token accepted")
-	}
-	if m, known := f.svc.Plugins.ByToken(fakeToken); !known || m.Name != "fake" {
-		t.Fatal("token not found")
-	}
 }
 
 func TestPluginManifests(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	for _, m := range []core.PluginManifest{
-		{Name: "Bad Name", Access: core.AccessOpen, Token: fakeToken},
-		{Name: "x", Access: "maybe", Token: fakeToken},
-		{Name: "x", Access: core.AccessOpen, Token: "short"},
-		{Name: "x", Access: core.AccessOpen, Token: fakeToken, Changes: []string{"everything"}},
-		{Name: "x", Access: core.AccessOpen, Token: fakeToken, URL: "ftp://x"},
+		{Name: "Bad Name", Access: core.AccessOpen, URL: fakeURL},
+		{Name: "x", Access: "maybe", URL: fakeURL},
+		{Name: "x", Access: core.AccessOpen},
+		{Name: "x", Access: core.AccessOpen, URL: fakeURL, Changes: []string{"everything"}},
+		{Name: "x", Access: core.AccessOpen, URL: "ftp://x"},
 	} {
 		if f.svc.Plugins.Register(m) == nil {
 			t.Errorf("accepted %+v", m)
@@ -260,8 +261,8 @@ func TestVariantsGetTheirOwnJobs(t *testing.T) {
 	admin := session(t, f.svc, "admin", "supersecret")
 	on := true
 	for _, m := range []core.PluginManifest{
-		{Name: "reader", Priority: 50, Access: core.AccessOpen, Changes: []string{core.ChangeText}, ProcessVariants: true, Token: fakeToken + "1"},
-		{Name: "maker", Priority: 100, Access: core.AccessOpen, Changes: []string{core.ChangeVariant}, Token: fakeToken + "2"},
+		{Name: "reader", Priority: 50, Access: core.AccessOpen, Changes: []string{core.ChangeText}, ProcessVariants: true, URL: fakeURL},
+		{Name: "maker", Priority: 100, Access: core.AccessOpen, Changes: []string{core.ChangeVariant}, URL: fakeURL},
 	} {
 		noErr(t, f.svc.Plugins.Register(m))
 	}

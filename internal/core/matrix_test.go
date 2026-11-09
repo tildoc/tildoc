@@ -743,7 +743,7 @@ func TestBackupCoversEveryColumn(t *testing.T) {
 	for rows.Next() {
 		var table, col string
 		noErr(t, rows.Scan(&table, &col))
-		if notBackedUp[table] || (table == "blob_steps" && (col == "attempts" || col == "lease_until" || col == "force")) || (table == "instance_plugins" && (col == "installed" || col == "setting_defs")) || col == "singleton" || (table == "blob_texts" && col == "tsv") || strings.HasSuffix(col, "_kind") {
+		if notBackedUp[table] || (table == "blob_steps" && (col == "attempts" || col == "lease_until" || col == "force" || col == "reply_token_hash")) || (table == "instance_plugins" && (col == "installed" || col == "setting_defs")) || col == "singleton" || (table == "blob_texts" && col == "tsv") || strings.HasSuffix(col, "_kind") {
 			continue
 		}
 		if !strings.Contains(code, table) {

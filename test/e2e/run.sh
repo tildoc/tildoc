@@ -15,6 +15,7 @@ PASS=e2e-password-1
 PID=""
 
 cleanup() {
+  [ -n "${HOLD_PID:-}" ] && kill "$HOLD_PID" 2>/dev/null
   [ -n "${TEXT_PID:-}" ] && kill "$TEXT_PID" 2>/dev/null
   [ -n "${PLUGIN_PID:-}" ] && kill "$PLUGIN_PID" 2>/dev/null
   [ -n "$PID" ] && kill "$PID" 2>/dev/null && wait "$PID" 2>/dev/null || true
@@ -42,10 +43,10 @@ export TILDOC_DATA_DIR="$WORK/data"
 export TILDOC_HTTP_ADDR=$HTTP TILDOC_S3_ADDR=$S3 TILDOC_SFTP_ADDR=$SFTP
 export TILDOC_COOKIE_SECURE=false TILDOC_LOG_LEVEL=debug
 export TILDOC_PLUGIN_DIR="$WORK/plugins:$ROOT/plugins/tildoc-text/manifests:$ROOT/plugins/tildoc-ocr/manifests"
-export TILDOC_TEXT_TOKEN=e2e-text-token-with-enough-characters TILDOC_OCR_TOKEN=e2e-ocr-token-with-enough-characters
-PLUGIN_TOKEN=e2e-plugin-token-with-enough-characters
+export TILDOC_TEXT_URL=http://127.0.0.1:18991 TILDOC_OCR_URL=http://127.0.0.1:18992
 mkdir -p "$WORK/plugins"
-printf '{"name":"e2e-hold","priority":10,"access":"hold","changes":["access"],"concurrency":1000,"token":"%s"}\n' "$PLUGIN_TOKEN" >"$WORK/plugins/e2e.json"
+printf '{"name":"e2e-hold","priority":10,"access":"hold","changes":["access"],"concurrency":1000,"url":"http://127.0.0.1:18993"}
+' >"$WORK/plugins/e2e.json"
 
 step "start tildoc"
 echo "$PASS" | "$WORK/tildoc" user create -username alice -admin >/dev/null
@@ -54,9 +55,12 @@ PID=$!
 for i in $(seq 1 50); do curl -sf "http://$HTTP/api/v1/health" >/dev/null && break; sleep 0.2; done
 (cd "$ROOT/plugins/tildoc-text" && go build -o "$WORK/tildoc-text" .) || fail "build tildoc-text"
 (cd "$ROOT/plugins/tildoc-ocr" && go build -o "$WORK/tildoc-ocr" .) || fail "build tildoc-ocr"
-TILDOC_URL="http://$HTTP" "$WORK/tildoc-text" >"$WORK/text.log" 2>&1 &
+(cd "$ROOT" && go build -o "$WORK/holdplugin" ./test/e2e/holdplugin) || fail "build the test plugin"
+"$WORK/holdplugin" "http://$HTTP" 127.0.0.1:18993 >"$WORK/hold.log" 2>&1 &
+HOLD_PID=$!
+PLUGIN_LISTEN=127.0.0.1:18991 TILDOC_URL="http://$HTTP" "$WORK/tildoc-text" >"$WORK/text.log" 2>&1 &
 TEXT_PID=$!
-TILDOC_URL="http://$HTTP" "$WORK/tildoc-ocr" >"$WORK/ocr.log" 2>&1 &
+PLUGIN_LISTEN=127.0.0.1:18992 TILDOC_URL="http://$HTTP" "$WORK/tildoc-ocr" >"$WORK/ocr.log" 2>&1 &
 PLUGIN_PID=$!
 curl -sf "http://$HTTP/api/v1/health" >/dev/null || fail "server did not start"
 
@@ -182,9 +186,8 @@ policy open
 step "a plugin that holds: no protocol reads the file until it is done"
 curl -sf -X PATCH "http://$HTTP/api/v1/admin/plugins/e2e-hold" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"enabled":true}' >/dev/null || fail "enable plugin"
 finish_jobs() {
-  for id in $(curl -sf -X POST "http://$HTTP/api/v1/plugin/jobs/claim?limit=1000" -H "Authorization: Bearer $PLUGIN_TOKEN" | grep -oE '"id":"[^"]+"' | cut -d'"' -f4); do
-    curl -sf -X POST "http://$HTTP/api/v1/plugin/jobs/$id/complete" -H "Authorization: Bearer $PLUGIN_TOKEN" -H 'Content-Type: application/json' -d '{}' || fail "complete job"
-  done
+  sleep 3 # the worker hands jobs over every two seconds
+  curl -sf -X POST http://127.0.0.1:18993/finish || fail "complete jobs"
 }
 finish_jobs
 echo "held content" >"$WORK/held.txt"

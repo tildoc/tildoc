@@ -15,8 +15,8 @@ Only the server administrator can install a plugin, by placing a manifest on the
   "changes": ["access"],
   "mime": [],
   "concurrency": 4,
-  "url": "http://scanner:8000/jobs",
-  "token": "at least 32 characters, keep this file private",
+  "url": "http://scanner:8000",
+  "needs_text": false,
   "default_enabled": false,
   "labels": { "en-us": { "name": "Scanner", "fact.result": "Result" } }
 }
@@ -28,36 +28,33 @@ Only the server administrator can install a plugin, by placing a manifest on the
 | `access` | `open`: the file stays readable while the plugin works. `hold`: unreadable until it is done |
 | `changes` | What its results may touch: `access`, `tags`, `text`, `facts`, `variant`, `version` |
 | `mime` | Type prefixes it applies to; empty means everything |
-| `url` | Set: tildoc pushes jobs there. Empty: the plugin polls |
-| `token` / `token_env` | The plugin's credential, or the environment variable holding it |
+| `url` / `url_env` | Where the plugin takes jobs, or the environment variable holding it |
+| `needs_text` | Jobs carry the extracted text of the file |
 | `process_variants` | Variants other plugins make are work for this one too, as their own jobs (`variant_of` says of which file) |
 | `default_enabled` | Enabled when first seen; an admin decides afterwards |
 | `labels` | Display names by locale: `name`, `opt_out`, `opt_out_help`, `variant.<kind>`, `setting.<key>`, `setting.<key>.<option>`, and any label used in facts |
 
 A new plugin starts disabled. Admins (permission `plugins.manage`) enable it on the Administration page, change its priority, and decide whether spaces may opt out. If they may not, the switch in the space settings is read-only.
 
-## Talking to tildoc
+## How work reaches a plugin
 
-Every call uses `Authorization: Bearer <token>`. tildoc sends the same token when pushing.
-
-```
-POST /api/v1/plugin/jobs/claim?limit=1     polling: take jobs
-GET  /api/v1/plugin/jobs/{id}/content      the file
-GET  /api/v1/plugin/jobs/{id}/text         its extracted text
-PUT  /api/v1/plugin/jobs/{id}/version      output as a new document version
-PUT  /api/v1/plugin/jobs/{id}/variants/{kind}  a derived file (input, engine, description, provides_text, meta)
-PUT  /api/v1/plugin/settings               the settings it offers on the Administration page
-POST /api/v1/plugin/jobs/{id}/complete     results
-POST /api/v1/plugin/jobs/{id}/fail         {"error": "...", "retry": true}
-```
-
-A job looks the same pushed or polled:
+tildoc starts every exchange, and a plugin holds no credential. The worker sends the whole package to `POST <url>/jobs` as multipart: `job` (JSON), `text` if the plugin needs it, and `file`. The plugin answers `202`, or `503` when it is full, which tildoc retries. At most `concurrency` jobs are out at once. tildoc asks `GET <url>/settings` for what the plugin offers.
 
 ```json
 {"id": "...", "plugin": "scanner", "sha256": "...", "mime": "application/pdf", "size": 1234,
- "content_path": "/api/v1/plugin/jobs/.../content", "text_path": "/api/v1/plugin/jobs/.../text",
- "force": false, "own_variant": false, "settings": {"languages": ["eng"]}}
+ "force": false, "variant_of": "", "settings": {"languages": ["eng"]}, "reply_token": "..."}
 ```
+
+To answer, the plugin calls these on tildoc with `Authorization: Bearer <reply_token>`:
+
+```
+PUT  /api/v1/plugin/jobs/{id}/variants/{kind}  a derived file (input, engine, description, provides_text, meta)
+PUT  /api/v1/plugin/jobs/{id}/version          output as a new document version
+POST /api/v1/plugin/jobs/{id}/complete         results
+POST /api/v1/plugin/jobs/{id}/fail             {"error": "...", "retry": true}
+```
+
+The token is valid for this one job only, and ends with `complete`, `fail` or the job's lease. There is no route to fetch files or other jobs.
 
 Results:
 
@@ -67,11 +64,11 @@ Results:
  "facts": [{"label": "fact.result", "value": "clean"}], "result": {"any": "data"}}
 ```
 
-`status` is `done`, `partial` or `unsupported`. A variant marked `provides_text` stands for the file in search once its text exists. Only what the manifest declares is accepted. A job is not offered where no space takes the plugin's results (opted out or frozen). A job not finished within 15 minutes goes back in the queue, up to five attempts. Results follow each space's rules: a frozen space gets no new tags, an append-only space no new version.
+`status` is `done`, `partial` or `unsupported`. A variant marked `provides_text` stands for the file in search once its text exists. Only what the manifest declares is accepted. A job is not offered where no space takes the plugin's results (opted out or frozen). A job not finished within 15 minutes is handed over again, up to five attempts. Results follow each space's rules: a frozen space gets no new tags, an append-only space no new version.
 
 ## Containers
 
-The shipped plugins run with no database credentials and no master key, on a network without internet that only reaches the tildoc server. They have no Linux capabilities, a read-only root filesystem, and memory and process limits. nginx does not forward `/api/v1/plugin/`, so they talk to the server directly. A plugin on another host needs its own explicitly allowed path over TLS.
+The shipped plugins run with no database credentials, no master key and no standing credential. Each has its own network without internet, shared only with tildoc's server and worker, so no other container can send it jobs. They have no Linux capabilities, a read-only root filesystem, and memory and process limits. nginx does not forward `/api/v1/plugin/`, so they talk to the server directly. A plugin on another host needs its own protection for incoming jobs, such as mutual TLS, and its own allowed path back to tildoc over TLS.
 
 ## Readable or not
 

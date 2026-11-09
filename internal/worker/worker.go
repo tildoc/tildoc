@@ -3,14 +3,18 @@
 package worker
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/tildoc/tildoc/internal/blob"
+	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,10 +23,12 @@ import (
 
 // Worker processes the job queue.
 type Worker struct {
-	Svc *core.Service
-	Log *slog.Logger
-	ID  string
-	// PushInterval is how often jobs are offered to plugins with an address.
+	Svc           *core.Service
+	Log           *slog.Logger
+	ID            string
+	settingsMu    sync.Mutex
+	settingsAsked map[string]time.Time
+	// PushInterval is how often jobs are offered to plugins.
 	PushInterval time.Duration
 	// PollInterval is the fallback polling interval (NOTIFY wakes earlier).
 	PollInterval time.Duration
@@ -36,6 +42,7 @@ func New(svc *core.Service, log *slog.Logger) *Worker {
 	return &Worker{
 		Svc: svc, Log: log, ID: host + "-" + strconv.Itoa(os.Getpid()),
 		PushInterval:        2 * time.Second,
+		settingsAsked:       map[string]time.Time{},
 		PollInterval:        5 * time.Second,
 		MaintenanceInterval: 15 * time.Minute,
 	}
@@ -224,39 +231,138 @@ func (w *Worker) pushLoop(ctx context.Context) {
 	}
 }
 
-// PushOnce hands waiting jobs to push plugins. An unreachable plugin gets the
-// job again when its lease has run out, up to the limit of attempts.
+// PushOnce hands waiting jobs to the plugins, one goroutine per plugin.
 func (w *Worker) PushOnce(ctx context.Context) {
-	client := &http.Client{Timeout: 30 * time.Second}
+	var wg sync.WaitGroup
 	for _, m := range w.Svc.Plugins.List() {
-		if m.URL == "" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			w.pushPlugin(ctx, m)
+		}()
+	}
+	wg.Wait()
+}
+
+func (w *Worker) pushPlugin(ctx context.Context, m core.PluginManifest) {
+	w.settingsMu.Lock()
+	due := time.Since(w.settingsAsked[m.Name]) > time.Minute
+	w.settingsMu.Unlock()
+	if due {
+		w.askSettings(ctx, m)
+	}
+	jobs, err := w.Svc.ClaimSteps(ctx, m.Name, 0)
+	if err != nil {
+		w.Log.Error("claim plugin jobs", "plugin", m.Name, "err", err)
+		return
+	}
+	for _, j := range jobs {
+		busy, err := w.handOver(ctx, m, j)
+		if err == nil {
 			continue
 		}
-		jobs, err := w.Svc.ClaimSteps(ctx, m.Name, 0)
-		if err != nil {
-			w.Log.Error("claim plugin jobs", "plugin", m.Name, "err", err)
-			continue
+		if !busy {
+			w.Log.Warn("hand job to plugin", "plugin", m.Name, "err", err)
 		}
-		for _, j := range jobs {
-			body, err := json.Marshal(j)
-			if err != nil {
-				continue
-			}
-			req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.URL, bytes.NewReader(body))
-			if err != nil {
-				continue
-			}
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("Authorization", "Bearer "+m.Token)
-			resp, err := client.Do(req)
-			if err != nil {
-				w.Log.Warn("push to plugin", "plugin", m.Name, "err", err)
-				continue
-			}
-			resp.Body.Close()
-			if resp.StatusCode >= 300 {
-				w.Log.Warn("push to plugin", "plugin", m.Name, "status", resp.StatusCode)
-			}
+		if err := w.Svc.ReleaseStep(context.WithoutCancel(ctx), j.ID, busy); err != nil {
+			w.Log.Error("release job", "err", err)
 		}
+		if busy {
+			return // the rest would be turned away too
+		}
+	}
+}
+
+// pluginClient follows no redirects: a plugin can't send a file elsewhere.
+var pluginClient = &http.Client{Timeout: 30 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+// handOver streams the job package to the plugin: job, text if it needs it, file.
+func (w *Worker) handOver(ctx context.Context, m core.PluginManifest, j core.StepJob) (busy bool, err error) {
+	sha, err := blob.ParseSHA256(j.SHA256)
+	if err != nil {
+		return false, err
+	}
+	f, err := w.Svc.OpenStepBlob(sha)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	var text string
+	if m.NeedsText {
+		if text, err = w.Svc.StepInputText(ctx, sha); err != nil {
+			return false, err
+		}
+	}
+	pr, pw := io.Pipe()
+	mw := multipart.NewWriter(pw)
+	go func() {
+		pw.CloseWithError(func() error {
+			meta, err := json.Marshal(j)
+			if err != nil {
+				return err
+			}
+			if err := mw.WriteField("job", string(meta)); err != nil {
+				return err
+			}
+			if m.NeedsText {
+				if err := mw.WriteField("text", text); err != nil {
+					return err
+				}
+			}
+			part, err := mw.CreateFormFile("file", "content")
+			if err != nil {
+				return err
+			}
+			if _, err := io.Copy(part, f); err != nil {
+				return err
+			}
+			return mw.Close()
+		}())
+	}()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(m.URL, "/")+"/jobs", pr)
+	if err != nil {
+		_ = pr.Close()
+		return false, err
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err := pluginClient.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusAccepted:
+		return false, nil
+	case http.StatusServiceUnavailable:
+		return true, errors.New("busy")
+	}
+	return false, fmt.Errorf("status %d", resp.StatusCode)
+}
+
+// askSettings fetches what a plugin offers on the Administration page.
+func (w *Worker) askSettings(ctx context.Context, m core.PluginManifest) {
+	w.settingsMu.Lock()
+	w.settingsAsked[m.Name] = time.Now()
+	w.settingsMu.Unlock()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(m.URL, "/")+"/settings", nil)
+	if err != nil {
+		return
+	}
+	resp, err := pluginClient.Do(req)
+	if err != nil {
+		return // not up yet: asked again
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return
+	}
+	var b struct {
+		Settings []core.SettingDef `json:"settings"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&b) != nil {
+		return
+	}
+	if err := w.Svc.PublishPluginSettings(ctx, m.Name, b.Settings); err != nil {
+		w.Log.Warn("plugin settings", "plugin", m.Name, "err", err)
 	}
 }

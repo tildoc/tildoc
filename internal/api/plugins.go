@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"strings"
 
@@ -12,16 +11,20 @@ import (
 
 type pluginKey struct{}
 
-// pluginAuth admits a plugin by its own token; it has no user account.
+// pluginAuth admits the bearer of one job's reply token, for that job only.
 func (s *Server) pluginAuth(h handlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		m, known := s.Svc.Plugins.ByToken(strings.TrimSpace(token))
-		if !ok || !known {
+		if !ok {
 			s.writeError(w, r, core.ErrUnauthorized)
 			return
 		}
-		ctx := context.WithValue(r.Context(), pluginKey{}, m.Name)
+		plugin, err := s.Svc.AuthorizeStep(r.Context(), r.PathValue("id"), strings.TrimSpace(token))
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		ctx := context.WithValue(r.Context(), pluginKey{}, plugin)
 		if err := h(w, r.WithContext(ctx)); err != nil {
 			s.writeError(w, r, err)
 		}
@@ -29,33 +32,6 @@ func (s *Server) pluginAuth(h handlerFunc) http.Handler {
 }
 
 func pluginOf(r *http.Request) string { return r.Context().Value(pluginKey{}).(string) } //nolint:errcheck // set by pluginAuth
-
-func (s *Server) claimJobs(w http.ResponseWriter, r *http.Request) error {
-	jobs, err := s.Svc.ClaimSteps(r.Context(), pluginOf(r), queryInt(r, "limit", 1))
-	if err != nil {
-		return err
-	}
-	return writeJSON(w, 200, jobs)
-}
-
-func (s *Server) jobContent(w http.ResponseWriter, r *http.Request) error {
-	f, err := s.Svc.OpenStepContent(r.Context(), pluginOf(r), r.PathValue("id"))
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	w.Header().Set("Content-Type", "application/octet-stream")
-	_, err = io.Copy(w, f)
-	return err
-}
-
-func (s *Server) jobText(w http.ResponseWriter, r *http.Request) error {
-	text, err := s.Svc.StepText(r.Context(), pluginOf(r), r.PathValue("id"))
-	if err != nil {
-		return err
-	}
-	return writeJSON(w, 200, map[string]string{"text": text})
-}
 
 func (s *Server) jobVersion(w http.ResponseWriter, r *http.Request) error {
 	s.limitUpload(w, r)
@@ -68,8 +44,9 @@ func (s *Server) jobVersion(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) completeJob(w http.ResponseWriter, r *http.Request) error {
 	var c core.StepChanges
-	if err := readJSON(r, &c); err != nil {
-		return err
+	r.Body = http.MaxBytesReader(w, r.Body, 2*core.MaxTextBytes) // results can carry a whole text
+	if err := json.NewDecoder(r.Body).Decode(&c); err != nil {
+		return &core.Error{Kind: core.ErrInvalid, Msg: "invalid JSON body"}
 	}
 	if err := s.Svc.CompleteStep(r.Context(), pluginOf(r), r.PathValue("id"), c); err != nil {
 		return err
@@ -173,20 +150,6 @@ func (s *Server) jobVariant(w http.ResponseWriter, r *http.Request) error {
 		return uploadError(err)
 	}
 	return writeJSON(w, 201, map[string]string{"sha256": sha.Hex()})
-}
-
-func (s *Server) publishSettings(w http.ResponseWriter, r *http.Request) error {
-	var b struct {
-		Settings []core.SettingDef `json:"settings"`
-	}
-	if err := readJSON(r, &b); err != nil {
-		return err
-	}
-	if err := s.Svc.PublishPluginSettings(r.Context(), pluginOf(r), b.Settings); err != nil {
-		return err
-	}
-	w.WriteHeader(http.StatusNoContent)
-	return nil
 }
 
 func (s *Server) pluginLabels(w http.ResponseWriter, r *http.Request) error {

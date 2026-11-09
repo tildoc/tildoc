@@ -2,8 +2,6 @@ package core
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -46,7 +44,6 @@ const (
 const (
 	stepLease       = 15 * time.Minute
 	stepMaxAttempts = 5
-	pluginMinToken  = 32
 )
 
 // PluginManifest is what a plugin declares about itself.
@@ -58,9 +55,10 @@ type PluginManifest struct {
 	Changes     []string `json:"changes"`     // what its results may touch
 	MIME        []string `json:"mime"`        // prefixes it applies to; empty: everything
 	Concurrency int      `json:"concurrency"` // files at a time (external plugins)
-	URL         string   `json:"url"`         // push: tildoc sends jobs here; empty: the plugin polls
-	Token       string   `json:"token"`       // the plugin's credential; never leaves the server
-	TokenEnv    string   `json:"token_env"`   // or the environment variable holding it
+	URL         string   `json:"url"`         // where the plugin takes jobs
+	URLEnv      string   `json:"url_env"`     // or the environment variable holding it
+	// NeedsText: jobs carry the extracted text of the file.
+	NeedsText bool `json:"needs_text"`
 	// DefaultEnabled: enabled when first seen; an admin decides afterwards.
 	DefaultEnabled bool `json:"default_enabled"`
 	// ProcessVariants: variants other plugins make are work for this one too.
@@ -94,10 +92,7 @@ func (m PluginManifest) validate() error {
 			return fmt.Errorf("plugin %s: unknown change %q", m.Name, c)
 		}
 	}
-	if len(m.Token) < pluginMinToken {
-		return fmt.Errorf("plugin %s: token needs at least %d characters", m.Name, pluginMinToken)
-	}
-	if m.URL != "" && !strings.HasPrefix(m.URL, "http://") && !strings.HasPrefix(m.URL, "https://") {
+	if !strings.HasPrefix(m.URL, "http://") && !strings.HasPrefix(m.URL, "https://") {
 		return fmt.Errorf("plugin %s: url must be http or https", m.Name)
 	}
 	return nil
@@ -145,18 +140,6 @@ func (r *PluginRegistry) List() []PluginManifest {
 	return out
 }
 
-// ByToken finds the external plugin a token belongs to.
-func (r *PluginRegistry) ByToken(token string) (PluginManifest, bool) {
-	got := sha256.Sum256([]byte(token))
-	for _, m := range r.List() {
-		want := sha256.Sum256([]byte(m.Token))
-		if subtle.ConstantTimeCompare(got[:], want[:]) == 1 {
-			return m, true
-		}
-	}
-	return PluginManifest{}, false
-}
-
 // LoadPlugins reads the manifests in dir (only the server administrator can
 // put them there) and records what is installed. A broken manifest stops the
 // start: a scanner that silently isn't there would be worse.
@@ -175,8 +158,8 @@ func (s *Service) LoadPlugins(ctx context.Context, dir string) error {
 			if err := json.Unmarshal(b, &m); err != nil {
 				return fmt.Errorf("%s: %w", f, err)
 			}
-			if m.TokenEnv != "" {
-				m.Token = os.Getenv(m.TokenEnv)
+			if v := os.Getenv(m.URLEnv); m.URLEnv != "" && v != "" {
+				m.URL = v
 			}
 			if err := s.Plugins.Register(m); err != nil {
 				return fmt.Errorf("%s: %w", f, err)
@@ -286,22 +269,22 @@ func pluginPrincipal(m PluginManifest) *Principal {
 	return p
 }
 
-// StepJob is the work handed to an external plugin.
+// StepJob is the package tildoc hands to a plugin. ReplyToken is the only
+// credential the plugin ever gets: for this job, to deliver its results.
 type StepJob struct {
-	ID          string         `json:"id"`
-	Plugin      string         `json:"plugin"`
-	SHA256      string         `json:"sha256"`
-	MIME        string         `json:"mime"`
-	Size        int64          `json:"size"`
-	ContentPath string         `json:"content_path"`
-	TextPath    string         `json:"text_path"`
-	Force       bool           `json:"force"`                // a rerun: do not skip
-	VariantOf   string         `json:"variant_of,omitempty"` // this content is a variant of that file
-	Settings    map[string]any `json:"settings"`
+	ID         string         `json:"id"`
+	Plugin     string         `json:"plugin"`
+	SHA256     string         `json:"sha256"`
+	MIME       string         `json:"mime"`
+	Size       int64          `json:"size"`
+	Force      bool           `json:"force"`      // a rerun: do not skip
+	VariantOf  string         `json:"variant_of"` // this content is a variant of that file
+	Settings   map[string]any `json:"settings"`
+	ReplyToken string         `json:"reply_token"`
 }
 
-// ClaimSteps hands out work: to a polling plugin, or to the worker for
-// pushing. limit 0: as much as the plugin may have at once.
+// ClaimSteps takes the next work for a plugin, for the worker to hand over.
+// limit 0: as much as the plugin may have at once. Each job gets a new token.
 func (s *Service) ClaimSteps(ctx context.Context, plugin string, limit int) ([]StepJob, error) {
 	m, ok := s.Plugins.Get(plugin)
 	if !ok {
@@ -313,8 +296,8 @@ func (s *Service) ClaimSteps(ctx context.Context, plugin string, limit int) ([]S
 		if err := tx.QueryRow(ctx, `SELECT enabled AND installed FROM instance_plugins WHERE plugin=$1`, plugin).Scan(&enabled); err != nil || !enabled {
 			return err
 		}
-		rows, err := tx.Query(ctx, `UPDATE blob_steps SET status='failed', error='no answer from the plugin', lease_until=NULL, updated_at=now()
-			WHERE plugin=$1 AND status='processing' AND lease_until < now() AND attempts >= $2 RETURNING sha256`, plugin, stepMaxAttempts)
+		rows, err := tx.Query(ctx, `UPDATE blob_steps SET status='failed', error='no answer from the plugin', lease_until=NULL, reply_token_hash=NULL, updated_at=now()
+			WHERE plugin=$1 AND attempts >= $2 AND (status='pending' OR (status='processing' AND lease_until < now())) RETURNING sha256`, plugin, stepMaxAttempts)
 		if err != nil {
 			return err
 		}
@@ -368,28 +351,44 @@ func (s *Service) ClaimSteps(ctx context.Context, plugin string, limit int) ([]S
 		if capacity <= 0 {
 			return nil
 		}
-		rows, err = tx.Query(ctx, `WITH picked AS (
-				SELECT id FROM blob_steps WHERE plugin=$1 AND (status='pending' OR (status='processing' AND lease_until < now()))
-				ORDER BY updated_at FOR UPDATE SKIP LOCKED LIMIT $2)
-			UPDATE blob_steps s SET status='processing', attempts=attempts+1, lease_until=$3, updated_at=now()
-			FROM picked, blobs b WHERE s.id = picked.id AND b.sha256 = s.sha256
-			RETURNING s.id::text, encode(s.sha256,'hex'), b.mime, b.size, s.force,
-				coalesce((SELECT encode(x.source_sha256,'hex') FROM blob_derivatives x WHERE x.derived_sha256 = s.sha256 LIMIT 1), '')`, plugin, capacity, s.now().Add(stepLease))
+		rows, err = tx.Query(ctx, `SELECT id FROM blob_steps WHERE plugin=$1 AND (status='pending' OR (status='processing' AND lease_until < now()))
+			ORDER BY updated_at FOR UPDATE SKIP LOCKED LIMIT $2`, plugin, capacity)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			j := StepJob{Plugin: plugin, Settings: settings}
-			if err := rows.Scan(&j.ID, &j.SHA256, &j.MIME, &j.Size, &j.Force, &j.VariantOf); err != nil {
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[[16]byte])
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			j := StepJob{Plugin: plugin, Settings: settings, ReplyToken: randomToken(32)}
+			err := tx.QueryRow(ctx, `UPDATE blob_steps s SET status='processing', attempts=attempts+1, lease_until=$2, reply_token_hash=$3, updated_at=now()
+				FROM blobs b WHERE s.id = $1 AND b.sha256 = s.sha256
+				RETURNING s.id::text, encode(s.sha256,'hex'), b.mime, b.size, s.force,
+					coalesce((SELECT encode(x.source_sha256,'hex') FROM blob_derivatives x WHERE x.derived_sha256 = s.sha256 LIMIT 1), '')`,
+				id, s.now().Add(stepLease), tokenHash(j.ReplyToken)).Scan(&j.ID, &j.SHA256, &j.MIME, &j.Size, &j.Force, &j.VariantOf)
+			if err != nil {
 				return err
 			}
-			j.ContentPath, j.TextPath = "/api/v1/plugin/jobs/"+j.ID+"/content", "/api/v1/plugin/jobs/"+j.ID+"/text"
 			out = append(out, j)
 		}
-		return rows.Err()
+		return nil
 	})
 	return out, err
+}
+
+// AuthorizeStep checks a job's reply token and says which plugin it is for.
+func (s *Service) AuthorizeStep(ctx context.Context, id, token string) (string, error) {
+	if !looksLikeUUID(id) {
+		return "", ErrUnauthorized
+	}
+	var plugin string
+	err := s.DB.QueryRow(ctx, `SELECT plugin FROM blob_steps WHERE id=$1 AND reply_token_hash=$2 AND status='processing' AND lease_until >= now()`,
+		id, tokenHash(token)).Scan(&plugin)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrUnauthorized
+	}
+	return plugin, err
 }
 
 func (s *Service) runningStep(ctx context.Context, q db.Querier, plugin, id string) (blob.SHA256, error) {
@@ -409,28 +408,26 @@ func (s *Service) runningStep(ctx context.Context, q db.Querier, plugin, id stri
 	return sha, nil
 }
 
-// OpenStepContent gives a plugin the file of a job it holds. Plugins read past
-// the readability check: a hold exists so that they can look first.
-func (s *Service) OpenStepContent(ctx context.Context, plugin, id string) (blob.File, error) {
-	sha, err := s.runningStep(ctx, s.DB, plugin, id)
-	if err != nil {
-		return nil, err
-	}
-	return s.Blobs.Open(sha)
-}
+// OpenStepBlob opens what is handed to a plugin. Plugins get content past the
+// readability check: a hold exists so that they can look first.
+func (s *Service) OpenStepBlob(sha blob.SHA256) (blob.File, error) { return s.Blobs.Open(sha) }
 
-// StepText returns the extracted text of a job's content.
-func (s *Service) StepText(ctx context.Context, plugin, id string) (string, error) {
-	sha, err := s.runningStep(ctx, s.DB, plugin, id)
-	if err != nil {
-		return "", err
-	}
+// StepInputText is the extracted text of a job's content, "" if there is none.
+func (s *Service) StepInputText(ctx context.Context, sha blob.SHA256) (string, error) {
 	var text string
-	err = s.DB.QueryRow(ctx, `SELECT content FROM blob_texts WHERE sha256=$1`, sha[:]).Scan(&text)
+	err := s.DB.QueryRow(ctx, `SELECT content FROM blob_texts WHERE sha256=$1`, sha[:]).Scan(&text)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", errf(ErrNotFound, "no text available")
+		return "", nil
 	}
 	return text, err
+}
+
+// ReleaseStep takes a job back that could not be handed over. busy: the
+// plugin was fine but full, which doesn't count as an attempt.
+func (s *Service) ReleaseStep(ctx context.Context, id string, busy bool) error {
+	_, err := s.DB.Exec(ctx, `UPDATE blob_steps SET status='pending', lease_until=NULL, reply_token_hash=NULL,
+		attempts = CASE WHEN $2 THEN greatest(attempts-1, 0) ELSE attempts END, updated_at=now() WHERE id=$1 AND status='processing'`, id, busy)
+	return err
 }
 
 // StepChanges are a plugin's results; core applies them under the normal rules.
@@ -535,7 +532,7 @@ func (s *Service) CompleteStep(ctx context.Context, plugin, id string, c StepCha
 		access = "blocked"
 	}
 	return s.tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE blob_steps SET status=$2, access=$3, reason=$4, result=$5, error='', force=false, lease_until=NULL, updated_at=now() WHERE id=$1`,
+		if _, err := tx.Exec(ctx, `UPDATE blob_steps SET status=$2, access=$3, reason=$4, result=$5, error='', force=false, lease_until=NULL, reply_token_hash=NULL, updated_at=now() WHERE id=$1`,
 			id, c.Status, access, c.Reason, result); err != nil {
 			return err
 		}
@@ -560,7 +557,7 @@ func (s *Service) FailStep(ctx context.Context, plugin, id, msg string, retry bo
 		status = StatusPending
 	}
 	return s.tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE blob_steps SET status=$2, error=$3, lease_until=NULL, updated_at=now() WHERE id=$1`, id, status, msg); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE blob_steps SET status=$2, error=$3, lease_until=NULL, reply_token_hash=NULL, updated_at=now() WHERE id=$1`, id, status, msg); err != nil {
 			return err
 		}
 		return s.advanceTx(ctx, tx, sha)
@@ -745,8 +742,8 @@ type SettingDef struct {
 	Default any      `json:"default"`
 }
 
-// PublishPluginSettings records what a plugin offers; what can be chosen can
-// depend on how the plugin was built.
+// PublishPluginSettings records what a plugin offers (the worker asks it);
+// what can be chosen can depend on how the plugin was built.
 func (s *Service) PublishPluginSettings(ctx context.Context, plugin string, defs []SettingDef) error {
 	for _, d := range defs {
 		if !stepKindRe.MatchString(d.Key) || !slices.Contains([]string{"select", "multiselect", "bool"}, d.Type) {
@@ -848,7 +845,6 @@ type PluginInfo struct {
 	Version         string                       `json:"version"`
 	Access          string                       `json:"access"`
 	Changes         []string                     `json:"changes"`
-	Mode            string                       `json:"mode"` // poll | push
 	Labels          map[string]map[string]string `json:"labels"`
 	SettingDefs     []SettingDef                 `json:"setting_defs"`
 	Settings        map[string]any               `json:"settings"`
@@ -864,10 +860,7 @@ func (s *Service) ListPlugins(ctx context.Context, p *Principal) ([]PluginInfo, 
 	}
 	out := []PluginInfo{}
 	for _, m := range s.Plugins.List() {
-		i := PluginInfo{Name: m.Name, Version: m.Version, Access: m.Access, Changes: m.Changes, Mode: "poll", Labels: m.Labels}
-		if m.URL != "" {
-			i.Mode = "push"
-		}
+		i := PluginInfo{Name: m.Name, Version: m.Version, Access: m.Access, Changes: m.Changes, Labels: m.Labels}
 		if err := s.DB.QueryRow(ctx, `SELECT enabled, priority, spaces_may_opt_out, setting_defs FROM instance_plugins WHERE plugin=$1`, m.Name).
 			Scan(&i.Enabled, &i.Priority, &i.SpacesMayOptOut, &i.SettingDefs); err != nil {
 			return nil, err

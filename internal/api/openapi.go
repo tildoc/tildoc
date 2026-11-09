@@ -125,7 +125,7 @@ func generateOpenAPI() ([]byte, error) {
 				"bearer": map[string]any{"type": "http", "scheme": "bearer",
 					"description": "A session token or an API key (tildoc_...)."},
 				"pluginToken": map[string]any{"type": "http", "scheme": "bearer",
-					"description": "The token from the plugin's manifest on the server."},
+					"description": "The reply token that came with the job."},
 				"cookieSession": map[string]any{"type": "apiKey", "in": "cookie", "name": SessionCookie,
 					"description": "The session cookie. Unsafe methods also need the header " + CSRFHeader + "."},
 			},

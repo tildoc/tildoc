@@ -126,17 +126,41 @@ func TestWorkerRunLoop(t *testing.T) {
 	t.Fatal("worker loop did not process the job")
 }
 
-func TestPushPlugin(t *testing.T) {
+func TestHandOverToPlugin(t *testing.T) {
 	f := newFx(t)
 	got := make(chan core.StepJob, 1)
+	var file, text string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var j core.StepJob
-		if r.Header.Get("Authorization") == "Bearer a-plugin-token-of-sufficient-length-1234" && json.NewDecoder(r.Body).Decode(&j) == nil {
-			got <- j
+		if r.URL.Path == "/settings" {
+			_, _ = w.Write([]byte(`{"settings":[{"key":"k","type":"bool","default":true}]}`))
+			return
 		}
+		mr, err := r.MultipartReader()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		var j core.StepJob
+		for {
+			p, err := mr.NextPart()
+			if err != nil {
+				break
+			}
+			b, _ := io.ReadAll(p)
+			switch p.FormName() {
+			case "job":
+				_ = json.Unmarshal(b, &j)
+			case "file":
+				file = string(b)
+			case "text":
+				text = string(b)
+			}
+		}
+		w.WriteHeader(http.StatusAccepted)
+		got <- j
 	}))
 	t.Cleanup(ts.Close)
-	if err := f.env.Svc.Plugins.Register(core.PluginManifest{Name: "push", Priority: 10, Access: core.AccessOpen, Token: "a-plugin-token-of-sufficient-length-1234", URL: ts.URL}); err != nil {
+	if err := f.env.Svc.Plugins.Register(core.PluginManifest{Name: "push", Priority: 10, Access: core.AccessOpen, URL: ts.URL, NeedsText: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.env.Svc.SyncPlugins(f.ctx); err != nil {
@@ -145,16 +169,28 @@ func TestPushPlugin(t *testing.T) {
 	if _, err := f.env.Pool.Exec(f.ctx, `UPDATE instance_plugins SET enabled=true WHERE plugin='push'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.env.Svc.PutFile(f.ctx, f.p, f.sp.ID, []string{"p.txt"}, strings.NewReader("pushed"), core.PutOptions{}); err != nil {
+	r, err := f.env.Svc.PutFile(f.ctx, f.p, f.sp.ID, []string{"p.txt"}, strings.NewReader("pushed"), core.PutOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.env.Svc.StoreText(f.ctx, r.File.SHA256, "x", "the text"); err != nil {
 		t.Fatal(err)
 	}
 	f.w.PushOnce(f.ctx)
 	select {
 	case j := <-got:
-		if j.Plugin != "push" || j.ContentPath == "" {
-			t.Fatalf("job %+v", j)
+		if j.Plugin != "push" || j.ReplyToken == "" || file != "pushed" || text != "the text" {
+			t.Fatalf("job %+v file %q text %q", j, file, text)
+		}
+		if p, err := f.env.Svc.AuthorizeStep(f.ctx, j.ID, j.ReplyToken); err != nil || p != "push" {
+			t.Fatalf("%q %v", p, err)
 		}
 	default:
-		t.Fatal("no job pushed")
+		t.Fatal("no job handed over")
+	}
+	var defs string
+	f.env.Pool.QueryRow(f.ctx, `SELECT setting_defs::text FROM instance_plugins WHERE plugin='push'`).Scan(&defs)
+	if !strings.Contains(defs, `"k"`) {
+		t.Fatalf("settings %s", defs)
 	}
 }

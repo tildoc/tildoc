@@ -244,7 +244,6 @@ git submodule update --init   # tildoc-text and tildoc-ocr
 cp deploy/.env.example deploy/.env
 # edit deploy/.env: set TILDOC_MASTER_KEY and POSTGRES_PASSWORD, e.g.
 openssl rand -base64 32
-openssl rand -hex 32          # twice: TILDOC_TEXT_TOKEN and TILDOC_OCR_TOKEN
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 ```
 
@@ -283,7 +282,6 @@ All settings are `TILDOC_*` environment variables (template: `deploy/.env.exampl
 | `TILDOC_TRASH_RETENTION` | `30d` | trash purge delay |
 | `TILDOC_MAX_UPLOAD_BYTES` | 50 GiB | per-file limit |
 | `TILDOC_PLUGIN_DIR` | – | directories with plugin manifests (separated by `:`), see [docs/plugins.md](docs/plugins.md) |
-| `TILDOC_TEXT_TOKEN`, `TILDOC_OCR_TOKEN` | – (compose: required) | tokens of the shipped text extraction and OCR plugins |
 | `TILDOC_OCR_LANGS` | `eng,deu` | compose: languages built into the OCR image |
 | `TILDOC_WORKER_CONCURRENCY` | `2` | parallel processing jobs |
 | `TILDOC_COOKIE_SECURE` | `true` | set `false` only for plain-HTTP development |

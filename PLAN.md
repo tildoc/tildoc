@@ -1709,6 +1709,16 @@ No fixed order after OCR is needed: a new variant is new content and gets its ow
 - [x] 38.4 Compose, pipeline, docs, tests (original and variant are each extracted once)
 - [x] 38.5 Hardening: plugin network without internet, nginx blocks `/api/v1/plugin/`, no capabilities, read-only root, memory and process limits
 
+### Phase 39 — tildoc hands work to plugins
+
+**Goal:** plugins hold no standing credential and cannot fetch anything. The worker sends each job as one package; the plugin answers with a token valid for that job only.
+
+- [x] 39.1 Worker hands over job, optional text and file by multipart; 503 means busy and is retried; settings are fetched from the plugin
+- [x] 39.2 Reply token per job, stored hashed, ends with the job
+- [x] 39.3 Claim, content, text and settings routes removed; manifests have no token
+- [x] 39.4 Both plugin programs are small HTTP servers
+- [x] 39.5 One internal network per plugin; compose without plugin secrets
+
 ## Open Topics
 
 Collected 2026-11-08; each becomes a phase or step when picked up.

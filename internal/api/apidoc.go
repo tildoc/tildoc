@@ -70,7 +70,7 @@ func (d routeDoc) description() string {
 	case d.Auth == authDropKey:
 		parts = append(parts, "Only a Drop-In API key is accepted.")
 	case d.Auth == authPlugin:
-		parts = append(parts, "Authenticated by the plugin's own token.")
+		parts = append(parts, "Authenticated by the reply token of this job.")
 	case d.Auth == authShare:
 		parts = append(parts, "Authenticated by the cookie set by POST /api/v1/public/open for this link.")
 	}
@@ -195,12 +195,8 @@ var apiDocs = map[string]routeDoc{
 	"PUT /api/v1/spaces/{id}/plugins/{plugin}":     {Summary: "Opt a space out of a plugin, where the server allows it.", Tag: tagPlugins, Body: typ[spacePluginBody](), Errs: []int{403, 404}},
 	"GET /api/v1/documents/{id}/steps":             {Summary: "List what plugins did with a document's current content.", Tag: tagPlugins, Resp: typ[[]core.StepInfo](), Errs: []int{404}},
 	"POST /api/v1/documents/{id}/release":          {Summary: "Release a file a plugin holds.", Tag: tagPlugins, Note: "Needs manage on the space. Blocked files stay blocked.", Errs: []int{400, 403, 404}},
-	"POST /api/v1/plugin/jobs/claim":               {Summary: "Take the next jobs (polling).", Tag: tagPlugins, Auth: authPlugin, Query: []param{{Name: "limit", Desc: "Jobs to take; default 1."}}, Resp: typ[[]core.StepJob]()},
-	"GET /api/v1/plugin/jobs/{id}/content":         {Summary: "Read the file of a job.", Tag: tagPlugins, Auth: authPlugin, Content: contentStream, Errs: []int{404}},
-	"GET /api/v1/plugin/jobs/{id}/text":            {Summary: "Read the extracted text of a job.", Tag: tagPlugins, Auth: authPlugin, Resp: typ[jobTextResponse](), Errs: []int{404}},
 	"PUT /api/v1/plugin/jobs/{id}/version":         {Summary: "Store the plugin's output as a new document version.", Tag: tagPlugins, Auth: authPlugin, RawBody: "application/octet-stream", Note: "The plugin must declare version.", Errs: []int{403, 404, 413}},
 	"PUT /api/v1/plugin/jobs/{id}/variants/{kind}": {Summary: "Store a file derived from the job's content.", Tag: tagPlugins, Auth: authPlugin, RawBody: "application/octet-stream", Query: []param{{Name: "input", Desc: "Hash of what it was made from; default the content."}, {Name: "engine", Desc: "The program that made it."}, {Name: "description", Desc: "A label of the plugin."}, {Name: "provides_text", Desc: "1: the search text comes from this file."}, {Name: "meta", Desc: "A JSON object."}}, Resp: typ[variantStored](), Status: 201, Note: "The plugin must declare variant.", Errs: []int{400, 403, 404, 413}},
-	"PUT /api/v1/plugin/settings":                  {Summary: "Declare the settings this plugin offers.", Tag: tagPlugins, Auth: authPlugin, Body: typ[pluginSettingsBody]()},
 	"GET /api/v1/plugins/labels":                   {Summary: "Display names of the enabled plugins.", Tag: tagPlugins, Resp: typ[map[string]map[string]map[string]string]()},
 	"POST /api/v1/plugin/jobs/{id}/complete":       {Summary: "Finish a job with its results.", Tag: tagPlugins, Auth: authPlugin, Body: typ[stepChangesBody](), Note: "Only what the plugin declared is accepted.", Errs: []int{400, 403, 404}},
 	"POST /api/v1/plugin/jobs/{id}/fail":           {Summary: "Report that a job could not be finished.", Tag: tagPlugins, Auth: authPlugin, Body: typ[jobFailBody](), Errs: []int{404}},
@@ -542,10 +538,6 @@ type spacePluginBody struct {
 	OptedOut bool `json:"opted_out" doc:"required"`
 }
 
-type jobTextResponse struct {
-	Text string `json:"text"`
-}
-
 type jobFailBody struct {
 	Error string `json:"error"`
 	Retry bool   `json:"retry"`
@@ -558,17 +550,6 @@ type stepTagsBody struct {
 
 type variantStored struct {
 	SHA256 string `json:"sha256"`
-}
-
-type settingDefBody struct {
-	Key     string   `json:"key"`
-	Type    string   `json:"type"`
-	Options []string `json:"options"`
-	Default any      `json:"default"`
-}
-
-type pluginSettingsBody struct {
-	Settings []settingDefBody `json:"settings" doc:"required"`
 }
 
 type stepFactBody struct {

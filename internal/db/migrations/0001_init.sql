@@ -523,6 +523,7 @@ CREATE TABLE blob_steps (
     error       text NOT NULL DEFAULT '',
     attempts    integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     force       boolean NOT NULL DEFAULT false, -- a rerun: the plugin must not skip it
+    reply_token_hash bytea, -- only while the job is out: its one credential
     lease_until timestamptz,
     updated_at  timestamptz NOT NULL DEFAULT now(),
     UNIQUE (sha256, plugin)
