@@ -25,6 +25,11 @@ RUN V=$(git --git-dir=/vcs describe --tags --long --always 2>/dev/null || echo d
  && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X github.com/tildoc/tildoc/internal/version.Version=$V" -o /out/tildoc ./cmd/tildoc \
  && rm -rf /vcs
 
+# The manifests of the shipped plugins: their code stays in its own images.
+FROM debian:trixie-slim AS plugin-manifests
+COPY plugins/ /src/
+RUN mkdir -p /out && for f in /src/*/manifests/*.json; do if [ -e "$f" ]; then cp "$f" /out/; fi; done
+
 FROM debian:trixie-slim AS base
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates tzdata \
@@ -32,6 +37,7 @@ RUN apt-get update \
  && useradd --system --uid 10001 --user-group --home-dir /data --no-create-home tildoc \
  && mkdir -p /data /backups && chown tildoc:tildoc /data /backups && chmod 700 /backups
 COPY --from=build /out/tildoc /usr/local/bin/tildoc
+COPY --from=plugin-manifests /out/ /etc/tildoc/plugins-shipped/
 ENV TILDOC_DATA_DIR=/data TILDOC_BACKUP_DIR=/backups
 VOLUME /data /backups
 ENTRYPOINT ["tildoc"]
@@ -45,7 +51,10 @@ RUN apk add --no-cache openssl
 COPY deploy/nginx/tildoc.conf.template /etc/nginx/templates/default.conf.template
 COPY deploy/nginx/10-tildoc-cert.sh /docker-entrypoint.d/10-tildoc-cert.sh
 COPY --from=web /web/build /usr/share/nginx/html
-RUN chmod +x /docker-entrypoint.d/10-tildoc-cert.sh && rm -f /etc/nginx/conf.d/default.conf
+RUN chmod +x /docker-entrypoint.d/10-tildoc-cert.sh && rm -f /etc/nginx/conf.d/default.conf \
+ && sed -i '/^user /d' /etc/nginx/nginx.conf \
+ && mkdir -p /etc/nginx/certs && chown nginx:nginx /etc/nginx/certs
+USER nginx
 EXPOSE 443 9443
 
 FROM base AS server

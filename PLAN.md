@@ -1727,12 +1727,107 @@ No fixed order after OCR is needed: a new variant is new content and gets its ow
 - [x] 40.4 Clearing S3 tags, office origin with default port, malformed password hashes, non-UUID ids, inherited column names
 - [x] 40.5 Setup: a second click is told at once instead of queueing; the form can't be sent twice; finished setup leads to the login. A plugin without settings no longer logs errors
 
+### Phase 41 — Published images
+
+- [x] 41.1 A published release builds all five images and pushes them to `ghcr.io/tildoc/` with its tag and `latest`, only if every image built
+- [x] 41.2 Compose runs the published images; `--build` builds from the checkout (`TILDOC_VERSION` picks the release)
+- [x] 41.3 The plugin manifests are part of the server and worker images, so running published images needs no submodules
+
+### Phase 42 — Container and database isolation
+
+**Goal:** a compromised office server cannot reach PostgreSQL; server, worker and nginx run as restricted as the plugins; the runtime database role cannot change the schema or the audit trail; npm dependencies are checked daily.
+
+```mermaid
+flowchart LR
+  net((internet)) --> nginx
+  net --> server
+  subgraph database [database, internal]
+    postgres
+  end
+  subgraph office [office, internal]
+    collabora
+    onlyoffice
+  end
+  nginx --> server
+  nginx --> office
+  office -->|WOPI| server
+  server --> postgres
+  worker --> postgres
+  migrate -.->|once, owner role| postgres
+  server --> text
+  worker --> text
+  server --> ocr
+  worker --> ocr
+```
+
+**Steps**
+
+- [x] 42.1 Networks: `database` (internal: postgres, migrate, server, worker), `office` (internal: nginx, server, collabora, onlyoffice), `default` only for nginx and server (published ports, Google login). The worker gets no internet. Plugin networks stay.
+- [x] 42.2 server, worker: `read_only`, tmpfs `/tmp`, `cap_drop: [ALL]`, `no-new-privileges`, memory and pids limits (`TILDOC_*_MEMORY` to override). The plugin hand-over temp file moves to the data volume so a large file doesn't count as memory.
+- [x] 42.3 nginx: runs as non-root so it needs no capabilities at all; same restrictions; tmpfs for `conf.d`, cache and `/run`; certs volume owned by the nginx user.
+- [x] 42.4 Database roles: one-shot compose service `migrate` with the owner credentials (`TILDOC_MIGRATE_DATABASE_URL`). It creates `tildoc_app` (no superuser, no create rights, password `TILDOC_DB_APP_PASSWORD`) and applies `internal/db/grants.sql` after every run: read/write on tables, only SELECT and INSERT on `audit_events`, only SELECT on `schema_migrations`. server and worker get only the `tildoc_app` URL.
+- [x] 42.5 `serve` and `worker` no longer migrate; they refuse to start with a clear message if the schema is behind. Dev scripts and test scripts run `migrate` first.
+- [x] 42.6 Passwords in `.env`: documented as `openssl rand -hex 32` (base64 can contain `/` and `+`, which break the database URL). README, `.env.example`, site.
+- [x] 42.7 Tests: the whole Go suite connects as `tildoc_app`; a new test proves UPDATE, DELETE, TRUNCATE on `audit_events`, `DISABLE TRIGGER` and `DROP` are refused; the compose test checks that the office network cannot reach postgres and server has no owner password.
+- [x] 42.8 Daily `vulncheck-npm` job next to the two Go jobs: `npm audit --omit=dev` at any severity, the full tree from `moderate` up.
+
+**Breaks:** existing stacks need the new `TILDOC_DB_APP_PASSWORD` and new certs volume ownership; simplest is `down -v` (deletes data).
+
+**Decided:** migrations run as `POSTGRES_USER`; the limits start as listed and get adjusted if they cause trouble.
+
+**Not tested here:** the real Collabora and ONLYOFFICE on the internal network; the owner tests these.
+
 ## Open Topics
 
 Collected 2026-11-08; each becomes a phase or step when picked up.
 
 **Planned, not started**
 
+- [ ] **PDF information panel in the viewer:** small panel in `PdfView`, no
+  backend or schema change, labels through `tx()`. From `pdfjs-dist`:
+  `getMetadata()` (PDF version, title, author, creator program, producer,
+  created and modified dates, linearized, forms, XFA, signatures present,
+  encryption filter), `getPermissions()` (printing, copying, modifying), page
+  count and size. Values come from the untrusted file: plain text only, links
+  never clickable. "Signatures present" is no validity check; permission flags
+  are the author's requests, not protection. Only available while the PDF is
+  open; to search or filter by it, a plugin declaring `facts` (e.g. `pdfinfo`;
+  Poppler is GPL, fine in a separate container).
+- [ ] **Signature verification, a separate phase on its own** (not part of the
+  PDF information panel): show for each signature whether it is valid and whether
+  its signer is trusted. Separate states, never one green tick: changed after
+  signing, valid but signer unknown, trusted, could not be checked.
+  - Two containers, because one that parses untrusted PDFs and has internet could
+    send documents out. *Verifier:* a plugin without internet, results as `facts`.
+    *Trust fetcher:* internet, never sees a document, publishes lists to the
+    verifier through a read-only volume, and verifies the EU list's signature
+    against pinned keys first.
+  - Revocation: proofs embedded in long-term signatures work offline; CRLs fetched
+    ahead for listed CAs; OCSP optional (it tells the CA who is checking), only to
+    addresses from a trusted CA certificate, never a URL from the PDF.
+  - Roots: EU Trusted Lists shipped or fetched (the Adobe list is licensed);
+    imported roots as a plugin setting or volume, administrator only, audited.
+  - Needs from tildoc: a way for a plugin to report "my data changed, run me
+    again" (a data version), since verdicts go stale; the UI shows when a signature
+    was last checked. Without the fetcher the verifier still works and shows "could
+    not be checked". Licence of the PDF signature library to check.
+- [ ] **Idea: signature server (signing PDFs):** sign a document from tildoc, the
+  result is a new Version. To settle in the design: where the private key lives
+  (separate container or HSM via PKCS#11, never in the server process or database);
+  whose key (per user, team or instance) and which permission may use it, audited;
+  which eIDAS level (simple or advanced is possible ourselves, qualified needs a
+  qualified trust service provider); trusted timestamps (RFC 3161); signing is a
+  user's explicit action, while plugins run automatically per blob, so this does
+  not fit the plugin model as it is.
+- [ ] **Idea: passwords of password-protected originals** (insurances, for
+  example, protect their PDFs): store the password as metadata of the file, so
+  the viewer can open it, and text extraction, OCR and an image-split variant
+  become possible at all. To settle in the design: encrypted at rest with the
+  master key, never searchable, and how exports and backups treat it; who may
+  read or set it; attached to Document or Version rather than Blob (blobs are
+  shared across spaces); how it reaches a plugin for one job, since plugins hold
+  no credential today; plain variants expose the content to anyone with `view`;
+  detecting protected files and asking for the password in an overlay.
 - [ ] **Reducing damage after a leak** (later): intrusion detection, irregular
   behaviour of keys and accounts. Permissions describe what someone may do; they
   are not the protection against a leaked key.

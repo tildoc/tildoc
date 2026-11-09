@@ -19,7 +19,8 @@ fail() { printf '\033[1;31mFAIL: %s\033[0m\n' "$*"; "${DC[@]}" logs --tail 40 se
 
 cat >"$ENVF" <<ENV
 TILDOC_MASTER_KEY=$(head -c 32 /dev/urandom | base64)
-POSTGRES_PASSWORD=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
+POSTGRES_PASSWORD=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+TILDOC_DB_APP_PASSWORD=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
 TILDOC_SERVER_NAME=localhost
 TILDOC_PUBLIC_URL=https://localhost:$HTTPS
 TILDOC_S3_PUBLIC_URL=https://localhost:$S3P
@@ -35,6 +36,23 @@ B="https://localhost:$HTTPS"
 # nginx has no healthcheck; it listens only after generating its certificate
 for i in $(seq 1 60); do curl -skf "$B/api/v1/health" 2>/dev/null | grep -q ok && break; sleep 0.5; done
 curl -skf "$B/api/v1/health" | grep -q ok || fail "health via nginx"
+
+step "isolation: networks, capabilities, read-only root, database roles"
+NGINX=$("${DC[@]}" ps -q nginx)
+IMAGE=$(docker inspect -f '{{.Config.Image}}' "$NGINX")
+net() { docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}' "$NGINX" "$("${DC[@]}" ps -q server)" | grep -m1 "_$1\$"; }
+reach() { docker run --rm --network "$(net "$1")" --entrypoint nc "$IMAGE" -z -w 3 postgres 5432; }
+reach database 2>/dev/null || fail "postgres not reachable from its own network"
+reach office 2>/dev/null && fail "postgres reachable from the office network"
+for s in server worker nginx; do
+  "${DC[@]}" exec -T "$s" grep -q 'CapEff:.*0000000000000000' /proc/1/status || fail "$s has capabilities"
+  "${DC[@]}" exec -T "$s" sh -c 'touch /etc/x' 2>/dev/null && fail "$s root is writable"
+done
+OWNER=$(grep '^POSTGRES_PASSWORD=' "$ENVF" | cut -d= -f2-)
+"${DC[@]}" exec -T server env | grep -qF "$OWNER" && fail "server holds the owner password"
+APP=$(grep '^TILDOC_DB_APP_PASSWORD=' "$ENVF" | cut -d= -f2-)
+"${DC[@]}" exec -T -e PGPASSWORD="$APP" postgres psql -h 127.0.0.1 -U tildoc_app -d tildoc -c \
+  'ALTER TABLE audit_events DISABLE TRIGGER audit_events_immutable' 2>/dev/null && fail "runtime role changed a trigger"
 
 step "UI via nginx (SPA fallback + CSP)"
 curl -skf "$B/f/whatever" | grep -q 'content-security-policy' || fail "SPA fallback/CSP"

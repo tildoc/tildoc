@@ -37,7 +37,9 @@ docker run -d --rm --name "$PG" -p 127.0.0.1:$PGPORT:5432 -e POSTGRES_PASSWORD=e
 for i in $(seq 1 60); do docker exec "$PG" pg_isready -U postgres -d tildoc >/dev/null 2>&1 && break; sleep 0.5; done
 sleep 1
 
-export TILDOC_DATABASE_URL="postgres://postgres:e2e@127.0.0.1:$PGPORT/tildoc?sslmode=disable"
+export TILDOC_MIGRATE_DATABASE_URL="postgres://postgres:e2e@127.0.0.1:$PGPORT/tildoc?sslmode=disable"
+export TILDOC_DB_APP_PASSWORD=e2e-app
+export TILDOC_DATABASE_URL="postgres://tildoc_app:e2e-app@127.0.0.1:$PGPORT/tildoc?sslmode=disable"
 export TILDOC_MASTER_KEY="$(head -c 32 /dev/urandom | base64)"
 export TILDOC_DATA_DIR="$WORK/data"
 export TILDOC_HTTP_ADDR=$HTTP TILDOC_S3_ADDR=$S3 TILDOC_SFTP_ADDR=$SFTP
@@ -49,6 +51,7 @@ printf '{"name":"e2e-hold","priority":10,"access":"hold","changes":["access"],"c
 ' >"$WORK/plugins/e2e.json"
 
 step "start tildoc"
+"$WORK/tildoc" migrate || fail "migrate"
 echo "$PASS" | "$WORK/tildoc" user create -username alice -admin >/dev/null
 "$WORK/tildoc" all >"$WORK/server.log" 2>&1 &
 PID=$!

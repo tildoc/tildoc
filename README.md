@@ -240,12 +240,21 @@ flowchart LR
 ## Quick start (Docker Compose)
 
 ```
-git submodule update --init   # tildoc-text and tildoc-ocr
 cp deploy/.env.example deploy/.env
-# edit deploy/.env: set TILDOC_MASTER_KEY and POSTGRES_PASSWORD, e.g.
-openssl rand -base64 32
+# edit deploy/.env: set TILDOC_MASTER_KEY (openssl rand -base64 32) and
+# POSTGRES_PASSWORD and TILDOC_DB_APP_PASSWORD (hex, they go into URLs)
+openssl rand -hex 32
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d
+```
+
+This runs the images published with each release (`TILDOC_VERSION` in `deploy/.env` picks one, default `latest`). To build from this checkout instead, fetch the plugins and add `--build`:
+
+```
+git submodule update --init
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 ```
+
+The OCR languages are fixed when the image is built; `TILDOC_OCR_LANGS` only applies with `--build`.
 
 Open `https://localhost:8443` and create the administrator account. The setup
 form works only while no account exists, so do this right after the first start.
@@ -273,7 +282,9 @@ All settings are `TILDOC_*` environment variables (template: `deploy/.env.exampl
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
-| `TILDOC_DATABASE_URL` | required | PostgreSQL URL |
+| `TILDOC_DATABASE_URL` | required | PostgreSQL URL of the runtime role (`tildoc_app`) |
+| `TILDOC_MIGRATE_DATABASE_URL` | `TILDOC_DATABASE_URL` | Owner's URL, read only by `tildoc migrate` |
+| `TILDOC_DB_APP_PASSWORD` | none | Password `tildoc migrate` sets on `tildoc_app`; without it the role is left alone |
 | `TILDOC_MASTER_KEY` | required | 32 bytes base64; encrypts access-key secrets. **Back it up.** |
 | `TILDOC_DATA_DIR` | `./data` | Blob store + SSH host key |
 | `TILDOC_HTTP_ADDR` / `_S3_ADDR` / `_SFTP_ADDR` | `:8080` / `:9000` / `:2222` | listeners (`SFTP_ADDR=off` disables SFTP) |

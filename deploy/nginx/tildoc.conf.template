@@ -98,6 +98,8 @@ server {
 
     access_log /var/log/nginx/access.log office;
     client_max_body_size 0;
+    proxy_request_buffering off;
+    proxy_buffering off;
     add_header Strict-Transport-Security "max-age=31536000" always;
 
     resolver 127.0.0.11 valid=30s;

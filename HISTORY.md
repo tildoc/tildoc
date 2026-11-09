@@ -354,3 +354,17 @@ lock exclusively, so no grace period is needed and `blobs.last_used_at` is
 gone. Purging deletes the content of the purged documents immediately unless
 another document still uses it; if an export holds the lock, a GC job
 follows shortly.
+
+## Phase 42: database roles and container isolation
+
+Before: server and worker connected as the database owner, a superuser. Anyone
+controlling their SQL could disable the append-only trigger on `audit_events`
+and rewrite it, change the schema, or read files through the superuser's
+functions. Collabora and ONLYOFFICE, which parse untrusted files, shared a
+network with PostgreSQL.
+
+Now: a one-shot `migrate` service holds the owner's password. server and worker
+run as `tildoc_app`, which can only insert into and read `audit_events` and owns
+nothing (`internal/db/grants.sql`). PostgreSQL has a network only migrate, server
+and worker can reach, office servers have their own. server, worker and nginx
+run without capabilities on a read-only root.

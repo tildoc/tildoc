@@ -54,6 +54,8 @@ type Env struct {
 	Svc     *core.Service
 	DataDir string
 	DBURL   string
+	// OwnerURL connects as the database owner, for tests that change the schema.
+	OwnerURL string
 }
 
 // New creates an isolated environment for one test. Skips the test if no
@@ -85,7 +87,8 @@ func New(t testing.TB) *Env {
 	if cerr != nil {
 		t.Fatal(cerr)
 	}
-	dbURL := withDB(adminURL, name)
+	ownerURL := withDB(adminURL, name)
+	dbURL := asAppRole(ownerURL) // the tests run with the production role's rights
 	pool, err := db.Open(ctx, dbURL)
 	if err != nil {
 		t.Fatal(err)
@@ -122,9 +125,31 @@ func New(t testing.TB) *Env {
 		log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	}
 	return &Env{
-		Pool: pool, Blobs: blobs, Cfg: cfg, DataDir: dataDir, DBURL: dbURL,
+		Pool: pool, Blobs: blobs, Cfg: cfg, DataDir: dataDir, DBURL: dbURL, OwnerURL: ownerURL,
 		Svc: core.New(pool, blobs, cfg, log),
 	}
+}
+
+// Owner connects as the database owner, for tests that change the schema.
+func (e *Env) Owner(t testing.TB) *pgxpool.Pool {
+	t.Helper()
+	pool, err := db.Open(context.Background(), e.OwnerURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+const appPassword = "test-app"
+
+func asAppRole(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		panic(err)
+	}
+	u.User = url.UserPassword("tildoc_app", appPassword)
+	return u.String()
 }
 
 func setup() error {
@@ -176,6 +201,9 @@ func setup() error {
 		return err
 	}
 	err = db.Migrate(ctx, pool)
+	if err == nil {
+		err = db.SetRuntimeRole(ctx, pool, appPassword)
+	}
 	pool.Close()
 	if err != nil {
 		return err

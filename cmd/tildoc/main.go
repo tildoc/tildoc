@@ -73,6 +73,35 @@ func printOpenAPI() int {
 	return 0
 }
 
+// migrate brings the schema up to date as the database owner and sets up the
+// restricted role everything else runs as. It needs no other configuration.
+func migrate() int {
+	fail := func(err error) int {
+		fmt.Fprintln(os.Stderr, "migrate:", err)
+		return 1
+	}
+	url, appPassword, err := config.Migration()
+	if err != nil {
+		return fail(err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		return fail(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool); err != nil {
+		return fail(err)
+	}
+	if appPassword != "" {
+		if err := db.SetRuntimeRole(ctx, pool, appPassword); err != nil {
+			return fail(err)
+		}
+	}
+	return 0
+}
+
 func main() {
 	if len(os.Args) < 2 {
 		usage()
@@ -82,6 +111,9 @@ func main() {
 	}
 	if os.Args[1] == "openapi" {
 		os.Exit(printOpenAPI())
+	}
+	if os.Args[1] == "migrate" {
+		os.Exit(migrate())
 	}
 	cfg, err := config.Load()
 	if err != nil {
@@ -100,12 +132,6 @@ func main() {
 		err = run(ctx, cfg, log, false, true)
 	case "all":
 		err = run(ctx, cfg, log, true, true)
-	case "migrate":
-		var svc *core.Service
-		if svc, err = open(ctx, cfg, log); err == nil {
-			svc.DB.Close()
-			log.Info("migrations applied")
-		}
 	case "user":
 		err = userCmd(ctx, cfg, log, os.Args[2:])
 	case "export":
@@ -130,9 +156,9 @@ func open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*core.Serv
 	if err != nil {
 		return nil, err
 	}
-	if err := db.Migrate(ctx, pool); err != nil {
+	if err := db.CheckSchema(ctx, pool); err != nil {
 		pool.Close()
-		return nil, fmt.Errorf("migrate: %w", err)
+		return nil, err
 	}
 	blobs, err := blob.NewLocal(filepath.Join(cfg.DataDir, "store"))
 	if err != nil {

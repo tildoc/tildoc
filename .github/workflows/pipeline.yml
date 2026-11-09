@@ -96,7 +96,7 @@ jobs:
 
   # one job: the three images share most of their layers
   docker-images:
-    if: github.event_name == 'pull_request' || github.event_name == 'release'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -110,6 +110,49 @@ jobs:
           done
           docker build --tag "tildoc-text:$GITHUB_SHA" plugins/tildoc-text
           docker build --tag "tildoc-ocr:$GITHUB_SHA" plugins/tildoc-ocr
+
+  # separate job: only a release, never pull request code, may publish
+  docker-publish:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the version comes from git describe
+          persist-credentials: false
+          submodules: true
+      - name: Build all images
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          label="org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY"
+          build() { # image, context, extra arguments
+            local name="ghcr.io/$owner/$1"
+            local context="$2"
+            shift 2
+            docker build --label "$label" --tag "$name:$TAG" --tag "$name:latest" "$@" "$context"
+          }
+          for target in server worker nginx; do
+            build "tildoc-$target" . --target "$target"
+          done
+          build tildoc-text plugins/tildoc-text
+          build tildoc-ocr plugins/tildoc-ocr
+      # nothing is published unless every image built
+      - name: Publish
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          for image in tildoc-server tildoc-worker tildoc-nginx tildoc-text tildoc-ocr; do
+            docker push "ghcr.io/$owner/$image:$TAG"
+            docker push "ghcr.io/$owner/$image:latest"
+          done
 
   vulncheck-source:
     if: github.event_name == 'schedule'
@@ -137,3 +180,21 @@ jobs:
       # report per module, including code tildoc never calls
       - run: CGO_ENABLED=0 go build -trimpath -o tildoc-binary ./cmd/tildoc
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -mode=binary tildoc-binary
+
+  vulncheck-npm:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Packages that ship to the browser
+        run: npm audit --omit=dev
+      - name: Build tools
+        run: npm audit --audit-level=moderate

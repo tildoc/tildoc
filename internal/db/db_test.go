@@ -11,7 +11,7 @@ import (
 func TestMigrateIdempotent(t *testing.T) {
 	env := testutil.New(t)
 	ctx := context.Background()
-	if err := db.Migrate(ctx, env.Pool); err != nil {
+	if err := db.Migrate(ctx, env.Owner(t)); err != nil {
 		t.Fatal(err)
 	}
 	var n int

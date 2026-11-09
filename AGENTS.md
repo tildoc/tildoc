@@ -141,6 +141,15 @@ When the user requests a programming task, **do not start coding immediately.**
   version is imported. From the moment of productivation (the owner defines it)
   importing older exports is mandatory: add version upgraders, never break it.
   `TestBackupCoversEveryColumn` fails for any new column until it is handled.
+- **Database roles:** the application runs as `tildoc_app`, never the owner.
+  Only `tildoc migrate` (`TILDOC_MIGRATE_DATABASE_URL`) changes the schema and
+  applies `internal/db/grants.sql`; `serve`/`worker` refuse a schema that is
+  behind. No DDL at runtime. Tests run as `tildoc_app`; `Env.Owner(t)` is for
+  tests that change the schema.
+- **Compose isolation:** PostgreSQL only on `database` (migrate, server, worker);
+  anything parsing files never joins it. server, worker, nginx: read-only root,
+  no capabilities; large temp files go to the data volume, not `/tmp` (tmpfs
+  counts as memory).
 - **Audit:** security-relevant changes write `s.audit(...)` in the transaction
   that makes them. `audit_events` is append-only.
 - **Encryption:** instance-level only (`masterKeyVersion` prefix on secrets); no

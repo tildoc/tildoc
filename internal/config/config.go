@@ -139,6 +139,17 @@ func Load() (*Config, error) {
 	return c, errors.Join(errs...)
 }
 
+// Migration returns what `tildoc migrate` needs: the database owner's URL and
+// the password for the restricted runtime role (empty: leave the role alone).
+// Nothing else in the application reads the owner's credentials.
+func Migration() (databaseURL, appPassword string, err error) {
+	databaseURL = env("TILDOC_MIGRATE_DATABASE_URL", env("TILDOC_DATABASE_URL", ""))
+	if databaseURL == "" {
+		return "", "", errors.New("TILDOC_MIGRATE_DATABASE_URL is required")
+	}
+	return databaseURL, env("TILDOC_DB_APP_PASSWORD", ""), nil
+}
+
 // checkOffice validates the office settings. Collabora renders untrusted
 // documents, so it must never share an origin with tildoc.
 func (c *Config) checkOffice() (errs []error) {

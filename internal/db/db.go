@@ -22,6 +22,9 @@ import (
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
 
+//go:embed grants.sql
+var grantsSQL string
+
 // Querier is satisfied by *pgxpool.Pool and pgx.Tx.
 type Querier interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
@@ -106,6 +109,47 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	return nil
 }
 
+// SetRuntimeRole creates or updates the restricted role the application runs as.
+func SetRuntimeRole(ctx context.Context, pool *pgxpool.Pool, password string) error {
+	return InTx(ctx, pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, grantsSQL); err != nil {
+			return err
+		}
+		var stmt string // ALTER ROLE takes no parameters
+		if err := tx.QueryRow(ctx, `SELECT format('ALTER ROLE tildoc_app PASSWORD %L', $1::text)`, password).Scan(&stmt); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, stmt)
+		return err
+	})
+}
+
+// CheckSchema reports a database that `tildoc migrate` has not brought up to
+// this binary's schema. The application can't migrate it itself.
+func CheckSchema(ctx context.Context, pool *pgxpool.Pool) error {
+	entries, err := fs.Glob(migrationsFS, "migrations/*.sql")
+	if err != nil {
+		return err
+	}
+	versions := make([]string, len(entries))
+	for i, name := range entries {
+		versions[i] = strings.TrimSuffix(strings.TrimPrefix(name, "migrations/"), ".sql")
+	}
+	var missing int
+	err = pool.QueryRow(ctx, `SELECT count(*) FROM unnest($1::text[]) v
+		WHERE v NOT IN (SELECT version FROM schema_migrations)`, versions).Scan(&missing)
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && pe.Code == "42P01" { // no schema_migrations yet
+		missing = len(versions)
+	} else if err != nil {
+		return err
+	}
+	if missing > 0 {
+		return errors.New("the database schema is behind this version: run `tildoc migrate`")
+	}
+	return nil
+}
+
 // InTx runs fn in a transaction. Deadlocks and serialization failures are
 // retried a few times.
 func InTx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error {
@@ -151,5 +195,6 @@ func MigrationsHash() string {
 		h.Write([]byte(e))
 		h.Write(b)
 	}
+	h.Write([]byte(grantsSQL))
 	return hex.EncodeToString(h.Sum(nil))[:12]
 }

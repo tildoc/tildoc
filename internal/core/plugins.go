@@ -578,7 +578,7 @@ func (s *Service) AddStepVersion(ctx context.Context, plugin, id string, r io.Re
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp("", "tildoc-plugin-*")
+	tmp, err := s.Blobs.TempFile("plugin-*")
 	if err != nil {
 		return err
 	}

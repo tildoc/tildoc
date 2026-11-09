@@ -40,7 +40,7 @@ func TestInTx(t *testing.T) {
 	t.Parallel()
 	env := testutil.New(t)
 	ctx := context.Background()
-	if _, err := env.Pool.Exec(ctx, `CREATE TABLE tx_t(v int)`); err != nil {
+	if _, err := env.Owner(t).Exec(ctx, `CREATE TABLE tx_t(v int); GRANT ALL ON tx_t TO tildoc_app`); err != nil {
 		t.Fatal(err)
 	}
 	count := func() int {
