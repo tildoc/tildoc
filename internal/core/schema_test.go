@@ -9,6 +9,7 @@ import (
 
 // The schema itself must refuse inconsistent data, independent of the Go code.
 func TestSchemaInvariants(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	work := ck(f.svc.CreateSpace(f.ctx, f.alice, "alice-work", "Work", ""))
 	a := f.put(t, f.alice, f.home.ID, "/dir/a.txt", "alpha")
@@ -78,6 +79,7 @@ func TestSchemaInvariants(t *testing.T) {
 // one document per content: the link joins the existing document, whose
 // history absorbs the moved document's versions in chronological order.
 func TestMoveIntoSpaceWithSameContentMerges(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	work := ck(f.svc.CreateSpace(f.ctx, f.alice, "alice-work", "Work", ""))
 	wroot := ck(f.svc.FolderByPath(f.ctx, f.alice, work.ID, nil))

@@ -74,7 +74,7 @@ func New(t testing.TB) *Env {
 		t.Fatal(err)
 	}
 	var cerr error
-	for i := 0; i < 20; i++ {
+	for i := 0; i < 200; i++ { // tests run in parallel, CREATE DATABASE needs the template alone
 		_, cerr = admin.Exec(ctx, fmt.Sprintf(`CREATE DATABASE %s TEMPLATE %s`, name, tplName))
 		if cerr == nil || !strings.Contains(cerr.Error(), "being accessed") {
 			break

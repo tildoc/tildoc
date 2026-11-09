@@ -18,6 +18,7 @@ func tagNamesOf(tags []core.TagRef) []string {
 }
 
 func TestTags(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := session(t, f.svc, "admin", "supersecret")
 	a := f.put(t, f.alice, f.home.ID, "/bescheid.txt", "Steuerbescheid")
@@ -114,6 +115,7 @@ func TestTags(t *testing.T) {
 }
 
 func TestCollections(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	carol := ck(f.svc.CreateUser(f.ctx, session(t, f.svc, "admin", "supersecret"), "carol", "carolpass", "", false))
 	cp := session(t, f.svc, "carol", "carolpass")

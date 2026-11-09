@@ -106,9 +106,12 @@ When the user requests a programming task, **do not start coding immediately.**
   store. Protocol adapters (`api`, `s3`, `dav`, `sftpd`) go through `core`
   (and `vfs` for path-based access). New document types = new case in
   `internal/worker/processor.go`; derived data is keyed by blob SHA-256.
-- **Testing:** `make test` (Postgres via Docker), `make test-docker` (incl. OCR),
+- **Testing:** `make test-changed` runs the suites a change needs (`ARGS=--list`
+  only names them); `make test-full` runs everything. Single suites: `make test`
+  (Postgres via Docker, uses Go's test cache), `make test-docker` (incl. OCR),
   `make e2e` (aws-cli/rclone), `test/e2e/compose.sh` (full stack),
-  `test/ui/run.sh` (Chromium). Run the relevant ones after every larger change.
+  `test/ui/run.sh` (Chromium). New top-level paths need a line in
+  `scripts/test-changed.sh`; unknown paths run everything.
 - **Dev data** lives in `.data/` (gitignored; dot-dir so `go ./...` ignores it).
 - **UI stack:** SvelteKit 3 (config in `web/vite.config.js`, `#lib/` imports
   via package.json `imports`), Svelte 5 runes, plain CSS, no UI libraries.

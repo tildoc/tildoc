@@ -18,6 +18,7 @@ func spaceFor(t *testing.T, f *fixture, p *core.Principal, id string) *core.Spac
 }
 
 func TestSpaceSharing(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := session(t, f.svc, "admin", "supersecret")
 	carol := ck(f.svc.CreateUser(f.ctx, admin, "carol", "carolpass", "", false))

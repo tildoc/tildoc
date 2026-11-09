@@ -27,6 +27,7 @@ func versionByNumber(t *testing.T, d *core.Document, n int) core.VersionInfo {
 // The history graph data: variants per version, restores (stored) and
 // continuations from variants or older versions (derived from hashes).
 func TestHistoryVersionsAndVariants(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	r := f.put(t, f.alice, f.home.ID, "/scan.pdf", "%PDF scan v1")
 	doc := r.File.DocumentID
@@ -83,6 +84,7 @@ func TestHistoryVersionsAndVariants(t *testing.T) {
 // Merging histories renumbers versions; restores keep pointing at the
 // version whose content they restored.
 func TestHistoryMergeKeepsRestores(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	team := ck(f.svc.CreateTeam(f.ctx, f.alice, "T"))
 	ts := ck(f.svc.CreateSpace(f.ctx, f.alice, "team", "", team.ID))
@@ -111,6 +113,7 @@ func TestHistoryMergeKeepsRestores(t *testing.T) {
 // Identical content in several spaces is one blob but one document per
 // space; "places" show the other spaces' places too, only where readable.
 func TestSameContentPlaces(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	team := ck(f.svc.CreateTeam(f.ctx, f.alice, "T"))
 	ts := ck(f.svc.CreateSpace(f.ctx, f.alice, "shared", "", team.ID))

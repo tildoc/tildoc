@@ -17,6 +17,7 @@ func allowSharing(t *testing.T, f *fixture, spaceID string) {
 }
 
 func TestRestrictedViewerCannotGetTheFile(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	doc := f.put(t, f.alice, f.home.ID, "/a.pdf", "%PDF-1.7 secret")
 	ck(f.svc.SetGrant(f.ctx, f.alice, f.home.ID, "bob", "", "restricted_viewer"))
@@ -46,6 +47,7 @@ func TestRestrictedViewerCannotGetTheFile(t *testing.T) {
 }
 
 func TestGrantRowsAddUpAndCannotExceedTheGranter(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := session(t, f.svc, "admin", "supersecret")
 	carol := ck(f.svc.CreateUser(f.ctx, admin, "carol", "carolpass", "", false))
@@ -82,6 +84,7 @@ func TestGrantRowsAddUpAndCannotExceedTheGranter(t *testing.T) {
 }
 
 func TestRolesAreData(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := session(t, f.svc, "admin", "supersecret")
 	_, err := f.svc.CreateRole(f.ctx, f.alice, "Nope", "space", []string{"view"})
@@ -115,6 +118,7 @@ func TestRolesAreData(t *testing.T) {
 }
 
 func TestAdministratorsSeeNoDocumentsAndCannotLockOut(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := session(t, f.svc, "admin", "supersecret")
 	doc := f.put(t, f.alice, f.home.ID, "/a.txt", "private")
@@ -141,6 +145,7 @@ func TestAdministratorsSeeNoDocumentsAndCannotLockOut(t *testing.T) {
 }
 
 func TestTransferSpace(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := session(t, f.svc, "admin", "supersecret")
 	doc := f.put(t, f.alice, f.home.ID, "/a.txt", "content")
@@ -189,6 +194,7 @@ func TestTransferSpace(t *testing.T) {
 }
 
 func TestFileGrant(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	allowSharing(t, f, f.home.ID)
 	doc := f.put(t, f.alice, f.home.ID, "/Geheim/Ordner/a.txt", "text")
@@ -230,6 +236,7 @@ func TestFileGrant(t *testing.T) {
 }
 
 func TestShareLinks(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := session(t, f.svc, "admin", "supersecret")
 	allowSharing(t, f, f.home.ID)
@@ -323,6 +330,7 @@ func TestShareLinks(t *testing.T) {
 }
 
 func TestDropLink(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := session(t, f.svc, "admin", "supersecret")
 	on := true
@@ -366,6 +374,7 @@ func TestDropLink(t *testing.T) {
 }
 
 func TestDropInKey(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.put(t, f.alice, f.home.ID, "/Eingang/a.txt", "already there")
 	inbox := ck(f.svc.FolderByPath(f.ctx, f.alice, f.home.ID, []string{"Eingang"}))
@@ -411,6 +420,7 @@ func TestDropInKey(t *testing.T) {
 }
 
 func TestPendingAccounts(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := session(t, f.svc, "admin", "supersecret")
 	res := ck(f.svc.LoginExternal(f.ctx, "google", "https://accounts.google.com", "sub-1", "Gerd.Muster@example.org", "Gerd Muster"))
@@ -471,6 +481,7 @@ func TestPendingAccounts(t *testing.T) {
 }
 
 func TestAPIKeys(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	doc := f.put(t, f.alice, f.home.ID, "/a.txt", "text")
 	_, _, err := f.svc.CreateAPIKey(f.ctx, f.alice, "x", nil, nil, nil)
@@ -521,6 +532,7 @@ func TestAPIKeys(t *testing.T) {
 }
 
 func TestSpaceSettings(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := session(t, f.svc, "admin", "supersecret")
 	on := true
@@ -591,6 +603,7 @@ func TestSpaceSettings(t *testing.T) {
 }
 
 func TestPurgeVersion(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	doc := f.put(t, f.alice, f.home.ID, "/a.txt", "harmless")
 	id := doc.File.DocumentID
@@ -624,6 +637,7 @@ func TestPurgeVersion(t *testing.T) {
 }
 
 func TestAuditTrail(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := session(t, f.svc, "admin", "supersecret")
 	_, err := f.svc.ListAuditEvents(f.ctx, f.alice, "", 10)
@@ -650,6 +664,7 @@ func TestAuditTrail(t *testing.T) {
 }
 
 func TestIdentityBoundToIssuer(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := session(t, f.svc, "admin", "supersecret")
 	ck(f.svc.LoginExternal(f.ctx, "google", "https://accounts.google.com", "same-sub", "a@example.org", ""))
@@ -668,6 +683,7 @@ func TestIdentityBoundToIssuer(t *testing.T) {
 }
 
 func TestDatabaseRefusesFolderCycle(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.put(t, f.alice, f.home.ID, "/a/b/x.txt", "x")
 	a := ck(f.svc.FolderByPath(f.ctx, f.alice, f.home.ID, []string{"a"}))
@@ -682,6 +698,7 @@ func TestDatabaseRefusesFolderCycle(t *testing.T) {
 }
 
 func TestSharesEndOnCrossSpaceMove(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := session(t, f.svc, "admin", "supersecret")
 	on := true
@@ -701,6 +718,7 @@ func TestSharesEndOnCrossSpaceMove(t *testing.T) {
 }
 
 func TestLinkAndKeyFoldersMustBeFoldersOfTheSpace(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	doc := f.put(t, f.alice, f.home.ID, "/d/a.txt", "x")
 	other := ck(f.svc.FolderByPath(f.ctx, f.bob, f.bhome.ID, nil))
@@ -719,6 +737,7 @@ func TestLinkAndKeyFoldersMustBeFoldersOfTheSpace(t *testing.T) {
 // Every column of a table that belongs in a server backup must be exported:
 // a new column fails here until backup.go handles it (or it is listed).
 func TestBackupCoversEveryColumn(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	notBackedUp := map[string]bool{ // transient state or rebuilt on restore
 		"sessions": true, "share_sessions": true, "wopi_tokens": true, "office_sessions": true, "oauth_logins": true,

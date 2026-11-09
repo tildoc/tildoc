@@ -7,6 +7,7 @@ import (
 )
 
 func TestSearchHitPage(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	res := f.put(t, f.alice, f.home.ID, "/docs/report.pdf", "%PDF-1.4 placeholder")
 	text := "Introduction\nnothing here\f" + "Second page\f" + "Third page mentions the Zebra budget\f"
@@ -25,6 +26,7 @@ func TestSearchHitPage(t *testing.T) {
 }
 
 func TestPrefs(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	p := ck(f.svc.GetPrefs(f.ctx, f.alice.UserID))
 	if p.PDFViewer != core.PDFViewerPDFJS {

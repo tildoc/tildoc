@@ -77,6 +77,7 @@ func (f *fixture) readDoc(p *core.Principal, docID string) (string, error) {
 // identity and history, the stored bytes are never copied or rewritten, and
 // access follows the space the document now lives in.
 func TestCrossSpaceMoveRemapsReferenceOnly(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	bobUser := ck(f.svc.UserByName(f.ctx, "bob"))
 	team := ck(f.svc.CreateTeam(f.ctx, f.alice, "Steuer"))
@@ -163,6 +164,7 @@ func TestCrossSpaceMoveRemapsReferenceOnly(t *testing.T) {
 // Content is stored once per server, but every user only ever sees the
 // documents, names, text and index entries of spaces they can access.
 func TestStoredOnceVisibleOnlyWithAccess(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := session(t, f.svc, "admin", "supersecret")
 	const content = "Steuerbescheid 2025 vertraulich Hamburg"
@@ -269,6 +271,7 @@ func TestStoredOnceVisibleOnlyWithAccess(t *testing.T) {
 // Deleting a file and emptying the trash really deletes its content: an
 // upload of the same bytes afterwards is new content, processed from scratch.
 func TestPurgeDeletesContentAtOnce(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	r := f.put(t, f.alice, f.home.ID, "/scan.pdf", "%PDF same bytes")
 	sha := r.File.SHA256

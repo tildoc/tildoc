@@ -63,6 +63,7 @@ func (f *fixture) count(t *testing.T, sql string, args ...any) int {
 }
 
 func TestPutDedupVersionFork(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	sp := f.home.ID
 
@@ -138,6 +139,7 @@ func TestPutDedupVersionFork(t *testing.T) {
 }
 
 func TestNameConflictsAndValidation(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	sp := f.home.ID
 	f.put(t, f.alice, sp, "/a/b.txt", "x")
@@ -162,6 +164,7 @@ func TestNameConflictsAndValidation(t *testing.T) {
 }
 
 func TestMoveRenameProvenance(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	sp := f.home.ID
 	r := f.put(t, f.alice, sp, "/import/contract.pdf", "contract")
@@ -213,6 +216,7 @@ func TestMoveRenameProvenance(t *testing.T) {
 }
 
 func TestRenameOverKeepsHistory(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	sp := f.home.ID
 	orig := f.put(t, f.alice, sp, "/notes.txt", "v1")
@@ -236,6 +240,7 @@ func TestRenameOverKeepsHistory(t *testing.T) {
 }
 
 func TestDeleteTrashRestorePurge(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	sp := f.home.ID
 	a := f.put(t, f.alice, sp, "/docs/2024/a.txt", "AAA")
@@ -296,6 +301,7 @@ func TestDeleteTrashRestorePurge(t *testing.T) {
 }
 
 func TestCrossSpaceAndCopy(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	work := ck(f.svc.CreateSpace(f.ctx, f.alice, "alice-work", "Work", ""))
 	sp := f.home.ID
@@ -338,6 +344,7 @@ func TestCrossSpaceAndCopy(t *testing.T) {
 }
 
 func TestPermissions(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	team := ck(f.svc.CreateTeam(f.ctx, f.alice, "Team"))
 	ts := ck(f.svc.CreateSpace(f.ctx, f.alice, "team-docs", "", team.ID))
@@ -378,6 +385,7 @@ func TestPermissions(t *testing.T) {
 }
 
 func TestReviveOnDeleteAndRecreate(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	sp := f.home.ID
 	_, sec := ck2(f.svc.CreateAccessKey(f.ctx, f.alice, "sftp", "", false))

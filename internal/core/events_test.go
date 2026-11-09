@@ -54,6 +54,7 @@ func noEvent(t *testing.T, sub *core.Subscription, what string) {
 }
 
 func TestEventsFilteredByPermission(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	hub := startHub(t, f)
 	as := ck(hub.Subscribe(f.alice))
@@ -95,6 +96,7 @@ func TestEventsFilteredByPermission(t *testing.T) {
 }
 
 func TestEventsCoalesceAndLimit(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	hub := startHub(t, f)
 	sub := ck(hub.Subscribe(f.alice))

@@ -14,6 +14,7 @@ const (
 )
 
 func TestEditLease(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	team := ck(f.svc.CreateTeam(f.ctx, f.alice, "T"))
 	ts := ck(f.svc.CreateSpace(f.ctx, f.alice, "team", "", team.ID))

@@ -52,6 +52,7 @@ func session(t testing.TB, svc *core.Service, user, pw string) *core.Principal {
 }
 
 func TestSetupAndUsers(t *testing.T) {
+	t.Parallel()
 	env := testutil.New(t)
 	ctx := context.Background()
 	svc := env.Svc
@@ -120,6 +121,7 @@ func TestSetupAndUsers(t *testing.T) {
 }
 
 func TestAccessKeysAndSSH(t *testing.T) {
+	t.Parallel()
 	env := testutil.New(t)
 	ctx := context.Background()
 	svc := env.Svc
@@ -189,6 +191,7 @@ func TestAccessKeysAndSSH(t *testing.T) {
 }
 
 func TestTeamsAndSpaces(t *testing.T) {
+	t.Parallel()
 	env := testutil.New(t)
 	ctx := context.Background()
 	svc := env.Svc
@@ -272,6 +275,7 @@ func TestTeamsAndSpaces(t *testing.T) {
 }
 
 func TestNewSecretAlphabet(t *testing.T) {
+	t.Parallel()
 	for i := 0; i < 2000; i++ {
 		s := core.NewSecretForTest()
 		if len(s) != 40 {

@@ -37,6 +37,7 @@ func zipEntries(t *testing.T, data []byte) map[string]string {
 }
 
 func TestZipExport(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.put(t, f.alice, f.home.ID, "/Rechnungen/2025/strom.txt", "Strom")
 	f.put(t, f.alice, f.home.ID, "/Rechnungen/Übersicht März.txt", "Übersicht")
@@ -122,6 +123,7 @@ func secondInstance(t *testing.T) (*testutil.Env, *core.Principal) {
 }
 
 func TestBundleRoundTrip(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.put(t, f.alice, f.home.ID, "/Akten/vertrag.pdf", "%PDF vertrag v1")
 	v2 := f.put(t, f.alice, f.home.ID, "/Akten/vertrag.pdf", "%PDF vertrag v2")
@@ -227,6 +229,7 @@ func tarOf(t *testing.T, entries ...[2]string) []byte {
 }
 
 func TestHostileBundles(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	r := f.put(t, f.alice, f.home.ID, "/a.txt", "inhalt")
 	var good bytes.Buffer
@@ -287,6 +290,7 @@ func TestHostileBundles(t *testing.T) {
 }
 
 func TestServerBackupRestore(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := session(t, f.svc, "admin", "supersecret")
 	f.env.Cfg.BackupDir = t.TempDir()
@@ -385,6 +389,7 @@ func TestServerBackupRestore(t *testing.T) {
 }
 
 func TestImportTransfers(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.put(t, f.alice, f.home.ID, "/x/brief.txt", "Brief")
 	var zbuf bytes.Buffer
