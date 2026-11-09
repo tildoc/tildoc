@@ -14,7 +14,7 @@ x-tildoc-env: &tildoc-env
   TILDOC_TRASH_RETENTION: ${TILDOC_TRASH_RETENTION:-30d}
   TILDOC_MAX_UPLOAD_BYTES: ${TILDOC_MAX_UPLOAD_BYTES:-53687091200}
   TILDOC_WORKER_CONCURRENCY: ${TILDOC_WORKER_CONCURRENCY:-2}
-  TILDOC_PLUGIN_DIR: /etc/tildoc/plugins:/etc/tildoc/plugins-shipped
+  TILDOC_PLUGIN_DIR: /etc/tildoc/plugins:/etc/tildoc/plugins-text:/etc/tildoc/plugins-ocr
   TILDOC_TEXT_TOKEN: ${TILDOC_TEXT_TOKEN:?see deploy/.env.example}
   TILDOC_OCR_TOKEN: ${TILDOC_OCR_TOKEN:?see deploy/.env.example}
   TILDOC_LOG_LEVEL: ${TILDOC_LOG_LEVEL:-info}
@@ -50,7 +50,8 @@ services:
     volumes:
       - data:/data
       - ${TILDOC_PLUGINS_DIR:-./plugins}:/etc/tildoc/plugins:ro # see docs/plugins.md
-      - ../plugins/tildoc-ocr/manifests:/etc/tildoc/plugins-shipped:ro
+      - ../plugins/tildoc-text/manifests:/etc/tildoc/plugins-text:ro
+      - ../plugins/tildoc-ocr/manifests:/etc/tildoc/plugins-ocr:ro
       - backups:/backups
     ports:
       - "${TILDOC_SFTP_PORT:-2222}:2222"
@@ -71,24 +72,49 @@ services:
     volumes:
       - data:/data
       - ${TILDOC_PLUGINS_DIR:-./plugins}:/etc/tildoc/plugins:ro # see docs/plugins.md
-      - ../plugins/tildoc-ocr/manifests:/etc/tildoc/plugins-shipped:ro
+      - ../plugins/tildoc-text/manifests:/etc/tildoc/plugins-text:ro
+      - ../plugins/tildoc-ocr/manifests:/etc/tildoc/plugins-ocr:ro
       - backups:/backups
     depends_on:
       server: { condition: service_healthy }
 
-  # Text extraction and OCR, a plugin in its own container (git submodule):
-  # no database, no master key, and it only reaches the server.
+  # Plugins, each in its own container (git submodules): no database, no
+  # master key, no internet, and they only reach the server.
+  text:
+    build: ../plugins/tildoc-text
+    image: tildoc-text
+    environment:
+      TILDOC_URL: http://server:8080
+      TILDOC_TEXT_TOKEN: ${TILDOC_TEXT_TOKEN:?see deploy/.env.example}
+    read_only: true
+    tmpfs:
+      - /tmp:size=1g
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    pids_limit: 256
+    restart: unless-stopped
+    networks: [plugins]
+    depends_on:
+      server: { condition: service_healthy }
+
   ocr:
     build:
       context: ../plugins/tildoc-ocr
       args:
         OCR_LANGS: ${TILDOC_OCR_LANGS:-eng,deu}
     image: tildoc-ocr
-    restart: unless-stopped
     environment:
       TILDOC_URL: http://server:8080
-      TILDOC_TEXT_TOKEN: ${TILDOC_TEXT_TOKEN:?see deploy/.env.example}
       TILDOC_OCR_TOKEN: ${TILDOC_OCR_TOKEN:?see deploy/.env.example}
+    read_only: true
+    tmpfs:
+      - /tmp:size=4g
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 6g
+    pids_limit: 256
+    restart: unless-stopped
     networks: [plugins]
     depends_on:
       server: { condition: service_healthy }
@@ -168,4 +194,5 @@ volumes:
   onlyoffice-lib:
 
 networks:
-  plugins: {}
+  plugins:
+    internal: true # plugins reach the server and nothing else

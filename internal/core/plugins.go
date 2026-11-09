@@ -63,6 +63,8 @@ type PluginManifest struct {
 	TokenEnv    string   `json:"token_env"`   // or the environment variable holding it
 	// DefaultEnabled: enabled when first seen; an admin decides afterwards.
 	DefaultEnabled bool `json:"default_enabled"`
+	// ProcessVariants: variants other plugins make are work for this one too.
+	ProcessVariants bool `json:"process_variants"`
 	// Labels are display names by locale; keys are the plugin's own.
 	Labels map[string]map[string]string `json:"labels"`
 }
@@ -293,8 +295,8 @@ type StepJob struct {
 	Size        int64          `json:"size"`
 	ContentPath string         `json:"content_path"`
 	TextPath    string         `json:"text_path"`
-	Force       bool           `json:"force"`       // a rerun: do not skip
-	OwnVariant  bool           `json:"own_variant"` // this content is a variant a plugin made
+	Force       bool           `json:"force"`                // a rerun: do not skip
+	VariantOf   string         `json:"variant_of,omitempty"` // this content is a variant of that file
 	Settings    map[string]any `json:"settings"`
 }
 
@@ -330,7 +332,8 @@ func (s *Service) ClaimSteps(ctx context.Context, plugin string, limit int) ([]S
 		// nothing to do where no space takes this plugin's results
 		rows, err = tx.Query(ctx, `UPDATE blob_steps b SET status='unsupported', access='open', updated_at=now()
 			WHERE b.plugin=$1 AND b.status='pending' AND NOT EXISTS (SELECT 1 FROM document_versions v JOIN documents d ON d.id = v.document_id
-				JOIN spaces sp ON sp.id = d.space_id WHERE v.sha256 = b.sha256 AND sp.write_policy <> 'frozen' AND plugin_applies(d.space_id, $1))
+				JOIN spaces sp ON sp.id = d.space_id WHERE (v.sha256 = b.sha256 OR v.sha256 IN (SELECT x.source_sha256 FROM blob_derivatives x WHERE x.derived_sha256 = b.sha256))
+					AND sp.write_policy <> 'frozen' AND plugin_applies(d.space_id, $1))
 			RETURNING b.sha256`, plugin)
 		if err != nil {
 			return err
@@ -371,14 +374,14 @@ func (s *Service) ClaimSteps(ctx context.Context, plugin string, limit int) ([]S
 			UPDATE blob_steps s SET status='processing', attempts=attempts+1, lease_until=$3, updated_at=now()
 			FROM picked, blobs b WHERE s.id = picked.id AND b.sha256 = s.sha256
 			RETURNING s.id::text, encode(s.sha256,'hex'), b.mime, b.size, s.force,
-				EXISTS (SELECT 1 FROM blob_derivatives x WHERE x.derived_sha256 = s.sha256)`, plugin, capacity, s.now().Add(stepLease))
+				coalesce((SELECT encode(x.source_sha256,'hex') FROM blob_derivatives x WHERE x.derived_sha256 = s.sha256 LIMIT 1), '')`, plugin, capacity, s.now().Add(stepLease))
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			j := StepJob{Plugin: plugin, Settings: settings}
-			if err := rows.Scan(&j.ID, &j.SHA256, &j.MIME, &j.Size, &j.Force, &j.OwnVariant); err != nil {
+			if err := rows.Scan(&j.ID, &j.SHA256, &j.MIME, &j.Size, &j.Force, &j.VariantOf); err != nil {
 				return err
 			}
 			j.ContentPath, j.TextPath = "/api/v1/plugin/jobs/"+j.ID+"/content", "/api/v1/plugin/jobs/"+j.ID+"/text"
@@ -700,7 +703,38 @@ func (s *Service) AddStepVariant(ctx context.Context, plugin, id string, d Deriv
 		return out, err
 	}
 	out = st.SHA256
-	return out, s.StoreDerivative(ctx, sha, d, st)
+	if err := s.StoreDerivative(ctx, sha, d, st); err != nil {
+		return out, err
+	}
+	return out, s.tx(ctx, func(tx pgx.Tx) error { return s.ensureVariantStepsTx(ctx, tx, out, plugin) })
+}
+
+// ensureVariantStepsTx makes a new variant work for the plugins that process
+// variants, never for the one that made it.
+func (s *Service) ensureVariantStepsTx(ctx context.Context, tx pgx.Tx, sha blob.SHA256, maker string) error {
+	var mime string
+	if err := tx.QueryRow(ctx, `SELECT mime FROM blobs WHERE sha256=$1`, sha[:]).Scan(&mime); err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, `SELECT plugin FROM instance_plugins WHERE enabled AND installed ORDER BY priority, plugin`)
+	if err != nil {
+		return err
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		m, ok := s.Plugins.Get(name)
+		if !ok || !m.ProcessVariants || name == maker || !m.applies(mime) {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO blob_steps(sha256, plugin, version, status) VALUES($1,$2,$3,'waiting')
+			ON CONFLICT (sha256, plugin) DO UPDATE SET status='waiting', force=true, updated_at=now()`, sha[:], name, m.Version); err != nil {
+			return err
+		}
+	}
+	return s.advanceTx(ctx, tx, sha)
 }
 
 // SettingDef is one setting a plugin offers on the Administration page.

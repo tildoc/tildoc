@@ -1681,6 +1681,34 @@ database credentials or master key.
 - [x] 37.6 Tests move: OCR suite with the program; stack test end to end; a check that fails if the main application mentions OCR
 - [x] 37.7 Docs
 
+### Phase 38 — Text extraction strictly separate from OCR, hardened plugins
+
+**Goal:** `tildoc-text` is the only thing that extracts text, `tildoc-ocr` only produces
+variants. Two repositories, two programs, two containers.
+
+```mermaid
+flowchart LR
+  up[New file] --> t1[tildoc-text on the original]
+  t1 --> o[tildoc-ocr: variant if text is missing]
+  o -->|new variant| t2[tildoc-text on the variant]
+  t2 --> s[Search uses the variant's text if the variant says so]
+```
+
+No fixed order after OCR is needed: a new variant is new content and gets its own job.
+
+- Main application, generic: a manifest can declare `"process_variants": true`; a variant a plugin stored then gets steps for those plugins only (so `tildoc-ocr` never processes its own output). Jobs for a variant carry `variant_of`.
+- Text is stored per file again, for the original and for a variant. Search and the text view use the text of the variant with `provides_text`, else the original's.
+- `tildoc-text`: new repository and submodule `plugins/tildoc-text`; its image only has Poppler. Runs on originals and variants. Reports facts.
+- `tildoc-ocr`: no `text` change any more; it reads the original's text through `text_path` to decide (pages without text), and no longer extracts text.
+- Compose: a second service, each with one token; the REST client exists in both programs.
+- With `tildoc-ocr` off or opted out, `tildoc-text` still works alone.
+
+- [x] 38.1 Main application: `process_variants`, `variant_of`, search text from the variant
+- [x] 38.2 `tildoc-text` as its own program and submodule
+- [x] 38.3 `tildoc-ocr` without text extraction
+- [x] 38.4 Compose, pipeline, docs, tests (original and variant are each extracted once)
+- [x] 38.5 Hardening: plugin network without internet, nginx blocks `/api/v1/plugin/`, no capabilities, read-only root, memory and process limits
+
 ## Open Topics
 
 Collected 2026-11-08; each becomes a phase or step when picked up.

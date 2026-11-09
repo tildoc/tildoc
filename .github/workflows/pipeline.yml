@@ -108,6 +108,7 @@ jobs:
           for target in server worker nginx; do
             docker build --target "$target" --tag "tildoc-$target:$GITHUB_SHA" .
           done
+          docker build --tag "tildoc-text:$GITHUB_SHA" plugins/tildoc-text
           docker build --tag "tildoc-ocr:$GITHUB_SHA" plugins/tildoc-ocr
 
   vulncheck-source:

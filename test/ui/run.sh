@@ -18,14 +18,17 @@ go build -o .data/officestub ./test/officestub
 .data/officestub 127.0.0.1:19981 >.data/officestub.log 2>&1 &  # stands in for Collabora, on another origin
 STUB=$!
 export TILDOC_TEXT_TOKEN=ui-text-token-with-enough-characters-1 TILDOC_OCR_TOKEN=ui-ocr-token-with-enough-characters-1
-export TILDOC_PLUGIN_DIR="$ROOT/plugins/tildoc-ocr/manifests:$ROOT/test/ui/fixtures/plugins"
+export TILDOC_PLUGIN_DIR="$ROOT/plugins/tildoc-text/manifests:$ROOT/plugins/tildoc-ocr/manifests:$ROOT/test/ui/fixtures/plugins"
 TILDOC_DEV_NO_ENV=1 TILDOC_OFFICE_URL=http://127.0.0.1:19981 TILDOC_WOPI_URL=http://localhost:8080 \
   TILDOC_SFTP_ADDR=off scripts/dev.sh >.data/dev.log 2>&1 &  # no SFTP: avoids clashing with a running stack
 SRV=$!
-trap 'kill $SRV $STUB ${PLUGIN:-} 2>/dev/null; for pid in $(ss -ltnp 2>/dev/null | grep -E ":8080 " | grep -oE "pid=[0-9]+" | cut -d= -f2); do kill $pid; done' EXIT
+trap 'kill $SRV $STUB ${TEXT:-} ${PLUGIN:-} 2>/dev/null; for pid in $(ss -ltnp 2>/dev/null | grep -E ":8080 " | grep -oE "pid=[0-9]+" | cut -d= -f2); do kill $pid; done' EXIT
 for i in $(seq 1 120); do curl -sf localhost:8080/api/v1/health >/dev/null && break; sleep 0.5; done
+(cd plugins/tildoc-text && go build -o "$ROOT/.data/tildoc-text" .)
 (cd plugins/tildoc-ocr && go build -o "$ROOT/.data/tildoc-ocr" .)
-TILDOC_URL=http://localhost:8080 .data/tildoc-ocr >.data/plugin.log 2>&1 &
+TILDOC_URL=http://localhost:8080 .data/tildoc-text >.data/plugin-text.log 2>&1 &
+TEXT=$!
+TILDOC_URL=http://localhost:8080 .data/tildoc-ocr >.data/plugin-ocr.log 2>&1 &
 PLUGIN=$!
 cd test/ui && [ -d node_modules ] || npm install --no-audit --no-fund >/dev/null
 node smoke.mjs

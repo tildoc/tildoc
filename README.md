@@ -240,7 +240,7 @@ flowchart LR
 ## Quick start (Docker Compose)
 
 ```
-git submodule update --init   # text extraction and OCR
+git submodule update --init   # tildoc-text and tildoc-ocr
 cp deploy/.env.example deploy/.env
 # edit deploy/.env: set TILDOC_MASTER_KEY and POSTGRES_PASSWORD, e.g.
 openssl rand -base64 32
@@ -307,7 +307,7 @@ A first sign-in creates an account that waits for approval on the Access page.
 Optional: Collabora Online or ONLYOFFICE as a separate container, on its own
 subdomain. Setup, testing and switching: [docs/office-servers.md](docs/office-servers.md).
 
-Files are processed by plugins, see [docs/plugins.md](docs/plugins.md). Text extraction and OCR are plugins too: a separate program in the git submodule `plugins/tildoc-ocr`, so clone with `--recurse-submodules` (or run `git submodule update --init`). Without it tildoc works, but searches names only.
+Files are processed by plugins, see [docs/plugins.md](docs/plugins.md). Text extraction and OCR are plugins too: separate programs in the git submodules `plugins/tildoc-text` and `plugins/tildoc-ocr`, so clone with `--recurse-submodules` (or run `git submodule update --init`). Without it tildoc works, but searches names only.
 
 nginx can also require client certificates: [docs/client-certificates.md](docs/client-certificates.md).
 Without `TILDOC_OFFICE_URL` the feature is off.

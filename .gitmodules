@@ -1,3 +1,6 @@
 [submodule "plugins/tildoc-ocr"]
 	path = plugins/tildoc-ocr
 	url = https://github.com/tildoc/tildoc-ocr.git
+[submodule "plugins/tildoc-text"]
+	path = plugins/tildoc-text
+	url = https://github.com/tildoc/tildoc-text.git

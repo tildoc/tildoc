@@ -198,4 +198,10 @@ OFF=(--resolve "office.localhost:$HTTPS:127.0.0.1" "https://office.localhost:$HT
 [ "$(code "https://localhost:$S3P/")" = 400 ] || fail "S3 without a certificate"
 [ "$(code "${MINE[@]}" "https://localhost:$S3P/")" != 400 ] || fail "S3 with a certificate"
 
+step "plugins are locked down"
+[ "$(curl -sk "${MINE[@]}" -o /dev/null -w '%{http_code}' -X POST "$B/api/v1/plugin/jobs/claim")" = 404 ] || fail "plugin routes are reachable through nginx"
+"${DC[@]}" exec -T ocr sh -c 'touch /etc/x' 2>/dev/null && fail "plugin root filesystem is writable"
+"${DC[@]}" exec -T text bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' 2>/dev/null && fail "plugin reaches the internet"
+"${DC[@]}" exec -T ocr getent hosts postgres >/dev/null 2>&1 && fail "plugin reaches the database"
+
 printf '\n\033[1;32mCOMPOSE E2E PASSED\033[0m\n'

@@ -172,7 +172,7 @@ func (s *Service) GetDocument(ctx context.Context, p *Principal, id string) (*Do
 		       d.created_at, d.updated_at, d.deleted_at, d.forked_from::text,
 		       t.sha256 IS NOT NULL
 		FROM document_heads d JOIN blobs b ON b.sha256=d.sha256
-		LEFT JOIN blob_texts t ON t.sha256=d.sha256
+		LEFT JOIN blob_texts t ON t.sha256=search_text_of(d.sha256)
 		WHERE d.id=$1`, id).Scan(&d.SpaceID, &d.Version, &sha, &md5, &d.Size, &d.MIME, &d.Status,
 		&d.ProcessError, &d.CreatedAt, &d.UpdatedAt, &d.DeletedAt, &d.ForkedFrom, &d.HasText)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -455,7 +455,7 @@ func (s *Service) DocumentText(ctx context.Context, p *Principal, docID string) 
 		return "", "", err
 	}
 	var content, method string
-	err = s.DB.QueryRow(ctx, `SELECT content, plugin FROM blob_texts WHERE sha256=$1`, d.SHA256[:]).Scan(&content, &method)
+	err = s.DB.QueryRow(ctx, `SELECT content, plugin FROM blob_texts WHERE sha256=search_text_of($1)`, d.SHA256[:]).Scan(&content, &method)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", errf(ErrNotFound, "no text available")
 	}

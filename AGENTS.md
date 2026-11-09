@@ -183,7 +183,8 @@ When the user requests a programming task, **do not start coding immediately.**
   gluing of fragments or English in placeholder values; inline emphasis through
   `Rich.svelte`; plurals through `count`. Module-level names use `labels()`.
 - **Plugins** (`internal/core/plugins.go`, `docs/plugins.md`): text extraction and
-  OCR are one, in the git submodule `plugins/tildoc-ocr` (REST only). The main
+  OCR are separate plugins in the git submodules `plugins/tildoc-text` and
+  `plugins/tildoc-ocr` (REST only, hardened containers). The main
   application must stay unaware of what plugins do: `internal/separation` fails
   otherwise. One manifest, results applied by `core` under `Via: "plugin"`.
   Reading content goes through `requireReadable`; text queries check

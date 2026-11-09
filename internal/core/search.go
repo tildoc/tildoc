@@ -111,7 +111,7 @@ func (s *Service) Search(ctx context.Context, p *Principal, q SearchQuery) (*Sea
 			FROM entries l
 			JOIN document_heads d ON d.id = l.document_id
 			JOIN blobs b ON b.sha256 = d.sha256
-			LEFT JOIN blob_texts t ON t.sha256 = d.sha256 AND blob_access(d.sha256, l.space_id) = 'open'
+			LEFT JOIN blob_texts t ON t.sha256 = search_text_of(d.sha256) AND blob_access(d.sha256, l.space_id) = 'open'
 			WHERE l.kind = 'link' AND l.deleted_at IS NULL AND l.space_id = ANY($1::uuid[])
 			  AND ($2 = '' OR t.tsv @@ websearch_to_tsquery('simple', $2)
 			       OR to_tsvector('simple', regexp_replace(l.name, '[._-]+', ' ', 'g')) @@ websearch_to_tsquery('simple', $2)
@@ -128,7 +128,7 @@ func (s *Service) Search(ctx context.Context, p *Principal, q SearchQuery) (*Sea
 		SELECT h.*, CASE WHEN $2 = '' THEN '' ELSE coalesce((
 			SELECT ts_headline('simple', left(bt.content, 200000), websearch_to_tsquery('simple', $2),
 			       'MaxFragments=2,MinWords=6,MaxWords=20,StartSel=<<,StopSel=>>,FragmentDelimiter= … ')
-			FROM blob_texts bt WHERE bt.sha256 = h.sha256 AND blob_access(h.sha256, h.space_id::uuid) = 'open' AND bt.tsv @@ websearch_to_tsquery('simple', $2)), '') END
+			FROM blob_texts bt WHERE bt.sha256 = search_text_of(h.sha256) AND blob_access(h.sha256, h.space_id::uuid) = 'open' AND bt.tsv @@ websearch_to_tsquery('simple', $2)), '') END
 		FROM hits h`,
 		ids, q.Q, likeEscape(q.Q), q.FolderID, q.MIME, q.Status, q.Limit, q.Offset, tagIDs, q.CollectionID)
 	if err != nil {
@@ -195,7 +195,7 @@ func (s *Service) fillHitPages(ctx context.Context, hits []SearchHit) error {
 	rows, err := s.DB.Query(ctx, `
 		SELECT x.ord, 1 + length(p.pre) - length(replace(p.pre, E'\f', ''))
 		FROM unnest($1::bytea[], $2::text[]) WITH ORDINALITY AS x(sha, term, ord)
-		JOIN blob_texts bt ON bt.sha256 = x.sha AND blob_access(x.sha, NULL) = 'open'
+		JOIN blob_texts bt ON bt.sha256 = search_text_of(x.sha) AND blob_access(x.sha, NULL) = 'open'
 		CROSS JOIN LATERAL (SELECT strpos(bt.content, x.term) AS pos) f
 		CROSS JOIN LATERAL (SELECT left(bt.content, f.pos - 1) AS pre) p
 		WHERE f.pos > 0`, shas, terms)

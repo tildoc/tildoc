@@ -253,3 +253,59 @@ func ck3[A, B any](a A, b B, err error) (A, B) {
 	}
 	return a, b
 }
+
+func TestVariantsGetTheirOwnJobs(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	admin := session(t, f.svc, "admin", "supersecret")
+	on := true
+	for _, m := range []core.PluginManifest{
+		{Name: "reader", Priority: 50, Access: core.AccessOpen, Changes: []string{core.ChangeText}, ProcessVariants: true, Token: fakeToken + "1"},
+		{Name: "maker", Priority: 100, Access: core.AccessOpen, Changes: []string{core.ChangeVariant}, Token: fakeToken + "2"},
+	} {
+		noErr(t, f.svc.Plugins.Register(m))
+	}
+	noErr(t, f.svc.SyncPlugins(f.ctx))
+	noErr(t, f.svc.UpdatePlugin(f.ctx, admin, "reader", core.PluginUpdate{Enabled: &on}))
+	noErr(t, f.svc.UpdatePlugin(f.ctx, admin, "maker", core.PluginUpdate{Enabled: &on}))
+	doc := f.put(t, f.alice, f.home.ID, "/scan.pdf", "%PDF scan")
+
+	// the original first
+	jobs := ck(f.svc.ClaimSteps(f.ctx, "reader", 5))
+	if len(jobs) != 1 || jobs[0].VariantOf != "" {
+		t.Fatalf("%+v", jobs)
+	}
+	own := "text of the original"
+	noErr(t, f.svc.CompleteStep(f.ctx, "reader", jobs[0].ID, core.StepChanges{Text: &own}))
+
+	// then the plugin that makes a variant, which gets no job for it itself
+	mk := ck(f.svc.ClaimSteps(f.ctx, "maker", 5))
+	if len(mk) != 1 {
+		t.Fatalf("%+v", mk)
+	}
+	v := ck(f.svc.AddStepVariant(f.ctx, "maker", mk[0].ID, core.Derivation{Kind: "better", ProvidesText: true}, "", strings.NewReader("%PDF variant")))
+	noErr(t, f.svc.CompleteStep(f.ctx, "maker", mk[0].ID, core.StepChanges{}))
+	if more := ck(f.svc.ClaimSteps(f.ctx, "maker", 5)); len(more) != 0 {
+		t.Fatalf("maker got its own output: %+v", more)
+	}
+
+	// until the variant's text exists, the original's stands
+	if text, _ := ck2(f.svc.DocumentText(f.ctx, f.alice, doc.File.DocumentID)); text != own {
+		t.Fatalf("text %q", text)
+	}
+	jobs = ck(f.svc.ClaimSteps(f.ctx, "reader", 5))
+	if len(jobs) != 1 || jobs[0].SHA256 != v.Hex() || jobs[0].VariantOf != doc.File.SHA256.Hex() {
+		t.Fatalf("%+v", jobs)
+	}
+	better := "text of the variant"
+	noErr(t, f.svc.CompleteStep(f.ctx, "reader", jobs[0].ID, core.StepChanges{Text: &better}))
+	if text, _ := ck2(f.svc.DocumentText(f.ctx, f.alice, doc.File.DocumentID)); text != better {
+		t.Fatalf("text %q", text)
+	}
+	if h := f.hits(t, f.alice, core.SearchQuery{Q: "variant"}); len(h) != 1 {
+		t.Fatalf("search: %d", len(h))
+	}
+	if more := ck(f.svc.ClaimSteps(f.ctx, "reader", 5)); len(more) != 0 {
+		t.Fatalf("processed twice: %+v", more)
+	}
+}

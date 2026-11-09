@@ -571,6 +571,15 @@ CREATE TABLE blob_derivatives (
     PRIMARY KEY (source_sha256, kind),
     CHECK (derived_sha256 <> source_sha256)
 );
+
+-- whose text stands for a file in search and the text view: the variant its
+-- plugin marked, once that variant's text is there, else the file's own
+CREATE FUNCTION search_text_of(sha bytea) RETURNS bytea LANGUAGE sql STABLE AS $$
+    SELECT coalesce((SELECT x.derived_sha256 FROM blob_derivatives x
+                     JOIN blob_texts t ON t.sha256 = x.derived_sha256
+                     WHERE x.source_sha256 = sha AND x.provides_text
+                     ORDER BY x.created_at DESC LIMIT 1), sha)
+$$;
 CREATE INDEX blob_derivatives_derived ON blob_derivatives(derived_sha256);
 CREATE INDEX blob_derivatives_input ON blob_derivatives(input_sha256);
 

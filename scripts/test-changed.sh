@@ -50,7 +50,7 @@ i18n_check() { (cd web && npm run i18n:check); }
 run i18n i18n_check
 run web web_tests
 run go make test
-run plugin bash -c 'cd plugins/tildoc-ocr && go test ./...'
+run plugin bash -c '(cd plugins/tildoc-text && go test ./...) && cd plugins/tildoc-ocr && go test ./...'
 run e2e make e2e
 run ui test/ui/run.sh
 run stack test/e2e/compose.sh

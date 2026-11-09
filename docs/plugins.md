@@ -1,6 +1,6 @@
 # Processing plugins
 
-A plugin does work on files: text extraction, OCR, classification, virus scanning. tildoc knows nothing about what a plugin does. Text extraction and OCR are plugins too, shipped as a separate program in the git submodule `plugins/tildoc-ocr` and enabled by default in the compose setup.
+A plugin does work on files: text extraction, OCR, classification, virus scanning. tildoc knows nothing about what a plugin does. Text extraction and OCR are plugins too: separate programs in the git submodules `plugins/tildoc-text` and `plugins/tildoc-ocr`, each in its own container and enabled by default in the compose setup.
 
 ## Install and enable
 
@@ -30,6 +30,7 @@ Only the server administrator can install a plugin, by placing a manifest on the
 | `mime` | Type prefixes it applies to; empty means everything |
 | `url` | Set: tildoc pushes jobs there. Empty: the plugin polls |
 | `token` / `token_env` | The plugin's credential, or the environment variable holding it |
+| `process_variants` | Variants other plugins make are work for this one too, as their own jobs (`variant_of` says of which file) |
 | `default_enabled` | Enabled when first seen; an admin decides afterwards |
 | `labels` | Display names by locale: `name`, `opt_out`, `opt_out_help`, `variant.<kind>`, `setting.<key>`, `setting.<key>.<option>`, and any label used in facts |
 
@@ -66,7 +67,11 @@ Results:
  "facts": [{"label": "fact.result", "value": "clean"}], "result": {"any": "data"}}
 ```
 
-`status` is `done`, `partial` or `unsupported`. A later plugin's text replaces an earlier one's as the search text. Only what the manifest declares is accepted. A job is not offered where no space takes the plugin's results (opted out or frozen). A job not finished within 15 minutes goes back in the queue, up to five attempts. Results follow each space's rules: a frozen space gets no new tags, an append-only space no new version.
+`status` is `done`, `partial` or `unsupported`. A variant marked `provides_text` stands for the file in search once its text exists. Only what the manifest declares is accepted. A job is not offered where no space takes the plugin's results (opted out or frozen). A job not finished within 15 minutes goes back in the queue, up to five attempts. Results follow each space's rules: a frozen space gets no new tags, an append-only space no new version.
+
+## Containers
+
+The shipped plugins run with no database credentials and no master key, on a network without internet that only reaches the tildoc server. They have no Linux capabilities, a read-only root filesystem, and memory and process limits. nginx does not forward `/api/v1/plugin/`, so they talk to the server directly. A plugin on another host needs its own explicitly allowed path over TLS.
 
 ## Readable or not
 
