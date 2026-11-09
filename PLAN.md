@@ -1623,18 +1623,70 @@ Decided: whether spaces may opt out of a plugin is a server setting per plugin (
 
 Not done: external plugins cannot add variants, set fields, rename or move yet. Those changes are declared in the same way when a first plugin needs them.
 
+### Phase 36 — Data model and API clean-ups
+
+- [x] 36.1 Expired sessions are removed by the worker
+- [x] 36.2 `multipart_parts.path` removed (derived from upload and part); `transfers.file` is a name, not a path
+- [x] 36.3 `share_links.preset` empty for drop links (the kind says it); the API still answers `drop`
+- [x] 36.4 Access keys can expire (`expires_at`, REST only so far)
+- [x] 36.5 New grants answer 201; `createTag` has JSON names; `GET /users` is never `null`; all error codes documented
+- [x] 36.6 `HISTORY.md` caught up
+
+### Phase 37 — OCR out of the main application
+
+**Goal:** tildoc itself knows nothing about OCR. Everything OCR-specific lives in a separate
+program that talks to tildoc only through the plugin REST API, in its own container, with no
+database credentials or master key.
+
+#### What the main application knows today, and what replaces it
+
+| Today | Afterwards |
+|---|---|
+| `internal/worker/processor.go`, `plugin_ocr.go`, built-in steps | gone; the worker has no plugins of its own |
+| `PluginOCR`, `OCRAllowed`, `IsTildocOCR`, `SetProcessing`, `requeueOCRTx`, reprocess calls | generic: rerun per plugin; a job is only offered if some space applies and allows the change |
+| `blob_ocr` view, seeded plugin row, `partial` | status summed up from all plugins' `blob_steps` |
+| `blob_derivatives.kind` limited to two values | any name the plugin declares; labels from the manifest |
+| `blob_texts` one text per blob, `method` limited, `text_sha()` | `blob_texts(sha256, plugin, content, tsv)`; search covers all; the plugin decides what it reports |
+| `instance_settings.ocr_preference`, `TILDOC_OCR_*` | the plugin's own settings |
+| Document fields `kind`, `pages`, `has_searchable`, `foreign_ocr`, `ocr_preference`, `text_method` | generic `facts` a plugin reports, shown as label and value |
+| `?variant=searchable`, `.tildoc-ocr.pdf` | `?variant=<name>`, file name from the manifest |
+| Import checks listing OCR kinds and methods | checks without names; bundle format v6 |
+| UI: history labels, details texts, Admin "Text extraction" buttons, search status filter, "No tildoc OCR", 23 translated texts | generic, from what plugins declare |
+| Dockerfile: Tesseract, ocrmypdf, Poppler in the worker and test images | only in the plugin's image |
+
+#### Decided
+
+- Own repository, included as a git submodule at `plugins/tildoc-ocr`. Only building its image needs it; the main application builds without it. Own `go.mod`, standard library only.
+- Two plugins in one program: `tildoc-text` (text extraction) and `tildoc-ocr`. "No tildoc OCR" keeps embedded text searchable.
+- Without the plugins there is no content search and no text view; name search stays. `tildoc all` alone has no OCR.
+- OCR settings are UI settings: a plugin declares them, the Admin page shows them generically, jobs carry the values. Which languages exist is fixed at image build time (`eng,deu`, build argument); the program reports them as the options.
+- Display names come from the manifest, in `en-us` with optional translations.
+- Shipped manifests in the compose setup with `default_enabled`; tokens from `deploy/.env`.
+
+#### Additions to the plugin interface
+
+- Upload a variant with its name, input and metadata; report facts; report `partial`.
+- The job says: forced rerun, and "this content is your own variant" (today `IsTildocOCR`).
+- A variant as a job's input, for the image-only then OCR chain.
+- Offering a job takes opt-outs and write policies into account; opting back in reruns generically.
+- Manifest: labels, variant names, display of facts, `default_enabled`, token from the environment.
+
+#### Steps
+
+- [ ] 37.1 Plugin interface additions, generic `blob_texts`, variants and facts; bundle v6; breaking, stacks are recreated
+- [ ] 37.2 The new program: extraction and OCR ported, REST only, polling
+- [ ] 37.3 Its image and compose service, network limited to the tildoc server
+- [ ] 37.4 Remove OCR from `internal/`, `cmd/`, schema, Dockerfile targets of the server and worker
+- [ ] 37.5 Web UI generic
+- [ ] 37.6 Tests move: OCR suite with the program; stack test end to end; a check that fails if the main application mentions OCR
+- [ ] 37.7 Docs
+
 ## Open Topics
 
 Collected 2026-11-08; each becomes a phase or step when picked up.
 
 **Planned, not started**
 
-- [ ] **`tildoc-ocr` as a separate program** (`cmd/tildoc-ocr`, same repository,
-  own container, talking only through the plugin REST API): untrusted PDFs are
-  parsed without database credentials or master key. Needs REST results for
-  variants and file facts, `partial` and forced reruns in the job format, the
-  "does any space allow OCR" decision made by tildoc, and an answer for
-  single-binary setups. Not a git submodule.
 - [ ] **Reducing damage after a leak** (later): intrusion detection, irregular
   behaviour of keys and accounts. Permissions describe what someone may do; they
   are not the protection against a leaked key.

@@ -36,7 +36,7 @@ func setup(t *testing.T) (*s3client, *testutil.Env, *core.Principal) {
 	}
 	p, _ := env.Svc.Authenticate(ctx, "alice", "alicepass")
 	p.Via = "session"
-	key, secret, err := env.Svc.CreateAccessKey(ctx, p, "s3", "", false)
+	key, secret, err := env.Svc.CreateAccessKey(ctx, p, "s3", "", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

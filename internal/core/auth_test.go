@@ -131,7 +131,7 @@ func TestAccessKeysAndSSH(t *testing.T) {
 	alp := session(t, svc, "alice", "alicepass")
 	home := ck(svc.ListSpaces(ctx, alp))[0]
 
-	key, secret := ck2(svc.CreateAccessKey(ctx, alp, "laptop", "", false))
+	key, secret := ck2(svc.CreateAccessKey(ctx, alp, "laptop", "", false, nil))
 	if len(key.ID) != 20 || len(secret) != 40 {
 		t.Fatalf("key format: %q %q", key.ID, secret)
 	}
@@ -146,11 +146,11 @@ func TestAccessKeysAndSSH(t *testing.T) {
 	wantKind(t, err, core.ErrUnauthorized)
 
 	// keys cannot create keys
-	_, _, err = svc.CreateAccessKey(ctx, kp, "x", "", false)
+	_, _, err = svc.CreateAccessKey(ctx, kp, "x", "", false, nil)
 	wantKind(t, err, core.ErrForbidden)
 
 	// scoped read-only key
-	rk, rsec := ck2(svc.CreateAccessKey(ctx, alp, "ro", home.ID, true))
+	rk, rsec := ck2(svc.CreateAccessKey(ctx, alp, "ro", home.ID, true, nil))
 	_, rp := ck2(svc.AccessKeySecret(ctx, rk.ID))
 	sp := ck(svc.GetSpace(ctx, rp, home.ID))
 	if sp.Perm != core.PermRead {

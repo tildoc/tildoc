@@ -37,7 +37,7 @@ An API key can do what is ticked on it, and only while its user holds that permi
 Errors are JSON: {"error": message, "code": code}. JSON GET responses carry an ETag and answer 304 to a matching If-None-Match.`
 
 // errorCodes are the values of Error.code (see StatusFor).
-var errorCodes = []string{"held", "blocked", "not_found", "forbidden", "unauthorized", "conflict", "invalid", "too_large", "too_many", "precondition_failed", "checksum_mismatch", "internal"}
+var errorCodes = []string{"password", "login", "held", "blocked", "not_found", "forbidden", "unauthorized", "conflict", "invalid", "too_large", "too_many", "precondition_failed", "checksum_mismatch", "internal"}
 
 // errorResponses describes the shared error answers by status.
 var errorResponses = map[int]string{

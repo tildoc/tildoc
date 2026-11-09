@@ -936,7 +936,7 @@ func (s *Server) uploadPart(w http.ResponseWriter, r *http.Request, bucket, key,
 		return err
 	}
 	sum := h.Sum(nil)
-	if err := s.Svc.RecordPart(r.Context(), u.ID, n, size, sum, final); err != nil {
+	if err := s.Svc.RecordPart(r.Context(), u.ID, n, size, sum); err != nil {
 		return err
 	}
 	w.Header().Set("ETag", `"`+hex.EncodeToString(sum)+`"`)

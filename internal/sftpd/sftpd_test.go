@@ -27,7 +27,7 @@ func TestSFTP(t *testing.T) {
 	svc.SetupAdmin(ctx, "alice", "alicepass", "")
 	p, _ := svc.Authenticate(ctx, "alice", "alicepass")
 	p.Via = "session"
-	_, secret, _ := svc.CreateAccessKey(ctx, p, "sftp", "", false)
+	_, secret, _ := svc.CreateAccessKey(ctx, p, "sftp", "", false, nil)
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	spub, _ := ssh.NewPublicKey(pub)
 	if _, err := svc.AddSSHKey(ctx, p, string(ssh.MarshalAuthorizedKey(spub)), "test"); err != nil {

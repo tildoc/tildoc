@@ -357,14 +357,15 @@ func (s *Server) listAccessKeys(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) createAccessKey(w http.ResponseWriter, r *http.Request) error {
 	var body struct {
-		Label    string `json:"label"`
-		SpaceID  string `json:"space_id"`
-		ReadOnly bool   `json:"read_only"`
+		Label     string     `json:"label"`
+		SpaceID   string     `json:"space_id"`
+		ReadOnly  bool       `json:"read_only"`
+		ExpiresAt *time.Time `json:"expires_at"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		return err
 	}
-	k, secret, err := s.Svc.CreateAccessKey(r.Context(), principal(r), body.Label, body.SpaceID, body.ReadOnly)
+	k, secret, err := s.Svc.CreateAccessKey(r.Context(), principal(r), body.Label, body.SpaceID, body.ReadOnly, body.ExpiresAt)
 	if err != nil {
 		return err
 	}

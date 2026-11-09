@@ -321,6 +321,7 @@ type MAccessKey struct {
 	Label      string     `json:"label"`
 	SpaceID    *string    `json:"space_id"`
 	ReadOnly   bool       `json:"read_only"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at"`
 	RevokedAt  *time.Time `json:"revoked_at"`

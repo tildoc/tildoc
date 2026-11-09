@@ -124,6 +124,7 @@ func (w *Worker) maintenance(ctx context.Context) {
 		}
 		logErr("prune jobs", w.Svc.PruneJobs(ctx, 7*24*time.Hour))
 		logErr("prune edit leases", w.Svc.PruneEditLeases(ctx))
+		logErr("prune sessions", w.Svc.PruneSessions(ctx))
 		logErr("prune share sessions", w.Svc.PruneShareSessions(ctx))
 		logErr("prune sign-ins", w.Svc.PruneOAuthLogins(ctx))
 		if n, err := w.Svc.ExpireOfficeSessions(ctx); err != nil {

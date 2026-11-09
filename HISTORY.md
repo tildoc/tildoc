@@ -216,6 +216,26 @@ recommendation is marked "Rec.:". An empty field means no reason was stated.
 | D129 | 2026-11-09 | R | One user status column. | Accepted, done in Phase 28. |
 | D130 | 2026-11-09 | R | Database constraints for folder targets. | Accepted, done in Phase 28. |
 | D131 | 2026-11-09 | R | Key version on stored secrets; no per-space encryption keys. | Accepted, done in Phase 28. |
+| D132 | 2026-11-09 | O | Edit a PDF in the office server from the preview, next to Open. | Done (`f7b0195`). |
+| D133 | 2026-11-09 | O | Generic names instead of Microsoft product names in the New file menu. | Done. |
+| D134 | 2026-11-09 | O | The text editor uses the full width. | Done. |
+| D135 | 2026-11-09 | O | File details say when text is embedded and no OCR was needed. | Done. |
+| D136 | 2026-11-09 | O | No explicit copyright line for the owner in the README, as in Immich. | Done; the name stays where a party must be named (`CLA.md`). |
+| D137 | 2026-11-09 | O | No automatic connections to vendors from bundled software. | Collabora update check and ONLYOFFICE plugin download off (`c0520ef`). |
+| D138 | 2026-11-09 | O | Translations: UI first, English moved to `en-us`, pull requests on JSON files, compatible with Weblate. | Phase 29. Server messages later. |
+| D139 | 2026-11-09 | O | Everything in the REST API is v1 while in development; breaking changes become a step to v2. | Phase 30. |
+| D140 | 2026-11-09 | O | Write policy per space: append only, write protection about the data inside, frozen for everything; set by owners and admins. | Phase 30. |
+| D141 | 2026-11-09 | O | `openapi.json` is not committed; a workflow exports it on pull requests and releases. | Phase 30. |
+| D142 | 2026-11-09 | O | Docker images built on pull requests and releases; govulncheck daily on source and binary. | Phase 30. |
+| D143 | 2026-11-09 | O | Tests grouped by change; a full run on request and on every push to `main`. | Phase 31. |
+| D144 | 2026-11-09 | O | API keys do what their user can: permissions ticked, never more than the user holds, checked on every request; old keys gain nothing by themselves but can be extended. | Phase 32. |
+| D145 | 2026-11-09 | O | Client certificates as a gate at nginx first; as a login possibly later. | Phase 33; the login is an open topic. |
+| D146 | 2026-11-09 | O | Creating API keys works like access keys; every question to the user is an overlay. | Phase 34. |
+| D147 | 2026-11-09 | O | Permissions are not leak protection; "Read and write" includes delete for good. | Phase 34; prevention is an open topic. |
+| D148 | 2026-11-09 | O | Processing through plugins, tildoc OCR being the first, with priority and per-plugin access; no antivirus yet. | Phase 35. |
+| D149 | 2026-11-09 | O | Plugins are installed only on the server, enabled by admins, and speak REST by polling or being pushed. OCR is preinstalled and preenabled. | Phase 35. |
+| D150 | 2026-11-09 | O | Whether spaces may opt out of a plugin is a server setting; a read-only switch where enforced. | Phase 35. |
+| D151 | 2026-11-09 | O | Open data model and API clean-ups done at once. | Phase 36. |
 
 ### Still open
 
@@ -273,6 +293,10 @@ Phase 6.
 
 Phase 28 (2026-11-09): the lint fixes (D122) and the data model changes
 (D123-D131).
+
+Phases 29 to 36 (2026-11-09): translations, REST API v1 and write policies, tests
+grouped by change, API keys with their user's rights, client certificates, overlay
+dialogs, processing plugins, data model and API clean-ups (D138-D151).
 
 Planned, not done yet: Phase 14 (`age` encryption, D43, D44).
 

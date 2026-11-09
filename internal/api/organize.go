@@ -17,7 +17,10 @@ func (s *Server) listTags(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) createTag(w http.ResponseWriter, r *http.Request) error {
-	var b struct{ Name, Color string }
+	var b struct {
+		Name  string `json:"name"`
+		Color string `json:"color"`
+	}
 	if err := readJSON(r, &b); err != nil {
 		return err
 	}
@@ -198,7 +201,7 @@ func (s *Server) setGrant(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, 200, g)
+	return writeJSON(w, grantStatus(g), g)
 }
 
 func (s *Server) deleteGrant(w http.ResponseWriter, r *http.Request) error {
@@ -207,4 +210,12 @@ func (s *Server) deleteGrant(w http.ResponseWriter, r *http.Request) error {
 	}
 	w.WriteHeader(204)
 	return nil
+}
+
+// grantStatus: granting again only updates what exists.
+func grantStatus(g *core.Grant) int {
+	if g.Created {
+		return http.StatusCreated
+	}
+	return http.StatusOK
 }

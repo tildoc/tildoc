@@ -279,7 +279,7 @@ func (s *Service) serverManifest(ctx context.Context, b *Backup, exclude map[str
 		}); err != nil {
 			return err
 		}
-		if err := collectRows(ctx, tx, `SELECT id::text, token_hash, space_id::text, document_id::text, folder_id::text, kind, preset, label, password_hash,
+		if err := collectRows(ctx, tx, `SELECT id::text, token_hash, space_id::text, document_id::text, folder_id::text, kind, coalesce(preset, 'drop'), label, password_hash,
 			expires_at, created_by::text, created_at, revoked_at FROM share_links ORDER BY created_at, id`, func(r pgx.Rows) error {
 			var l MShareLink
 			if err := r.Scan(&l.ID, &l.TokenHash, &l.SpaceID, &l.DocumentID, &l.FolderID, &l.Kind, &l.Preset, &l.Label, &l.PasswordHash,
@@ -359,10 +359,10 @@ func (s *Service) serverManifest(ctx context.Context, b *Backup, exclude map[str
 		}); err != nil {
 			return err
 		}
-		if err := collectRows(ctx, tx, `SELECT id, user_id::text, secret_enc, label, space_id::text, read_only, created_at, last_used_at, revoked_at
+		if err := collectRows(ctx, tx, `SELECT id, user_id::text, secret_enc, label, space_id::text, read_only, expires_at, created_at, last_used_at, revoked_at
 			FROM access_keys ORDER BY created_at, id`, func(r pgx.Rows) error {
 			var k MAccessKey
-			if err := r.Scan(&k.ID, &k.UserID, &k.SecretEnc, &k.Label, &k.SpaceID, &k.ReadOnly, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt); err != nil {
+			if err := r.Scan(&k.ID, &k.UserID, &k.SecretEnc, &k.Label, &k.SpaceID, &k.ReadOnly, &k.ExpiresAt, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt); err != nil {
 				return err
 			}
 			m.AccessKeys = append(m.AccessKeys, k)
@@ -935,7 +935,7 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 	}
 	for _, l := range m.ShareLinks {
 		if err := ex(`INSERT INTO share_links(id, token_hash, space_id, document_id, folder_id, kind, preset, label, password_hash, expires_at, created_by, created_at, revoked_at)
-			VALUES($1,$2,$3::uuid,$4::uuid,$5::uuid,$6,$7,$8,$9,$10,$11,$12,$13)`, l.ID, l.TokenHash, l.SpaceID, l.DocumentID, l.FolderID, l.Kind, l.Preset, l.Label,
+			VALUES($1,$2,$3::uuid,$4::uuid,$5::uuid,$6,$7,$8,$9,$10,$11,$12,$13)`, l.ID, l.TokenHash, l.SpaceID, l.DocumentID, l.FolderID, l.Kind, presetColumn(l.Preset), l.Label,
 			l.PasswordHash, l.ExpiresAt, l.CreatedBy, l.CreatedAt, l.RevokedAt); err != nil {
 			return err
 		}
@@ -953,8 +953,8 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 		}
 	}
 	for _, k := range m.AccessKeys {
-		if err := ex(`INSERT INTO access_keys(id, user_id, secret_enc, label, space_id, read_only, created_at, last_used_at, revoked_at)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, k.ID, k.UserID, k.SecretEnc, k.Label, k.SpaceID, k.ReadOnly, k.CreatedAt, k.LastUsedAt, k.RevokedAt); err != nil {
+		if err := ex(`INSERT INTO access_keys(id, user_id, secret_enc, label, space_id, read_only, expires_at, created_at, last_used_at, revoked_at)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, k.ID, k.UserID, k.SecretEnc, k.Label, k.SpaceID, k.ReadOnly, k.ExpiresAt, k.CreatedAt, k.LastUsedAt, k.RevokedAt); err != nil {
 			return err
 		}
 	}

@@ -57,7 +57,7 @@ func TestWebDAV(t *testing.T) {
 	svc.SetupAdmin(ctx, "alice", "alicepass", "")
 	p, _ := svc.Authenticate(ctx, "alice", "alicepass")
 	p.Via = "session"
-	_, secret, _ := svc.CreateAccessKey(ctx, p, "dav", "", false)
+	_, secret, _ := svc.CreateAccessKey(ctx, p, "dav", "", false, nil)
 
 	h := dav.New(vfs.New(svc), slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	mux := http.NewServeMux()
@@ -155,7 +155,7 @@ func TestWebDAV(t *testing.T) {
 	c.want("GET", "/alice/locked.txt", "", nil, 200)
 
 	// read-only key cannot write
-	_, roSecret, _ := svc.CreateAccessKey(ctx, p, "ro", "", true)
+	_, roSecret, _ := svc.CreateAccessKey(ctx, p, "ro", "", true, nil)
 	ro := &dc{t: t, base: ts.URL, user: "alice", pass: roSecret}
 	ro.want("GET", "/alice/Docs/x.txt", "", nil, 200)
 	ro.want("PUT", "/alice/Docs/z.txt", "z", nil, 403)

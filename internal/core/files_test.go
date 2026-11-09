@@ -177,7 +177,7 @@ func TestMoveRenameProvenance(t *testing.T) {
 		t.Fatalf("UI rename changed provenance: %q", m.OriginalPath)
 	}
 	// a fresh rename by a protocol client (temp file + rename save) updates provenance
-	_, sec := ck2(f.svc.CreateAccessKey(f.ctx, f.alice, "dav", "", false))
+	_, sec := ck2(f.svc.CreateAccessKey(f.ctx, f.alice, "dav", "", false, nil))
 	dav := ck(f.svc.AuthenticateAppPassword(f.ctx, "alice", sec))
 	pr := f.put(t, dav, sp, "/import/scan.pdf.part", "scan")
 	pm := ck(f.svc.MoveLink(f.ctx, dav, pr.File.LinkID, "", "scan.pdf", false))
@@ -378,7 +378,7 @@ func TestPermissions(t *testing.T) {
 	noErr(t, f.svc.DeleteLink(f.ctx, f.bob, r.File.LinkID))
 
 	// read-only access key
-	_, sec := ck2(f.svc.CreateAccessKey(f.ctx, f.alice, "ro", "", true))
+	_, sec := ck2(f.svc.CreateAccessKey(f.ctx, f.alice, "ro", "", true, nil))
 	kp := ck(f.svc.AuthenticateAppPassword(f.ctx, "alice", sec))
 	_, err = f.svc.PutFile(f.ctx, kp, f.home.ID, []string{"x.txt"}, strings.NewReader("x"), core.PutOptions{})
 	wantKind(t, err, core.ErrForbidden)
@@ -388,7 +388,7 @@ func TestReviveOnDeleteAndRecreate(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	sp := f.home.ID
-	_, sec := ck2(f.svc.CreateAccessKey(f.ctx, f.alice, "sftp", "", false))
+	_, sec := ck2(f.svc.CreateAccessKey(f.ctx, f.alice, "sftp", "", false, nil))
 	cl := ck(f.svc.AuthenticateAppPassword(f.ctx, "alice", sec))
 	orig := f.put(t, cl, sp, "/doc.txt", "v1")
 	f.env.Pool.Exec(f.ctx, `UPDATE documents SET created_at = now() - interval '1 hour'`)

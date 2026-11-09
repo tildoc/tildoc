@@ -168,7 +168,7 @@ func (s *Service) ListUsers(ctx context.Context, p *Principal) ([]User, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []User
+	out := []User{}
 	for rows.Next() {
 		u, err := scanUser(rows)
 		if err != nil {
@@ -372,14 +372,18 @@ type AccessKey struct {
 	Label      string     `json:"label"`
 	SpaceID    *string    `json:"space_id"`
 	ReadOnly   bool       `json:"read_only"`
+	ExpiresAt  *time.Time `json:"expires_at"`
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at"`
 }
 
 // CreateAccessKey creates a key for the caller; the secret is returned once.
-func (s *Service) CreateAccessKey(ctx context.Context, p *Principal, label, spaceID string, readOnly bool) (*AccessKey, string, error) {
+func (s *Service) CreateAccessKey(ctx context.Context, p *Principal, label, spaceID string, readOnly bool, expires *time.Time) (*AccessKey, string, error) {
 	if err := requireSession(p); err != nil {
 		return nil, "", err
+	}
+	if expires != nil && !expires.After(s.now()) {
+		return nil, "", errf(ErrInvalid, "the expiry must be in the future")
 	}
 	var space *string
 	if spaceID != "" {
@@ -393,10 +397,10 @@ func (s *Service) CreateAccessKey(ctx context.Context, p *Principal, label, spac
 	if err != nil {
 		return nil, "", err
 	}
-	k := &AccessKey{ID: id, Label: strings.TrimSpace(label), SpaceID: space, ReadOnly: readOnly}
+	k := &AccessKey{ID: id, Label: strings.TrimSpace(label), SpaceID: space, ReadOnly: readOnly, ExpiresAt: expires}
 	err = s.tx(ctx, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `INSERT INTO access_keys(id, user_id, secret_enc, label, space_id, read_only)
-			VALUES($1,$2,$3,$4,$5,$6) RETURNING created_at`, id, p.UserID, enc, k.Label, space, readOnly).Scan(&k.CreatedAt); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO access_keys(id, user_id, secret_enc, label, space_id, read_only, expires_at)
+			VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING created_at`, id, p.UserID, enc, k.Label, space, readOnly, expires).Scan(&k.CreatedAt); err != nil {
 			return err
 		}
 		return s.audit(ctx, tx, p, "access_key.create", "access_key", id, spaceID, map[string]any{"label": k.Label, "read_only": readOnly})
@@ -406,7 +410,7 @@ func (s *Service) CreateAccessKey(ctx context.Context, p *Principal, label, spac
 
 // ListAccessKeys lists the caller's active keys.
 func (s *Service) ListAccessKeys(ctx context.Context, p *Principal) ([]AccessKey, error) {
-	rows, err := s.DB.Query(ctx, `SELECT id, label, space_id::text, read_only, created_at, last_used_at
+	rows, err := s.DB.Query(ctx, `SELECT id, label, space_id::text, read_only, expires_at, created_at, last_used_at
 		FROM access_keys WHERE user_id=$1 AND revoked_at IS NULL ORDER BY created_at`, p.UserID)
 	if err != nil {
 		return nil, err
@@ -415,7 +419,7 @@ func (s *Service) ListAccessKeys(ctx context.Context, p *Principal) ([]AccessKey
 	out := []AccessKey{}
 	for rows.Next() {
 		var k AccessKey
-		if err := rows.Scan(&k.ID, &k.Label, &k.SpaceID, &k.ReadOnly, &k.CreatedAt, &k.LastUsedAt); err != nil {
+		if err := rows.Scan(&k.ID, &k.Label, &k.SpaceID, &k.ReadOnly, &k.ExpiresAt, &k.CreatedAt, &k.LastUsedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, k)
@@ -445,7 +449,7 @@ func (s *Service) AccessKeySecret(ctx context.Context, keyID string) (string, *P
 	err := s.DB.QueryRow(ctx, `
 		SELECT k.secret_enc, k.space_id::text, k.read_only, u.id::text, u.username
 		FROM access_keys k JOIN users u ON u.id = k.user_id
-		WHERE k.id=$1 AND k.revoked_at IS NULL AND u.status = 'active'`, keyID).
+		WHERE k.id=$1 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now()) AND u.status = 'active'`, keyID).
 		Scan(&enc, &space, &p.ReadOnly, &p.UserID, &p.Username)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil, errf(ErrUnauthorized, "unknown access key")
@@ -478,7 +482,7 @@ func (s *Service) AuthenticateAppPassword(ctx context.Context, login, secret str
 		ids = []string{login}
 	} else {
 		rows, err := s.DB.Query(ctx, `SELECT k.id FROM access_keys k JOIN users u ON u.id=k.user_id
-			WHERE u.username=$1 AND k.revoked_at IS NULL`, strings.ToLower(login))
+			WHERE u.username=$1 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())`, strings.ToLower(login))
 		if err != nil {
 			return nil, err
 		}

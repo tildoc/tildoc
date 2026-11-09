@@ -3,6 +3,7 @@ package core_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tildoc/tildoc/internal/core"
 )
@@ -167,7 +168,7 @@ func TestAPIKeyCannotMintCredentials(t *testing.T) {
 	f := newFixture(t)
 	_, token := ck2(f.svc.CreateAPIKey(f.ctx, f.alice, "x", []string{"view"}, []string{f.home.ID}, nil))
 	key := ck(f.svc.APIKeyPrincipal(f.ctx, token))
-	_, _, err := f.svc.CreateAccessKey(f.ctx, key, "x", "", false)
+	_, _, err := f.svc.CreateAccessKey(f.ctx, key, "x", "", false, nil)
 	wantKind(t, err, core.ErrForbidden)
 	_, err = f.svc.AddSSHKey(f.ctx, key, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGJvb2dhbG9vZ2Fib29nYWxvb2dhYm9vZ2Fsb29nYWJvb2c x", "x")
 	wantKind(t, err, core.ErrForbidden)
@@ -243,4 +244,54 @@ func TestAPIKeyRights(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("audit entries naming the key: %d", n)
 	}
+}
+
+func TestCleanups(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	admin := session(t, f.svc, "admin", "supersecret")
+
+	// expired sessions go away, others stay
+	ck2(f.svc.CreateSession(f.ctx, admin))
+	ck2(f.svc.CreateSession(f.ctx, f.alice))
+	_, err := f.svc.DB.Exec(f.ctx, `UPDATE sessions SET expires_at = now() - interval '1 hour' WHERE user_id = $1`, admin.UserID)
+	noErr(t, err)
+	before := f.count(t, `SELECT count(*) FROM sessions`)
+	noErr(t, f.svc.PruneSessions(f.ctx))
+	if after := f.count(t, `SELECT count(*) FROM sessions`); after >= before || after == 0 {
+		t.Fatalf("sessions %d -> %d", before, after)
+	}
+
+	// granting anew tells a new grant from an updated one
+	first := ck(f.svc.SetGrant(f.ctx, f.alice, f.home.ID, "bob", "", "viewer"))
+	second := ck(f.svc.SetGrant(f.ctx, f.alice, f.home.ID, "bob", "", "editor"))
+	if !first.Created || second.Created {
+		t.Fatalf("created: %v, %v", first.Created, second.Created)
+	}
+
+	// drop links store no preset but still read as drop
+	yes := true
+	ck(f.svc.UpdateSettings(f.ctx, admin, core.SettingsUpdate{PublicLinks: &yes}))
+	ck(f.svc.UpdateSpaceSettings(f.ctx, f.alice, f.home.ID, core.SpaceSettings{AllowDropLinks: true}))
+	l, _ := ck2(f.svc.CreateShareLink(f.ctx, f.alice, core.NewShareLink{SpaceID: f.home.ID, Kind: "drop", Preset: "drop"}))
+	if l.Preset != "drop" {
+		t.Fatalf("preset %q", l.Preset)
+	}
+	if n := f.count(t, `SELECT count(*) FROM share_links WHERE preset IS NULL`); n != 1 {
+		t.Fatalf("stored preset: %d", n)
+	}
+
+	// access keys can expire
+	past := time.Now().Add(-time.Hour)
+	_, _, err = f.svc.CreateAccessKey(f.ctx, f.alice, "x", "", false, &past)
+	wantKind(t, err, core.ErrInvalid)
+	future := time.Now().Add(time.Hour)
+	k, _ := ck2(f.svc.CreateAccessKey(f.ctx, f.alice, "x", "", false, &future))
+	if k.ExpiresAt == nil {
+		t.Fatal("no expiry")
+	}
+	_, err = f.svc.DB.Exec(f.ctx, `UPDATE access_keys SET expires_at = now() - interval '1 minute' WHERE id = $1`, k.ID)
+	noErr(t, err)
+	_, _, err = f.svc.AccessKeySecret(f.ctx, k.ID)
+	wantKind(t, err, core.ErrUnauthorized)
 }

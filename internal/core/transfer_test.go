@@ -308,7 +308,7 @@ func TestServerBackupRestore(t *testing.T) {
 	if err := f.svc.DeleteLink(f.ctx, f.alice, old.File.LinkID); err != nil {
 		t.Fatal(err)
 	}
-	key, secret := ck2(f.svc.CreateAccessKey(f.ctx, f.alice, "laptop", "", false))
+	key, secret := ck2(f.svc.CreateAccessKey(f.ctx, f.alice, "laptop", "", false, nil))
 
 	if _, err := f.svc.StartBackup(f.ctx, f.alice, "full"); core.KindOf(err) != core.ErrForbidden {
 		t.Fatalf("non-admin started a backup: %v", err)

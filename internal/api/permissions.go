@@ -114,7 +114,7 @@ func (s *Server) setDocGrant(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, 200, g)
+	return writeJSON(w, grantStatus(g), g)
 }
 
 func (s *Server) deleteDocGrant(w http.ResponseWriter, r *http.Request) error {
@@ -150,7 +150,7 @@ func (s *Server) setInstanceGrant(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, 200, g)
+	return writeJSON(w, grantStatus(g), g)
 }
 
 func (s *Server) deleteInstanceGrant(w http.ResponseWriter, r *http.Request) error {

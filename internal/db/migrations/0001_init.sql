@@ -263,6 +263,7 @@ CREATE TABLE access_keys (
     label        text NOT NULL DEFAULT '',
     space_id     uuid REFERENCES spaces ON DELETE CASCADE,
     read_only    boolean NOT NULL DEFAULT false,
+    expires_at   timestamptz,
     created_at   timestamptz NOT NULL DEFAULT now(),
     last_used_at timestamptz,
     revoked_at   timestamptz
@@ -616,7 +617,6 @@ CREATE TABLE multipart_parts (
     part_number integer NOT NULL CHECK (part_number BETWEEN 1 AND 10000),
     size        bigint NOT NULL CHECK (size >= 0),
     md5         bytea NOT NULL CHECK (length(md5) = 16),
-    path        text NOT NULL,
     created_at  timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (upload_id, part_number)
 );
@@ -629,7 +629,7 @@ CREATE TABLE transfers (
     user_id     uuid NOT NULL REFERENCES users ON DELETE CASCADE,
     status      text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'done', 'failed')),
     options     jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(options) = 'object'),
-    file        text NOT NULL,
+    file        text NOT NULL CHECK (file <> '' AND file !~ '/'), -- name inside the transfer directory
     size        bigint NOT NULL CHECK (size >= 0),
     progress    real NOT NULL DEFAULT 0 CHECK (progress BETWEEN 0 AND 1),
     result      jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(result) = 'object'),
@@ -868,7 +868,7 @@ CREATE TABLE share_links (
     folder_id     uuid, -- drop links: where uploads land
     folder_kind   text NOT NULL DEFAULT 'folder' CHECK (folder_kind = 'folder'), -- makes the FK below accept folders only
     kind          text NOT NULL CHECK (kind IN ('login', 'public', 'drop')),
-    preset        text NOT NULL CHECK (preset IN ('restricted', 'view', 'drop')),
+    preset        text CHECK (preset IN ('restricted', 'view')), -- a drop link has none: it only takes uploads
     label         text NOT NULL DEFAULT '',
     password_hash text,
     expires_at    timestamptz,
@@ -876,7 +876,7 @@ CREATE TABLE share_links (
     created_at    timestamptz NOT NULL DEFAULT now(),
     revoked_at    timestamptz,
     CHECK (num_nonnulls(space_id, document_id) = 1),
-    CHECK ((kind = 'drop') = (preset = 'drop')),
+    CHECK ((kind = 'drop') = (preset IS NULL)),
     CHECK (kind <> 'drop' OR space_id IS NOT NULL),
     CHECK (folder_id IS NULL OR kind = 'drop'),
     FOREIGN KEY (folder_id, space_id, folder_kind) REFERENCES entries (id, space_id, kind) ON DELETE CASCADE

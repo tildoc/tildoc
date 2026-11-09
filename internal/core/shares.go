@@ -32,7 +32,7 @@ type ShareLink struct {
 	creatorID   string
 }
 
-const linkSelect = `SELECT l.id::text, l.space_id::text, l.document_id::text, l.folder_id::text, l.kind, l.preset, l.label,
+const linkSelect = `SELECT l.id::text, l.space_id::text, l.document_id::text, l.folder_id::text, l.kind, coalesce(l.preset, 'drop'), l.label,
 	l.password_hash IS NOT NULL, l.expires_at, u.username, l.created_at, l.revoked_at, l.created_by::text
 	FROM share_links l JOIN users u ON u.id = l.created_by`
 
@@ -52,6 +52,14 @@ type NewShareLink struct {
 	Label      string     `json:"label"`
 	Password   string     `json:"password"`
 	ExpiresAt  *time.Time `json:"expires_at"`
+}
+
+// presetColumn: a drop link stores no preset.
+func presetColumn(preset string) *string {
+	if preset == "drop" {
+		return nil
+	}
+	return &preset
 }
 
 // presetNeed is what the link's creator must hold, now and on every use.
@@ -154,7 +162,7 @@ func (s *Service) CreateShareLink(ctx context.Context, p *Principal, n NewShareL
 	if err := s.tx(ctx, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `INSERT INTO share_links(token_hash, space_id, document_id, folder_id, kind, preset, label, password_hash, expires_at, created_by)
 			VALUES($1,$2::uuid,$3::uuid,$4::uuid,$5,$6,$7,$8,$9,$10) RETURNING id::text`,
-			tokenHash(token), nonEmpty(n.SpaceID), nonEmpty(n.DocumentID), folderID, n.Kind, n.Preset, strings.TrimSpace(n.Label), pwHash, n.ExpiresAt, p.UserID).Scan(&id); err != nil {
+			tokenHash(token), nonEmpty(n.SpaceID), nonEmpty(n.DocumentID), folderID, n.Kind, presetColumn(n.Preset), strings.TrimSpace(n.Label), pwHash, n.ExpiresAt, p.UserID).Scan(&id); err != nil {
 			return err
 		}
 		return s.audit(ctx, tx, p, "share_link.create", "share_link", id, n.SpaceID, map[string]any{"document_id": nonEmpty(n.DocumentID), "kind": n.Kind, "preset": n.Preset, "has_password": pwHash != nil, "expires_at": n.ExpiresAt})
@@ -376,6 +384,12 @@ func (s *Service) ResolveShare(ctx context.Context, linkID, sess string, user *P
 // PruneShareSessions deletes expired link sessions (housekeeping).
 func (s *Service) PruneShareSessions(ctx context.Context) error {
 	_, err := s.DB.Exec(ctx, `DELETE FROM share_sessions WHERE expires_at < now()`)
+	return err
+}
+
+// PruneSessions removes expired login sessions.
+func (s *Service) PruneSessions(ctx context.Context) error {
+	_, err := s.DB.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now()`)
 	return err
 }
 

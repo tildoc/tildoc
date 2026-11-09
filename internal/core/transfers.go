@@ -85,7 +85,7 @@ func (s *Service) CreateTransfer(ctx context.Context, p *Principal, kind string,
 	t := &Transfer{Kind: kind, Options: opt, Size: n, Status: "queued"}
 	err = s.tx(ctx, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `INSERT INTO transfers(kind, user_id, options, file, size) VALUES($1,$2,$3,$4,$5)
-			RETURNING id::text, created_at`, kind, p.UserID, optJSON, tmp.Name(), n).Scan(&t.ID, &t.CreatedAt); err != nil {
+			RETURNING id::text, created_at`, kind, p.UserID, optJSON, filepath.Base(tmp.Name()), n).Scan(&t.ID, &t.CreatedAt); err != nil {
 			return err
 		}
 		return Enqueue(ctx, tx, JobTransfer, map[string]string{"id": t.ID}, JobTransfer+":"+t.ID, time.Time{})
@@ -164,6 +164,7 @@ func (s *Service) RunTransfer(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	file = filepath.Join(s.transferDir(), file)
 	var opt ImportOptions
 	optErr := json.Unmarshal(opts, &opt)
 	finish := func(result any, runErr error) error {

@@ -103,16 +103,16 @@ func itoa(n int) string {
 }
 
 // RecordPart stores part metadata (the file is written by the caller).
-func (s *Service) RecordPart(ctx context.Context, uploadID string, n int, size int64, md5 []byte, path string) error {
-	_, err := s.DB.Exec(ctx, `INSERT INTO multipart_parts(upload_id, part_number, size, md5, path) VALUES($1,$2,$3,$4,$5)
-		ON CONFLICT (upload_id, part_number) DO UPDATE SET size=EXCLUDED.size, md5=EXCLUDED.md5, path=EXCLUDED.path, created_at=now()`,
-		uploadID, n, size, md5, path)
+func (s *Service) RecordPart(ctx context.Context, uploadID string, n int, size int64, md5 []byte) error {
+	_, err := s.DB.Exec(ctx, `INSERT INTO multipart_parts(upload_id, part_number, size, md5) VALUES($1,$2,$3,$4)
+		ON CONFLICT (upload_id, part_number) DO UPDATE SET size=EXCLUDED.size, md5=EXCLUDED.md5, created_at=now()`,
+		uploadID, n, size, md5)
 	return err
 }
 
 // ListParts returns all parts of an upload ordered by number.
 func (s *Service) ListParts(ctx context.Context, uploadID string) ([]Part, error) {
-	rows, err := s.DB.Query(ctx, `SELECT part_number, size, md5, path, created_at FROM multipart_parts WHERE upload_id=$1 ORDER BY part_number`, uploadID)
+	rows, err := s.DB.Query(ctx, `SELECT part_number, size, md5, created_at FROM multipart_parts WHERE upload_id=$1 ORDER BY part_number`, uploadID)
 	if err != nil {
 		return nil, err
 	}
@@ -121,10 +121,11 @@ func (s *Service) ListParts(ctx context.Context, uploadID string) ([]Part, error
 	for rows.Next() {
 		var pt Part
 		var md5 []byte
-		if err := rows.Scan(&pt.Number, &pt.Size, &md5, &pt.Path, &pt.CreatedAt); err != nil {
+		if err := rows.Scan(&pt.Number, &pt.Size, &md5, &pt.CreatedAt); err != nil {
 			return nil, err
 		}
 		pt.MD5 = hex.EncodeToString(md5)
+		pt.Path = s.PartPath(uploadID, pt.Number)
 		out = append(out, pt)
 	}
 	return out, rows.Err()

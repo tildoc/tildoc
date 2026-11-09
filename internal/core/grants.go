@@ -12,6 +12,7 @@ import (
 // Grant is one row of a permission matrix: a user or team with a role and/or
 // individual permissions, on a space, a document or the instance.
 type Grant struct {
+	Created     bool      `json:"-"` // this call made it; it did not exist before
 	ID          string    `json:"id"`
 	SpaceID     *string   `json:"space_id"`
 	DocumentID  *string   `json:"document_id"`
@@ -86,7 +87,7 @@ func (s *Service) resolveSubject(ctx context.Context, p *Principal, user, teamID
 }
 
 // saveGrantTx creates or replaces one matrix row.
-func saveGrantTx(ctx context.Context, tx pgx.Tx, p *Principal, spaceID, docID, userID, teamID *string, roleID *string, extra []string) (string, error) {
+func saveGrantTx(ctx context.Context, tx pgx.Tx, p *Principal, spaceID, docID, userID, teamID *string, roleID *string, extra []string) (string, bool, error) {
 	conflict := func() string {
 		switch {
 		case spaceID != nil && userID != nil:
@@ -103,17 +104,18 @@ func saveGrantTx(ctx context.Context, tx pgx.Tx, p *Principal, spaceID, docID, u
 		return `(team_id) WHERE space_id IS NULL AND document_id IS NULL AND team_id IS NOT NULL`
 	}()
 	var id string
+	var created bool
 	if err := tx.QueryRow(ctx, `INSERT INTO grants(space_id, document_id, user_id, team_id, role_id, created_by)
 		VALUES($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid)
-		ON CONFLICT `+conflict+` DO UPDATE SET role_id = EXCLUDED.role_id RETURNING id::text`,
-		spaceID, docID, userID, teamID, roleID, p.userRef()).Scan(&id); err != nil {
-		return "", err
+		ON CONFLICT `+conflict+` DO UPDATE SET role_id = EXCLUDED.role_id RETURNING id::text, xmax = 0`,
+		spaceID, docID, userID, teamID, roleID, p.userRef()).Scan(&id, &created); err != nil {
+		return "", false, err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM grant_permissions WHERE grant_id=$1`, id); err != nil {
-		return "", err
+		return "", false, err
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO grant_permissions(grant_id, permission) SELECT $1, unnest($2::text[])`, id, extra)
-	return id, err
+	return id, created, err
 }
 
 func grantDetails(userID, team *string, role string, extra []string) map[string]any {
@@ -177,9 +179,10 @@ func (s *Service) SetGrant(ctx context.Context, p *Principal, spaceID, user, tea
 		return nil, err
 	}
 	var id string
+	var created bool
 	err = s.tx(ctx, func(tx pgx.Tx) error {
 		var err error
-		if id, err = saveGrantTx(ctx, tx, p, &spaceID, nil, userID, team, roleID, extra); err != nil {
+		if id, created, err = saveGrantTx(ctx, tx, p, &spaceID, nil, userID, team, roleID, extra); err != nil {
 			return err
 		}
 		return s.audit(ctx, tx, p, "grant.set", "space", spaceID, spaceID, grantDetails(userID, team, role, extra))
@@ -187,7 +190,15 @@ func (s *Service) SetGrant(ctx context.Context, p *Principal, spaceID, user, tea
 	if err != nil {
 		return nil, err
 	}
-	return s.oneGrant(ctx, id)
+	return s.savedGrant(ctx, id, created)
+}
+
+func (s *Service) savedGrant(ctx context.Context, id string, created bool) (*Grant, error) {
+	g, err := s.oneGrant(ctx, id)
+	if err == nil {
+		g.Created = created
+	}
+	return g, err
 }
 
 func (s *Service) oneGrant(ctx context.Context, id string) (*Grant, error) {
@@ -278,9 +289,10 @@ func (s *Service) SetDocumentGrant(ctx context.Context, p *Principal, docID, use
 		return nil, err
 	}
 	var id string
+	var created bool
 	err = s.tx(ctx, func(tx pgx.Tx) error {
 		var err error
-		if id, err = saveGrantTx(ctx, tx, p, nil, &docID, userID, team, roleID, extra); err != nil {
+		if id, created, err = saveGrantTx(ctx, tx, p, nil, &docID, userID, team, roleID, extra); err != nil {
 			return err
 		}
 		return s.audit(ctx, tx, p, "grant.set", "document", docID, spaceID, grantDetails(userID, team, role, extra))
@@ -288,7 +300,7 @@ func (s *Service) SetDocumentGrant(ctx context.Context, p *Principal, docID, use
 	if err != nil {
 		return nil, err
 	}
-	return s.oneGrant(ctx, id)
+	return s.savedGrant(ctx, id, created)
 }
 
 // DeleteDocumentGrant revokes a share of a single file.
@@ -371,6 +383,7 @@ func (s *Service) SetInstanceGrant(ctx context.Context, p *Principal, user, team
 		return nil, err
 	}
 	var id string
+	var created bool
 	err = s.tx(ctx, func(tx pgx.Tx) error {
 		if userID != nil && role != "administrator" {
 			var admin bool
@@ -384,7 +397,7 @@ func (s *Service) SetInstanceGrant(ctx context.Context, p *Principal, user, team
 			}
 		}
 		var err error
-		if id, err = saveGrantTx(ctx, tx, p, nil, nil, userID, team, roleID, extra); err != nil {
+		if id, created, err = saveGrantTx(ctx, tx, p, nil, nil, userID, team, roleID, extra); err != nil {
 			return err
 		}
 		return s.audit(ctx, tx, p, "grant.set", "instance", "", "", grantDetails(userID, team, role, extra))
@@ -392,7 +405,7 @@ func (s *Service) SetInstanceGrant(ctx context.Context, p *Principal, user, team
 	if err != nil {
 		return nil, err
 	}
-	return s.oneGrant(ctx, id)
+	return s.savedGrant(ctx, id, created)
 }
 
 // DeleteInstanceGrant takes instance permissions away.

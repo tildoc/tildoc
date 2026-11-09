@@ -180,14 +180,14 @@ var apiDocs = map[string]routeDoc{
 	"POST /api/v1/me/password": {Summary: "Change the caller's password.", Tag: tagAccount, Body: typ[changePasswordBody](), Note: "A wrong current password answers 403."},
 
 	// keys
-	"GET /api/v1/me/access-keys":         {Summary: "List the caller's access keys for WebDAV, SFTP and S3.", Tag: tagKeys, Resp: typ[[]core.AccessKey]()},
-	"POST /api/v1/me/access-keys":        {Summary: "Create an access key.", Tag: tagKeys, Auth: authSession, Body: typ[createAccessKeyBody](), Resp: typ[accessKeyCreated](), Status: 201, Note: "The secret is returned only here.", Errs: []int{404}},
-	"DELETE /api/v1/me/access-keys/{id}": {Summary: "Revoke an access key.", Tag: tagKeys},
-	"GET /api/v1/me/ssh-keys":            {Summary: "List the caller's SSH keys.", Tag: tagKeys, Resp: typ[[]core.SSHKey]()},
-	"POST /api/v1/me/ssh-keys":           {Summary: "Register an SSH public key.", Tag: tagKeys, Auth: authSession, Body: typ[addSSHKeyBody](), Resp: typ[core.SSHKey](), Status: 201, Errs: []int{409}},
-	"DELETE /api/v1/me/ssh-keys/{id}":    {Summary: "Remove an SSH key.", Tag: tagKeys},
-	"GET /api/v1/me/api-keys":            {Summary: "List the caller's API keys.", Tag: tagKeys, Auth: authSession, Resp: typ[[]core.APIKey]()},
-	"POST /api/v1/me/api-keys":           {Summary: "Create an API key.", Tag: tagKeys, Auth: authSession, Body: typ[createAPIKeyBody](), Resp: typ[apiKeyCreated](), Status: 201, Note: "The token is returned only here.", Errs: []int{404}},
+	"GET /api/v1/me/access-keys":               {Summary: "List the caller's access keys for WebDAV, SFTP and S3.", Tag: tagKeys, Resp: typ[[]core.AccessKey]()},
+	"POST /api/v1/me/access-keys":              {Summary: "Create an access key.", Tag: tagKeys, Auth: authSession, Body: typ[createAccessKeyBody](), Resp: typ[accessKeyCreated](), Status: 201, Note: "The secret is returned only here.", Errs: []int{404}},
+	"DELETE /api/v1/me/access-keys/{id}":       {Summary: "Revoke an access key.", Tag: tagKeys},
+	"GET /api/v1/me/ssh-keys":                  {Summary: "List the caller's SSH keys.", Tag: tagKeys, Resp: typ[[]core.SSHKey]()},
+	"POST /api/v1/me/ssh-keys":                 {Summary: "Register an SSH public key.", Tag: tagKeys, Auth: authSession, Body: typ[addSSHKeyBody](), Resp: typ[core.SSHKey](), Status: 201, Errs: []int{409}},
+	"DELETE /api/v1/me/ssh-keys/{id}":          {Summary: "Remove an SSH key.", Tag: tagKeys},
+	"GET /api/v1/me/api-keys":                  {Summary: "List the caller's API keys.", Tag: tagKeys, Auth: authSession, Resp: typ[[]core.APIKey]()},
+	"POST /api/v1/me/api-keys":                 {Summary: "Create an API key.", Tag: tagKeys, Auth: authSession, Body: typ[createAPIKeyBody](), Resp: typ[apiKeyCreated](), Status: 201, Note: "The token is returned only here.", Errs: []int{404}},
 	"GET /api/v1/admin/plugins":                {Summary: "List the installed plugins.", Tag: tagPlugins, Inst: "plugins.manage", Resp: typ[[]core.PluginInfo]()},
 	"PATCH /api/v1/admin/plugins/{name}":       {Summary: "Enable a plugin, set its priority, or whether spaces may opt out.", Tag: tagPlugins, Inst: "plugins.manage", Body: typ[pluginUpdateBody](), Errs: []int{404}},
 	"POST /api/v1/admin/plugins/{name}/rerun":  {Summary: "Run a plugin again on everything it has seen.", Tag: tagPlugins, Inst: "plugins.manage", Resp: typ[queuedResponse](), Errs: []int{404}},
@@ -202,10 +202,10 @@ var apiDocs = map[string]routeDoc{
 	"POST /api/v1/plugin/jobs/{id}/complete":   {Summary: "Finish a job with its results.", Tag: tagPlugins, Auth: authPlugin, Body: typ[stepChangesBody](), Note: "Only what the plugin declared is accepted.", Errs: []int{400, 403, 404}},
 	"POST /api/v1/plugin/jobs/{id}/fail":       {Summary: "Report that a job could not be finished.", Tag: tagPlugins, Auth: authPlugin, Body: typ[jobFailBody](), Errs: []int{404}},
 
-	"PATCH /api/v1/me/api-keys/{id}":     {Summary: "Replace the permissions of an API key.", Tag: tagKeys, Auth: authSession, Body: typ[updateAPIKeyBody](), Resp: typ[core.APIKey](), Note: "A key never gains permissions on its own. Newly added ones must be held by the user.", Errs: []int{404}},
-	"DELETE /api/v1/me/api-keys/{id}":    {Summary: "Revoke an API key.", Tag: tagKeys, Auth: authSession},
-	"POST /api/v1/me/drop-in-keys":       {Summary: "Create a Drop-In key for one space or folder.", Tag: tagKeys, Auth: authSession, Body: typ[createDropInKeyBody](), Resp: typ[dropInKeyCreated](), Status: 201, Note: "The token is returned only here.", Errs: []int{404}},
-	"PUT /api/v1/drop/{name}":            {Summary: "Upload one new file with a Drop-In key.", Tag: tagKeys, Auth: authDropKey, RawBody: contentStream, Errs: []int{400, 409, 413}},
+	"PATCH /api/v1/me/api-keys/{id}":  {Summary: "Replace the permissions of an API key.", Tag: tagKeys, Auth: authSession, Body: typ[updateAPIKeyBody](), Resp: typ[core.APIKey](), Note: "A key never gains permissions on its own. Newly added ones must be held by the user.", Errs: []int{404}},
+	"DELETE /api/v1/me/api-keys/{id}": {Summary: "Revoke an API key.", Tag: tagKeys, Auth: authSession},
+	"POST /api/v1/me/drop-in-keys":    {Summary: "Create a Drop-In key for one space or folder.", Tag: tagKeys, Auth: authSession, Body: typ[createDropInKeyBody](), Resp: typ[dropInKeyCreated](), Status: 201, Note: "The token is returned only here.", Errs: []int{404}},
+	"PUT /api/v1/drop/{name}":         {Summary: "Upload one new file with a Drop-In key.", Tag: tagKeys, Auth: authDropKey, RawBody: contentStream, Errs: []int{400, 409, 413}},
 
 	// users
 	"GET /api/v1/users":               {Summary: "List users.", Tag: tagUsers, Resp: typ[[]core.User](), Note: "Users waiting for approval are listed only with users.manage."},
@@ -247,10 +247,10 @@ var apiDocs = map[string]routeDoc{
 
 	// sharing
 	"GET /api/v1/spaces/{id}/grants":               {Summary: "List a space's grants.", Tag: tagSharing, Resp: typ[[]core.Grant](), Errs: []int{403}},
-	"POST /api/v1/spaces/{id}/grants":              {Summary: "Create or update a grant on a space.", Tag: tagSharing, Body: typ[grantBody](), Resp: typ[core.Grant]()},
+	"POST /api/v1/spaces/{id}/grants":              {Summary: "Create or update a grant on a space.", Tag: tagSharing, Body: typ[grantBody](), Resp: typ[core.Grant](), AltStatus: 201, AltStatusDesc: "A new grant was created."},
 	"DELETE /api/v1/spaces/{id}/grants/{grant}":    {Summary: "Delete a grant on a space.", Tag: tagSharing, Auth: authSession},
 	"GET /api/v1/documents/{id}/grants":            {Summary: "List a document's grants.", Tag: tagSharing, Resp: typ[[]core.Grant](), Errs: []int{403}},
-	"POST /api/v1/documents/{id}/grants":           {Summary: "Share one document with a user or team.", Tag: tagSharing, Body: typ[grantBody](), Resp: typ[core.Grant]()},
+	"POST /api/v1/documents/{id}/grants":           {Summary: "Share one document with a user or team.", Tag: tagSharing, Body: typ[grantBody](), Resp: typ[core.Grant](), AltStatus: 201, AltStatusDesc: "A new grant was created."},
 	"DELETE /api/v1/documents/{id}/grants/{grant}": {Summary: "Delete a grant on a document.", Tag: tagSharing},
 	"GET /api/v1/spaces/{id}/share-links":          {Summary: "List a space's share links.", Tag: tagSharing, Resp: typ[[]core.ShareLink]()},
 	"GET /api/v1/documents/{id}/share-links":       {Summary: "List a document's share links.", Tag: tagSharing, Resp: typ[[]core.ShareLink]()},
@@ -273,7 +273,7 @@ var apiDocs = map[string]routeDoc{
 	"PATCH /api/v1/roles/{id}":               {Summary: "Change a role.", Tag: tagRoles, Auth: authSession, Inst: "roles.manage", Body: typ[updateRoleBody](), Resp: typ[core.Role](), Errs: []int{409}},
 	"DELETE /api/v1/roles/{id}":              {Summary: "Delete a role.", Tag: tagRoles, Auth: authSession, Inst: "roles.manage", Errs: []int{400, 409}},
 	"GET /api/v1/instance/grants":            {Summary: "List instance grants.", Tag: tagRoles, Inst: "roles.manage", Resp: typ[[]core.Grant]()},
-	"POST /api/v1/instance/grants":           {Summary: "Create or update an instance grant.", Tag: tagRoles, Inst: "roles.manage", Body: typ[grantBody](), Resp: typ[core.Grant]()},
+	"POST /api/v1/instance/grants":           {Summary: "Create or update an instance grant.", Tag: tagRoles, Inst: "roles.manage", Body: typ[grantBody](), Resp: typ[core.Grant](), AltStatus: 201, AltStatusDesc: "A new grant was created."},
 	"DELETE /api/v1/instance/grants/{grant}": {Summary: "Delete an instance grant.", Tag: tagRoles, Inst: "roles.manage"},
 
 	// folders
@@ -517,9 +517,10 @@ type changePasswordBody struct {
 }
 
 type createAccessKeyBody struct {
-	Label    string `json:"label"`
-	SpaceID  string `json:"space_id"`
-	ReadOnly bool   `json:"read_only"`
+	Label     string     `json:"label"`
+	SpaceID   string     `json:"space_id"`
+	ReadOnly  bool       `json:"read_only"`
+	ExpiresAt *time.Time `json:"expires_at"`
 }
 
 type addSSHKeyBody struct {
