@@ -141,18 +141,12 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if s.Cfg.MaxUploadBytes > 0 {
-		r.Body = http.MaxBytesReader(w, r.Body, s.Cfg.MaxUploadBytes)
-	}
+	s.limitUpload(w, r)
 	opt := core.PutOptions{Protocol: "web", ImportID: r.URL.Query().Get("import"), CreateParents: true}
 	uploadConditions(r, &opt)
 	res, err := s.Svc.PutFile(r.Context(), p, folder.SpaceID, append(base, relSegs...), r.Body, opt)
-	var mbe *http.MaxBytesError
-	if errors.As(err, &mbe) {
-		return &core.Error{Kind: core.ErrTooLarge, Msg: "file exceeds the upload limit"}
-	}
 	if err != nil {
-		return err
+		return uploadError(err)
 	}
 	status := 200
 	if res.NewLink {
@@ -297,12 +291,10 @@ func (s *Server) documentText(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) addVersion(w http.ResponseWriter, r *http.Request) error {
-	if s.Cfg.MaxUploadBytes > 0 {
-		r.Body = http.MaxBytesReader(w, r.Body, s.Cfg.MaxUploadBytes)
-	}
+	s.limitUpload(w, r)
 	d, err := s.Svc.AddDocumentVersion(r.Context(), principal(r), r.PathValue("id"), r.Body, "web")
 	if err != nil {
-		return err
+		return uploadError(err)
 	}
 	return writeJSON(w, 201, d)
 }

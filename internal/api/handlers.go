@@ -226,7 +226,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, username, 
 	ip := ClientIP(r, s.Cfg.TrustedProxies)
 	keys := []string{"ip:" + ip, "login:" + strings.ToLower(username)}
 	if !s.Limiter.Allowed(keys...) {
-		return &core.Error{Kind: core.ErrForbidden, Msg: "too many failed attempts, try again later"}
+		return &core.Error{Kind: core.ErrTooMany, Msg: "too many failed attempts, try again later"}
 	}
 	p, err := s.Svc.Authenticate(r.Context(), username, password)
 	if err != nil {

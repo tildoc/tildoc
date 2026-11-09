@@ -205,11 +205,9 @@ func (s *Server) createDropInKey(w http.ResponseWriter, r *http.Request) error {
 
 // dropIn takes one file per request: curl -T file -H "Authorization: Bearer ..." .../api/v1/drop/
 func (s *Server) dropIn(w http.ResponseWriter, r *http.Request) error {
-	if s.Cfg.MaxUploadBytes > 0 {
-		r.Body = http.MaxBytesReader(w, r.Body, s.Cfg.MaxUploadBytes)
-	}
+	s.limitUpload(w, r)
 	if err := s.Svc.DropIn(r.Context(), principal(r), r.PathValue("name"), r.Body); err != nil {
-		return err
+		return uploadError(err)
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
@@ -410,11 +408,9 @@ func (s *Server) shareContent(w http.ResponseWriter, r *http.Request, a *core.Sh
 }
 
 func (s *Server) shareUpload(w http.ResponseWriter, r *http.Request, a *core.ShareAccess) error {
-	if s.Cfg.MaxUploadBytes > 0 {
-		r.Body = http.MaxBytesReader(w, r.Body, s.Cfg.MaxUploadBytes)
-	}
+	s.limitUpload(w, r)
 	if err := s.Svc.ShareUpload(r.Context(), a, r.URL.Query().Get("name"), r.Body); err != nil {
-		return err
+		return uploadError(err)
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil

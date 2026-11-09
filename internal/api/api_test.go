@@ -293,7 +293,7 @@ func TestLoginRateLimit(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		anon.do("POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": fmt.Sprint("wrong", i)}, nil)
 	}
-	expect(t, anon.do("POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": "supersecret"}, nil), 403, "rate limited")
+	expect(t, anon.do("POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": "supersecret"}, nil), 429, "rate limited")
 }
 
 func TestPrefsAndPDFSandbox(t *testing.T) {

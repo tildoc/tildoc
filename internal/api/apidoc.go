@@ -161,7 +161,7 @@ var apiDocs = map[string]routeDoc{
 	"POST /api/v1/setup": {Summary: "Create the first administrator and sign in.", Tag: tagAuth, Auth: authPublic, Body: typ[credentialsBody](), Resp: typ[loginResponse](),
 		Note: "Also sets the session cookie.", Errs: []int{403}},
 	"POST /api/v1/auth/login": {Summary: "Sign in with a username and password.", Tag: tagAuth, Auth: authPublic, Body: typ[credentialsBody](), Resp: typ[loginResponse](),
-		Note: "Also sets the session cookie. Repeated failures answer 403 for a while.", Errs: []int{401, 403}},
+		Note: "Also sets the session cookie. Repeated failures answer 429 for a while.", Errs: []int{401, 403, 429}},
 	"POST /api/v1/auth/logout":   {Summary: "End the session of the cookie or bearer token.", Tag: tagAuth, Auth: authPublic},
 	"GET /api/v1/auth/providers": {Summary: "List the external login providers.", Tag: tagAuth, Auth: authPublic, Resp: typ[[]authProvider]()},
 	"GET /api/v1/auth/google/start": {Summary: "Start a Google sign-in.", Tag: tagAuth, Auth: authPublic, Redirect: "To Google, or to /login?error=provider.",

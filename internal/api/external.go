@@ -8,6 +8,22 @@ import (
 	"github.com/tildoc/tildoc/internal/core"
 )
 
+// limitUpload caps the request body at the configured upload limit.
+func (s *Server) limitUpload(w http.ResponseWriter, r *http.Request) {
+	if s.Cfg.MaxUploadBytes > 0 {
+		r.Body = http.MaxBytesReader(w, r.Body, s.Cfg.MaxUploadBytes)
+	}
+}
+
+// uploadError reports a body over the limit as too large.
+func uploadError(err error) error {
+	var mbe *http.MaxBytesError
+	if errors.As(err, &mbe) {
+		return &core.Error{Kind: core.ErrTooLarge, Msg: "file exceeds the upload limit"}
+	}
+	return err
+}
+
 // uploadConditions reads the optional checks of an upload.
 func uploadConditions(r *http.Request, opt *core.PutOptions) {
 	opt.SHA256 = r.Header.Get("X-Content-SHA256")
@@ -20,18 +36,12 @@ func (s *Server) putExternal(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if s.Cfg.MaxUploadBytes > 0 {
-		r.Body = http.MaxBytesReader(w, r.Body, s.Cfg.MaxUploadBytes)
-	}
+	s.limitUpload(w, r)
 	opt := core.PutOptions{Protocol: "api"}
 	uploadConditions(r, &opt)
 	res, err := s.Svc.PutExternal(r.Context(), principal(r), r.PathValue("id"), r.PathValue("source"), r.PathValue("ref"), segs, r.Body, opt)
-	var mbe *http.MaxBytesError
-	if errors.As(err, &mbe) {
-		return &core.Error{Kind: core.ErrTooLarge, Msg: "file exceeds the upload limit"}
-	}
 	if err != nil {
-		return err
+		return uploadError(err)
 	}
 	status := 200
 	if res.NewLink {
