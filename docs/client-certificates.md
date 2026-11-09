@@ -25,7 +25,7 @@ To keep the files elsewhere, set `TILDOC_CLIENT_CA_DIR` in `deploy/.env`. If the
 |---|---|
 | Web UI, REST API, WebDAV | yes |
 | Office server subdomain | yes |
-| S3 port | only with `TILDOC_CLIENT_CERT_S3=on`, because not every S3 client can present a certificate |
+| S3 (`s3.<domain>`) | only with `TILDOC_CLIENT_CERT_S3=on`, because not every S3 client can present a certificate |
 | SFTP | no, it does not go through nginx |
 | WOPI | not affected, it is internal to the compose network |
 

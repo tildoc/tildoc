@@ -34,8 +34,6 @@ ONLYOFFICE (default):
 ```
 COMPOSE_PROFILES=onlyoffice
 TILDOC_OFFICE_UPSTREAM=onlyoffice:80
-TILDOC_OFFICE_SERVER_NAME=office.localhost
-TILDOC_OFFICE_URL=https://office.localhost:8443
 ```
 
 Collabora:
@@ -43,8 +41,6 @@ Collabora:
 ```
 COMPOSE_PROFILES=collabora
 TILDOC_OFFICE_UPSTREAM=collabora:9980
-TILDOC_OFFICE_SERVER_NAME=office.localhost
-TILDOC_OFFICE_URL=https://office.localhost:8443
 ```
 
 Then start the stack:
@@ -66,15 +62,13 @@ https://office.localhost:8443/hosting/discovery
 
 Browsers resolve `*.localhost` by themselves, so a local test needs no DNS
 entry. On a server, use a real subdomain that resolves to the host and is
-covered by the certificate, for example:
+covered by the certificate. The office server's address is
+`<TILDOC_OFFICE_SUBDOMAIN>.<TILDOC_DOMAIN>` on the HTTPS port (default subdomain
+`office`), so `TILDOC_DOMAIN=example.org` gives `office.example.org`.
 
-```
-TILDOC_OFFICE_SERVER_NAME=office.example.org
-TILDOC_OFFICE_URL=https://office.example.org:8443
-```
-
-`TILDOC_OFFICE_URL` must include the port when it isn't 443, and must be a
-different origin than `TILDOC_PUBLIC_URL`; tildoc refuses to start otherwise.
+Set `TILDOC_OFFICE_URL` only if clients reach it at another address, for example
+behind a further reverse proxy. It must be a different origin than
+`TILDOC_PUBLIC_URL`; tildoc refuses to start otherwise.
 
 ## Switching
 

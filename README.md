@@ -228,7 +228,7 @@ for design details and decisions.
 ```mermaid
 flowchart LR
   B[Browser] -- https :8443 --> N[nginx]
-  D[Dolphin / rclone / aws-cli] -- webdavs :8443 / S3 :9443 --> N
+  D[Dolphin / rclone / aws-cli] -- webdavs and S3 :8443 --> N
   D -- sftp :2222 --> S
   N --> S[tildoc serve<br/>REST · WebDAV · S3 · SFTP]
   S --> P[(PostgreSQL<br/>metadata · search · job queue)]
@@ -261,13 +261,17 @@ form works only while no account exists, so do this right after the first start.
 
 On first start nginx generates a self-signed certificate. For production, mount
 real certificates (`fullchain.pem`, `privkey.pem`) into the `certs` volume
-(`/etc/nginx/certs`) and set `TILDOC_SERVER_NAME` / `TILDOC_PUBLIC_URL`.
+(`/etc/nginx/certs`) and set `TILDOC_DOMAIN`.
 
 | Port | Service |
 |------|---------|
 | 8443 | Web UI, REST API (`/api`), WebDAV (`/dav`), all via nginx TLS |
-| 9443 | S3 API via nginx TLS (path-style: `https://host:9443/<space-slug>/<key>`) |
+| 8443 at `s3.<domain>` | S3 API via nginx TLS (path-style: `https://s3.<domain>:8443/<space-slug>/<key>`) |
 | 2222 | SFTP (SSH, direct) |
+
+Domain and ports are set once, in the first block of `deploy/.env`. For several stacks on one host, give each its own env file with its own `TILDOC_STACK`, `TILDOC_DOMAIN` (or the same domain with other ports) and ports, and pass it with `--env-file`. Containers, networks and volumes are separate per stack.
+
+Local builds with `--build` overwrite the shared image tag, so stacks built locally need different `TILDOC_VERSION` values. `s3.localhost` and `office.localhost` resolve by themselves in browsers; other clients may need an entry in `/etc/hosts`. Each stack uses five Docker networks; a default Docker address pool runs out after five or six stacks (`default-address-pools` in `daemon.json` raises it).
 
 Admin CLI (inside the server container):
 
@@ -288,7 +292,7 @@ All settings are `TILDOC_*` environment variables (template: `deploy/.env.exampl
 | `TILDOC_MASTER_KEY` | required | 32 bytes base64; encrypts access-key secrets. **Back it up.** |
 | `TILDOC_DATA_DIR` | `./data` | Blob store + SSH host key |
 | `TILDOC_HTTP_ADDR` / `_S3_ADDR` / `_SFTP_ADDR` | `:8080` / `:9000` / `:2222` | listeners (`SFTP_ADDR=off` disables SFTP) |
-| `TILDOC_PUBLIC_URL`, `_S3_PUBLIC_URL`, `_SFTP_PUBLIC_ADDR` | localhost | shown in the UI's connection help |
+| `TILDOC_PUBLIC_URL`, `_S3_PUBLIC_URL`, `_SFTP_PUBLIC_ADDR` | derived in compose from `TILDOC_DOMAIN` and the ports | shown in the UI's connection help |
 | `TILDOC_TRUSTED_PROXIES` | – | CIDRs whose `X-Forwarded-For` is trusted (rate limiting) |
 | `TILDOC_TRASH_RETENTION` | `30d` | trash purge delay |
 | `TILDOC_MAX_UPLOAD_BYTES` | 50 GiB | per-file limit |
@@ -371,7 +375,7 @@ type = s3
 provider = Other
 access_key_id = <key id>
 secret_access_key = <secret>
-endpoint = https://<host>:9443
+endpoint = https://s3.<domain>:8443
 region = us-east-1
 directory_markers = true
 ```

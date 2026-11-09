@@ -5,12 +5,15 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="$(mktemp -d)"
 P=tildoc-e2e
-HTTPS=18443 S3P=19443 SFTPP=12223
+HTTPS=18443 SFTPP=12223
 ENVF="$WORK/.env"
-DC=(docker compose -p $P -f "$ROOT/deploy/docker-compose.yml" --env-file "$ENVF")
+DC=(docker compose -f "$ROOT/deploy/docker-compose.yml" --env-file "$ENVF")
+ENV2="$WORK/.env2"
+DC2=(docker compose -f "$ROOT/deploy/docker-compose.yml" --env-file "$ENV2")
 
 cleanup() {
   [ "${KEEP:-}" = "" ] && "${DC[@]}" down -v >/dev/null 2>&1 || true
+  [ -f "$ENV2" ] && "${DC2[@]}" down -v >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -21,12 +24,9 @@ cat >"$ENVF" <<ENV
 TILDOC_MASTER_KEY=$(head -c 32 /dev/urandom | base64)
 POSTGRES_PASSWORD=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
 TILDOC_DB_APP_PASSWORD=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
-TILDOC_SERVER_NAME=localhost
-TILDOC_PUBLIC_URL=https://localhost:$HTTPS
-TILDOC_S3_PUBLIC_URL=https://localhost:$S3P
-TILDOC_SFTP_PUBLIC_ADDR=localhost:$SFTPP
+TILDOC_STACK=$P
+TILDOC_DOMAIN=localhost
 TILDOC_HTTPS_PORT=$HTTPS
-TILDOC_S3_PORT=$S3P
 TILDOC_SFTP_PORT=$SFTPP
 ENV
 
@@ -79,7 +79,7 @@ chmod -R a+rwX "$WORK"
 
 step "aws-cli over TLS (nginx -> S3)"
 AWS=(docker run --rm --network host -v "$WORK:/w" -e AWS_ACCESS_KEY_ID="$AK" -e AWS_SECRET_ACCESS_KEY="$SK"
-     -e AWS_DEFAULT_REGION=us-east-1 amazon/aws-cli --endpoint-url "https://localhost:$S3P" --no-verify-ssl)
+     -e AWS_DEFAULT_REGION=us-east-1 --add-host s3.localhost:127.0.0.1 amazon/aws-cli --endpoint-url "https://s3.localhost:$HTTPS" --no-verify-ssl)
 "${AWS[@]}" s3 cp /w/pdf/scanned.pdf "s3://admin/Belege/2026/scan 01.pdf" 2>/dev/null >/dev/null || fail "aws put via nginx"
 "${AWS[@]}" s3 ls --recursive s3://admin/ 2>/dev/null | grep -q "Belege/2026/scan 01.pdf" || fail "aws ls via nginx"
 
@@ -193,6 +193,16 @@ curl -skI "$B/" | grep -qi "content-security-policy: frame-src 'self'" || fail "
 CODE=$(curl -sk -o /dev/null -w '%{http_code}' --resolve "office.localhost:$HTTPS:127.0.0.1" "https://office.localhost:$HTTPS/")
 [ "$CODE" = 502 ] || fail "office host without the profile returned $CODE, not 502"
 
+step "a second stack beside the first"
+sed -e "s/^TILDOC_STACK=.*/TILDOC_STACK=$P-2/" -e "s/^TILDOC_HTTPS_PORT=.*/TILDOC_HTTPS_PORT=$((HTTPS+1))/" \
+  -e "s/^TILDOC_SFTP_PORT=.*/TILDOC_SFTP_PORT=$((SFTPP+1))/" "$ENVF" >"$ENV2"
+"${DC2[@]}" up -d --wait --wait-timeout 180 >/dev/null || fail "second stack up"
+B2="https://localhost:$((HTTPS+1))"
+for i in $(seq 1 60); do curl -skf "$B2/api/v1/health" 2>/dev/null | grep -q ok && break; sleep 0.5; done
+curl -skf "$B2/api/v1/setup" | grep -Eq '"needs_setup": ?true' || fail "second stack shares data with the first"
+curl -skf "$B/api/v1/setup" | grep -Eq '"needs_setup": ?true' && fail "first stack changed by the second"
+"${DC2[@]}" down -v >/dev/null 2>&1
+
 step "client certificates: required once a CA is provided"
 CA="$WORK/client-ca"; mkdir -p "$CA"
 openssl req -x509 -newkey rsa:2048 -sha256 -days 2 -nodes -keyout "$WORK/ca.key" -out "$CA/ca.pem" -subj /CN=tildoc-test-ca 2>/dev/null
@@ -200,19 +210,26 @@ openssl req -newkey rsa:2048 -nodes -keyout "$WORK/client.key" -out "$WORK/clien
 openssl x509 -req -in "$WORK/client.csr" -CA "$CA/ca.pem" -CAkey "$WORK/ca.key" -CAserial "$WORK/ca.srl" -CAcreateserial -days 2 -out "$WORK/client.pem" 2>/dev/null
 openssl req -x509 -newkey rsa:2048 -sha256 -days 2 -nodes -keyout "$WORK/other.key" -out "$WORK/other.pem" -subj /CN=stranger 2>/dev/null
 chmod -R a+rX "$CA"
-printf 'TILDOC_CLIENT_CA_DIR=%s\nTILDOC_CLIENT_CERT_S3=on\n' "$CA" >>"$ENVF"
-"${DC[@]}" up -d --no-deps --force-recreate nginx >/dev/null || fail "recreate nginx with a CA"
 MINE=(--cert "$WORK/client.pem" --key "$WORK/client.key")
-for i in $(seq 1 60); do curl -skf "${MINE[@]}" "$B/api/v1/health" 2>/dev/null | grep -q ok && break; sleep 0.5; done
 code() { curl -sk -o /dev/null -w '%{http_code}' "$@"; }
+waitgate() { for i in $(seq 1 60); do curl -skf "${MINE[@]}" "$B/api/v1/health" 2>/dev/null | grep -q ok && break; sleep 0.5; done; }
+S3H=(--resolve "s3.localhost:$HTTPS:127.0.0.1" "https://s3.localhost:$HTTPS/")
+printf 'TILDOC_CLIENT_CA_DIR=%s\n' "$CA" >>"$ENVF"
+"${DC[@]}" up -d --no-deps --force-recreate nginx >/dev/null || fail "recreate nginx with a CA"
+waitgate
+[ "$(code "$B/api/v1/health")" = 400 ] || fail "API without a certificate, S3 gate off"
+[ "$(code "${S3H[@]}")" != 400 ] || fail "S3 asks for a certificate though its gate is off"
+printf 'TILDOC_CLIENT_CERT_S3=on\n' >>"$ENVF"
+"${DC[@]}" up -d --no-deps --force-recreate nginx >/dev/null || fail "recreate nginx with the S3 gate"
+waitgate
 OFF=(--resolve "office.localhost:$HTTPS:127.0.0.1" "https://office.localhost:$HTTPS/")
 [ "$(code "$B/api/v1/health")" = 400 ] || fail "API without a certificate"
 [ "$(code "${MINE[@]}" "$B/api/v1/health")" = 200 ] || fail "API with a certificate"
 [ "$(code --cert "$WORK/other.pem" --key "$WORK/other.key" "$B/api/v1/health")" = 400 ] || fail "API with a foreign certificate"
 [ "$(code "${OFF[@]}")" = 400 ] || fail "office host without a certificate"
 [ "$(code "${MINE[@]}" "${OFF[@]}")" = 502 ] || fail "office host with a certificate"
-[ "$(code "https://localhost:$S3P/")" = 400 ] || fail "S3 without a certificate"
-[ "$(code "${MINE[@]}" "https://localhost:$S3P/")" != 400 ] || fail "S3 with a certificate"
+[ "$(code "${S3H[@]}")" = 400 ] || fail "S3 without a certificate"
+[ "$(code "${MINE[@]}" "${S3H[@]}")" != 400 ] || fail "S3 with a certificate"
 
 step "plugins are locked down"
 [ "$(curl -sk "${MINE[@]}" -o /dev/null -w '%{http_code}' -X POST "$B/api/v1/plugin/jobs/claim")" = 404 ] || fail "plugin routes are reachable through nginx"

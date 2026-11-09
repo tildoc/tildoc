@@ -150,6 +150,9 @@ When the user requests a programming task, **do not start coding immediately.**
   anything parsing files never joins it. server, worker, nginx: read-only root,
   no capabilities; large temp files go to the data volume, not `/tmp` (tmpfs
   counts as memory).
+- **Stacks:** `TILDOC_STACK`, `TILDOC_DOMAIN` and the ports (`TILDOC_HTTPS_PORT`,
+  `TILDOC_SFTP_PORT`) are stated once in the env file; compose derives every URL
+  and name from them. S3 and office are subdomains on the HTTPS port.
 - **Audit:** security-relevant changes write `s.audit(...)` in the transaction
   that makes them. `audit_events` is append-only.
 - **Encryption:** instance-level only (`masterKeyVersion` prefix on secrets); no

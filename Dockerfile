@@ -55,7 +55,7 @@ RUN chmod +x /docker-entrypoint.d/10-tildoc-cert.sh && rm -f /etc/nginx/conf.d/d
  && sed -i '/^user /d' /etc/nginx/nginx.conf \
  && mkdir -p /etc/nginx/certs && chown nginx:nginx /etc/nginx/certs
 USER nginx
-EXPOSE 443 9443
+EXPOSE 443
 
 FROM base AS server
 COPY --from=web /web/build /srv/ui

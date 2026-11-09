@@ -1777,6 +1777,30 @@ flowchart LR
 
 **Not tested here:** the real Collabora and ONLYOFFICE on the internal network; the owner tests these.
 
+### Phase 43 — Several stacks on one host
+
+**Goal:** run several independent tildoc stacks on one host. Each is named by one identifier, states its domain and ports once; S3 moves onto the web port as a subdomain.
+
+```mermaid
+flowchart LR
+  c[Clients] -->|TILDOC_HTTPS_PORT| n[nginx of the stack]
+  c -->|TILDOC_SFTP_PORT| s[server]
+  n -->|SERVER_NAME: web, API, WebDAV| s
+  n -->|s3.SERVER_NAME: S3| s
+  n -->|office.SERVER_NAME| o[office server]
+```
+
+**Steps**
+
+- [x] 43.1 `TILDOC_STACK` (default `tildoc`) becomes the compose project name, so containers, networks and volumes are separate per stack. One env file per stack.
+- [x] 43.2 One block in the env file: `TILDOC_STACK`, `TILDOC_DOMAIN` (replaces `TILDOC_SERVER_NAME`, default `localhost`), `TILDOC_HTTPS_PORT`, `TILDOC_SFTP_PORT`. All public URLs and names are derived from it, so each value is written once; explicit URLs stay possible behind a reverse proxy.
+- [x] 43.3 S3 on the HTTPS port through `<TILDOC_S3_SUBDOMAIN>.<domain>` (default `s3`, so `s3.localhost` in development), as the office server already works. Port 9443 and `TILDOC_S3_PORT` go away. `TILDOC_CLIENT_CERT_S3` keeps working, since S3 stays a separate nginx server block. The self-signed certificate gets the S3 name.
+- [x] 43.4 Office: `<TILDOC_OFFICE_SUBDOMAIN>.<domain>` (default `office`); the office URL follows from `COMPOSE_PROFILES`, so enabling a server needs no URL.
+- [x] 43.5 Docs and site: ports, S3 endpoint, running a second stack; `--build` overwrites the shared image tag, so stacks built locally need distinct `TILDOC_VERSION` values.
+- [x] 43.6 Tests: `compose.sh` uses S3 through the new name and starts a second stack alongside, checking that both answer and neither sees the other's data.
+
+**Breaks:** `TILDOC_SERVER_NAME` is gone (`TILDOC_DOMAIN`); S3 clients need the new endpoint; real certificates must cover the S3 name; a self-signed certificate must be regenerated (remove the certs volume).
+
 ## Open Topics
 
 Collected 2026-11-08; each becomes a phase or step when picked up.

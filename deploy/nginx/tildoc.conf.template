@@ -1,5 +1,5 @@
 # tildoc reverse proxy (TLS termination). Rendered by the nginx image's
-# envsubst template mechanism: ${TILDOC_SERVER_NAME}, ${TILDOC_UPSTREAM},
+# envsubst template mechanism: ${TILDOC_SERVER_NAME}, ${TILDOC_S3_SERVER_NAME}, ${TILDOC_UPSTREAM},
 # ${TILDOC_OFFICE_SERVER_NAME}, ${TILDOC_OFFICE_URL}, ${TILDOC_OFFICE_UPSTREAM}.
 #
 # Requirements for tildoc protocols:
@@ -121,9 +121,9 @@ server {
 
 # --- S3 gateway ---------------------------------------------------------------
 server {
-    listen 9443 ssl;
+    listen 443 ssl;
     http2 on;
-    server_name ${TILDOC_SERVER_NAME};
+    server_name ${TILDOC_S3_SERVER_NAME};
 
     ssl_certificate     /etc/nginx/certs/fullchain.pem;
     ssl_certificate_key /etc/nginx/certs/privkey.pem;
