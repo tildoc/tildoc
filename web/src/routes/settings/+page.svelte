@@ -1,4 +1,6 @@
 <script>
+  import KeyRights from '#lib/components/KeyRights.svelte';
+  import { askConfirm } from '#lib/dialogs.svelte.js';
   import Rich from '#lib/i18n/Rich.svelte';
   import { currentLocale, SOURCE_LOCALE } from '#lib/i18n/index.js';
   import { availableLocales } from '#lib/i18n/locales.js';
@@ -78,7 +80,11 @@
       errorToast(err);
     }
   }
-  let apiKeys = $state([]), apiPerms = $state([]), apiCatalogue = $state([]), apiLabel = $state(''), apiSpace = $state(''), apiToken = $state('');
+  let apiKeys = $state([]), apiCatalogue = $state([]), apiLabel = $state(''), apiSpace = $state(''), apiAccess = $state('read'), apiCreated = $state(null), rights = $state(null);
+  const PRESETS = {
+    read: ['view', 'download', 'export'],
+    write: ['view', 'download', 'export', 'add', 'write', 'tag', 'move', 'delete', 'purge']
+  };
   async function loadApiKeys() {
     apiKeys = await get('/me/api-keys');
   }
@@ -86,35 +92,54 @@
     loadApiKeys().catch(errorToast);
     get('/permissions').then((c) => (apiCatalogue = [...c.space.filter((p) => p !== 'drop_in'), ...c.instance])).catch(() => {});
   });
-  // what can be ticked: only what the user has now, plus what the key already holds
-  const heldPerms = $derived(new Set([...session.spaces.flatMap((sp) => sp.held_caps ?? []), ...(session.user?.instance_permissions ?? [])]));
-  const keyChoices = (extra = []) => apiCatalogue.filter((p) => heldPerms.has(p) || extra.includes(p));
-  let editKey = $state(null), editPerms = $state([]);
-  function startEditKey(k) {
-    editKey = k.id;
-    editPerms = [...k.permissions];
+  // what can be ticked: only what the user has now on the key's spaces, plus what the key already holds
+  const heldOn = (spaceIds) => new Set([
+    ...session.spaces.filter((sp) => !spaceIds.length || spaceIds.includes(sp.id)).flatMap((sp) => sp.held_caps ?? []),
+    ...(session.user?.instance_permissions ?? [])
+  ]);
+  const keyChoices = (held, extra = []) => apiCatalogue.filter((p) => held.has(p) || extra.includes(p));
+  function keySummary(k) {
+    const same = (list) => list.length === k.permissions.length && list.every((p) => k.permissions.includes(p));
+    if (same(PRESETS.read)) return tx('settings_access_read');
+    if (same(PRESETS.write)) return tx('settings_access_write');
+    return tx('settings_access_custom_n', { count: k.permissions.length });
   }
-  async function saveKeyPerms(k) {
+  async function issueApiKey(permissions) {
     try {
-      await patch(`/me/api-keys/${k.id}`, { permissions: editPerms });
-      editKey = null;
-      toast(tx('settings_saved_key_permissions'), 'success');
-      loadApiKeys();
-    } catch (err) {
-      errorToast(err);
-    }
-  }
-  async function createApiKey(e) {
-    e.preventDefault();
-    try {
-      const r = await post('/me/api-keys', { label: apiLabel, permissions: apiPerms, space_ids: apiSpace ? [apiSpace] : [] });
-      apiToken = r.token;
+      const r = await post('/me/api-keys', { label: apiLabel, permissions, space_ids: apiSpace ? [apiSpace] : [] });
+      apiCreated = { token: r.token };
       apiLabel = '';
-      apiPerms = [];
+      rights = null;
       loadApiKeys();
     } catch (err) {
       errorToast(err);
     }
+  }
+  function createApiKey(e) {
+    e.preventDefault();
+    const held = heldOn(apiSpace ? [apiSpace] : []);
+    if (apiAccess === 'custom') {
+      rights = { title: tx('settings_new_api_key'), confirm: tx('settings_create_key'), held, choices: keyChoices(held), selected: [], onsave: issueApiKey };
+      return;
+    }
+    issueApiKey(PRESETS[apiAccess].filter((p) => held.has(p)));
+  }
+  function editApiKey(k) {
+    const held = heldOn(k.all_spaces ? [] : k.space_ids);
+    rights = {
+      title: tx('settings_rights_of_key', { key: k.label || k.id }), confirm: tx('settings_save_permissions'), held,
+      choices: keyChoices(held, k.permissions), selected: k.permissions,
+      onsave: async (permissions) => {
+        try {
+          await patch(`/me/api-keys/${k.id}`, { permissions });
+          rights = null;
+          toast(tx('settings_saved_key_permissions'), 'success');
+          loadApiKeys();
+        } catch (err) {
+          errorToast(err);
+        }
+      }
+    };
   }
   let dropLabel = $state(''), dropSpace = $state(''), dropCmd = $state('');
   async function createDropKey(e) {
@@ -129,7 +154,7 @@
     }
   }
   async function revokeApiKey(k) {
-    if (!confirm(tx('settings_revoke_api_key_x_programs_that', { k_id: k.label || k.id }))) return;
+    if (!(await askConfirm({ title: tx('dialog_confirm_title'), message: tx('settings_revoke_api_key_x_programs_that', { k_id: k.label || k.id }), confirm: tx('settings_revoke'), danger: true }))) return;
     try {
       await del(`/me/api-keys/${k.id}`);
       loadApiKeys();
@@ -148,7 +173,7 @@
     }
   }
   async function revoke(k) {
-    if (!confirm(tx('settings_revoke_access_key_x_clients_that', { k_id: k.label || k.id }))) return;
+    if (!(await askConfirm({ title: tx('dialog_confirm_title'), message: tx('settings_revoke_access_key_x_clients_that', { k_id: k.label || k.id }), confirm: tx('settings_revoke'), danger: true }))) return;
     try {
       await del(`/me/access-keys/${k.id}`);
       load();
@@ -273,25 +298,21 @@ directory_markers = true` : '');
         <thead><tr><th>{tx('settings_label')}</th><th>{tx('settings_permissions')}</th><th>{tx('common_spaces')}</th><th>{tx('settings_last_used')}</th><th></th></tr></thead>
         <tbody>
           {#each apiKeys.filter((k) => !k.revoked_at) as k (k.id)}
-            <tr><td>{k.label}</td><td>{k.permissions.map(permLabel).join(', ')}</td><td>{k.all_spaces ? tx('search_all_spaces') : k.space_ids.map(spaceName).join(', ')}</td>
-              <td>{date(k.last_used_at) || tx('settings_never')}</td><td class="actions">{#if !k.permissions.includes('drop_in')}<button class="small" onclick={() => startEditKey(k)}>{tx('c_edit')}</button> {/if}<button class="small" onclick={() => revokeApiKey(k)}>{tx('settings_revoke')}</button></td></tr>
-            {#if editKey === k.id}
-              <tr><td colspan="5">
-                <div class="perms">{#each keyChoices(k.permissions) as p (p)}<label class="inline" title={permHelp(p)}><input type="checkbox" bind:group={editPerms} value={p} /> {permLabel(p)}</label>{/each}</div>
-                <div class="row end"><button class="small" onclick={() => (editKey = null)}>{tx('common_cancel')}</button> <button class="small primary" disabled={!editPerms.length} onclick={() => saveKeyPerms(k)}>{tx('settings_save_permissions')}</button></div>
-              </td></tr>
-            {/if}
+            <tr><td>{k.label}</td><td title={k.permissions.map(permLabel).join(', ')}>{keySummary(k)}</td><td>{k.all_spaces ? tx('search_all_spaces') : k.space_ids.map(spaceName).join(', ')}</td>
+              <td>{date(k.last_used_at) || tx('settings_never')}</td><td class="actions">{#if !k.permissions.includes('drop_in')}<button class="small" onclick={() => editApiKey(k)}>{tx('c_edit')}</button> {/if}<button class="small" onclick={() => revokeApiKey(k)}>{tx('settings_revoke')}</button></td></tr>
           {:else}<tr><td colspan="5" class="muted">{tx('settings_no_api_keys_yet')}</td></tr>{/each}
         </tbody>
       </table>
     </div>
-    <form onsubmit={createApiKey}>
-      <div class="perms">{#each keyChoices() as p (p)}<label class="inline" title={permHelp(p)}><input type="checkbox" bind:group={apiPerms} value={p} /> {permLabel(p)}</label>{/each}</div>
-      <div class="row newkey">
-        <input placeholder={tx('settings_label_for_example_backup_script')} bind:value={apiLabel} aria-label={tx('settings_api_key_label')} />
-        <select bind:value={apiSpace} aria-label={tx('settings_api_key_space')}><option value="">{tx('search_all_spaces')}</option>{#each session.spaces as s}<option value={s.id}>{s.slug}</option>{/each}</select>
-        <button class="primary" disabled={!apiPerms.length}>{tx('settings_create_api_key')}</button>
-      </div>
+    <form class="row newkey" onsubmit={createApiKey}>
+      <input placeholder={tx('settings_label_for_example_backup_script')} bind:value={apiLabel} aria-label={tx('settings_api_key_label')} />
+      <select bind:value={apiSpace} aria-label={tx('settings_api_key_space')}><option value="">{tx('search_all_spaces')}</option>{#each session.spaces as s}<option value={s.id}>{s.slug}</option>{/each}</select>
+      <select bind:value={apiAccess} aria-label={tx('common_access')}>
+        <option value="read">{tx('settings_access_read')}</option>
+        <option value="write">{tx('settings_access_write')}</option>
+        <option value="custom">{tx('settings_access_custom')}</option>
+      </select>
+      <button class="primary">{tx('settings_create_key')}</button>
     </form>
     <form onsubmit={createDropKey} class="row newkey">
       <input placeholder={tx('settings_drop_in_label_for_example_office')} bind:value={dropLabel} aria-label={tx('settings_drop_in_token_label')} required />
@@ -303,10 +324,6 @@ directory_markers = true` : '');
       <p><strong>{tx('settings_copy_the_command_now_the_token')}</strong></p>
       <pre class="snippet" aria-label="Drop-In command">{dropCmd}</pre>
       <button onclick={() => copy(dropCmd)}>{tx('common_copy')}</button>
-    {/if}
-    {#if apiToken}
-      <p><strong>{tx('settings_copy_the_key_now_it_is')}</strong></p>
-      <div class="row"><input readonly value={apiToken} aria-label={tx('settings_new_api_key')} /><button onclick={() => copy(apiToken)}>{tx('common_copy')}</button></div>
     {/if}
   </section>
 
@@ -345,6 +362,20 @@ directory_markers = true` : '');
   </section>
 </div>
 
+{#if apiCreated}
+  <Modal title={tx('settings_api_key_created')} wide onclose={() => (apiCreated = null)}>
+    <p><strong>{tx('settings_copy_the_key_now_it_is')}</strong></p>
+    <div class="row"><input readonly value={apiCreated.token} aria-label={tx('settings_new_api_key')} /><button onclick={() => copy(apiCreated.token)}>{tx('common_copy')}</button></div>
+    <p>{tx('settings_try_it')}</p>
+    <pre class="snippet">{`curl -H "Authorization: Bearer ${apiCreated.token}" ${location.origin}/api/v1/spaces`}</pre>
+    <div class="row end"><button class="primary" onclick={() => (apiCreated = null)}>{tx('common_done')}</button></div>
+  </Modal>
+{/if}
+
+{#if rights}
+  <KeyRights title={rights.title} confirm={rights.confirm} held={rights.held} choices={rights.choices} selected={rights.selected} onsave={rights.onsave} onclose={() => (rights = null)} />
+{/if}
+
 {#if created}
   <Modal title={tx('settings_access_key_created')} wide onclose={() => (created = null)}>
     <p><strong>{tx('settings_copy_the_secret_now_it_is')}</strong></p>
@@ -358,7 +389,6 @@ directory_markers = true` : '');
 
 <style>
   .hint { color: var(--ink-2); font-size: var(--t-sm); }
-  .perms { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 12px; margin: 10px 0; }
   .sub { margin: 18px 0 6px; }
   .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 10px; }
   .choice { flex-direction: row; align-items: flex-start; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--surface); margin: 0; font-weight: 400; font-size: var(--t-base); cursor: pointer; }

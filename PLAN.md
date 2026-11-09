@@ -1487,9 +1487,9 @@ login follows. tildoc itself does not change. Off unless a CA is provided.
 - S3 port: separate switch, because not every S3 client can present a certificate.
 - Not covered: SFTP (does not go through nginx). Public and drop links then need a certificate too.
 
-- [ ] 33.1 `10-tildoc-cert.sh` renders the include only when `ca.pem` exists; compose mount
-- [ ] 33.2 `docs/client-certificates.md`
-- [ ] 33.3 Stack test: refused without a certificate, works with one, default setup unchanged
+- [x] 33.1 `10-tildoc-cert.sh` renders the include only when `ca.pem` exists; compose mount
+- [x] 33.2 `docs/client-certificates.md`
+- [x] 33.3 Stack test: refused without a certificate, works with one, default setup unchanged
 
 ### Phase 34 — API key form and dialogs
 
@@ -1519,11 +1519,11 @@ host in the layout (`await askConfirm(...)`, `await askText(...)`), so call site
 stay simple. `i18n:check` refuses new ones. Only the browser's own warning when
 closing a tab can't be replaced.
 
-- [ ] 34.1 Dialog host, `askConfirm`, `askText` (password variant); replace all 12 calls; the editor's leave warning re-navigates after the answer
-- [ ] 34.2 Check against new browser dialogs
-- [ ] 34.3 API key row, created overlay, table summary
-- [ ] 34.4 Rights overlay with groups; "Manage the space" instead of the misleading "Rename space"
-- [ ] 34.5 Browser test: create by preset and custom, edit, a replaced dialog
+- [x] 34.1 Dialog host, `askConfirm`, `askText` (password variant); replace all 12 calls; the editor's leave warning re-navigates after the answer
+- [x] 34.2 Check against new browser dialogs
+- [x] 34.3 API key row, created overlay, table summary
+- [x] 34.4 Rights overlay with groups; "Manage the space" instead of the misleading "Rename space"
+- [x] 34.5 Browser test: create by preset and custom, edit, a replaced dialog
 
 ## Open Topics
 

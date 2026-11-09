@@ -1,4 +1,5 @@
 <script>
+  import { askConfirm, askText } from '#lib/dialogs.svelte.js';
   import Rich from '#lib/i18n/Rich.svelte';
   import { tx } from '#lib/i18n/index.js';
   import { get, post, patch, del } from '#lib/api.js';
@@ -33,7 +34,7 @@
     }
   }
   async function deleteBackup(b) {
-    if (!confirm(tx('admin_delete_the_x_backup_x_the', { mode: b.mode, backup: b.file || b.id }))) return;
+    if (!(await askConfirm({ title: tx('dialog_confirm_title'), message: tx('admin_delete_the_x_backup_x_the', { mode: b.mode, backup: b.file || b.id }), confirm: tx('common_delete'), danger: true }))) return;
     try {
       await del(`/admin/backups/${b.id}`);
       loadBackups();
@@ -58,7 +59,7 @@
   $effect(() => { loadTags().catch(errorToast); });
 
   async function renameTag(t) {
-    const name = prompt(tx('admin_new_name_for_the_tag'), t.name);
+    const name = await askText({ title: tx('admin_rename_tag'), label: tx('admin_new_name_for_the_tag'), value: t.name, confirm: tx('common_rename') });
     if (!name || name === t.name) return;
     try {
       await patch(`/tags/${t.id}`, { name });
@@ -87,7 +88,7 @@
     }
   }
   async function deleteTag(t) {
-    if (!confirm(tx('admin_delete_the_tag_x_it_is', { name: t.name }))) return;
+    if (!(await askConfirm({ title: tx('dialog_confirm_title'), message: tx('admin_delete_the_tag_x_it_is', { name: t.name }), confirm: tx('common_delete'), danger: true }))) return;
     try {
       await del(`/tags/${t.id}`);
       loadTags();

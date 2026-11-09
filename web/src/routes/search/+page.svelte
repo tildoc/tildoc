@@ -29,6 +29,7 @@
     input = q;
   });
 
+  let loadSeq = 0;
   async function load() {
     const params = new URLSearchParams({ q, limit, offset });
     if (space) params.set('space', space);
@@ -37,10 +38,12 @@
     if (status) params.set('status', status);
     if (tag) params.set('tag', tag);
     if (coll) params.set('collection', coll);
+    const seq = ++loadSeq; // an older, slower answer must not replace a newer one
     try {
-      result = await get(`/search?${params}`);
+      const r = await get(`/search?${params}`);
+      if (seq === loadSeq) result = r;
     } catch (e) {
-      errorToast(e);
+      if (seq === loadSeq) errorToast(e);
     }
   }
 

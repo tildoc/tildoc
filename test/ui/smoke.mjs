@@ -361,7 +361,7 @@ await step('delete and restore', async () => {
 await step('access key', async () => {
   await page.getByRole('link', { name: 'Settings and access' }).click();
   await page.getByPlaceholder('Label, for example laptop-dolphin').fill('dolphin');
-  await page.getByRole('button', { name: 'Create key' }).click();
+  await page.getByRole('button', { name: 'Create key' }).first().click();
   await page.getByText('shown only this once').waitFor();
   await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
   await row('dolphin').waitFor();
@@ -1012,14 +1012,14 @@ await step('roles matrix and API key', async () => {
   await page.getByLabel('View for Prüfer').check();
   await page.waitForFunction(async () => (await (await fetch('/api/v1/roles')).json()).find((r) => r.name === 'Prüfer')?.permissions.includes('view'));
   await page.goto(`${BASE}/settings`);
-  await page.getByRole('checkbox', { name: 'View', exact: true }).check();
   await page.getByLabel('API key label').fill('skript');
-  await page.getByRole('button', { name: 'Create API key' }).click();
+  await page.getByRole('button', { name: 'Create key' }).last().click();
   const token = await page.getByLabel('New API key').inputValue();
   const anon = await browser.newContext();
   const r = await anon.request.get(`${BASE}/api/v1/spaces`, { headers: { Authorization: `Bearer ${token}` } });
   if (!r.ok() || !(await r.json()).length) throw new Error('API key rejected');
   await anon.close();
+  await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
 });
 
 await step('text editor: edit, keys, review and save', async () => {
@@ -1100,15 +1100,33 @@ await step('text editor: one editor at a time, live hand-over', async () => {
   await ctx2.close();
 });
 
-await step('API key: extended in Settings', async () => {
-  await api('POST', '/me/api-keys', { label: 'ui-key', permissions: ['view'], space_ids: [] });
+await step('API key: custom rights, extended later', async () => {
   await page.goto(`${BASE}/settings`);
+  await page.getByLabel('API key label').fill('ui-key');
+  await page.getByLabel('Access', { exact: true }).last().selectOption('custom');
+  await page.getByRole('button', { name: 'Create key' }).last().click();
+  let dlg = page.getByRole('dialog');
+  await dlg.getByRole('checkbox', { name: 'View', exact: true }).check();
+  await dlg.getByRole('button', { name: 'Create key' }).click();
+  await dlg.getByRole('button', { name: 'Done' }).click();
   await page.locator('tr', { hasText: 'ui-key' }).getByRole('button', { name: 'Edit' }).click();
-  await page.getByLabel('Add', { exact: true }).first().check();
-  await page.getByRole('button', { name: 'Save permissions' }).click();
+  dlg = page.getByRole('dialog');
+  await dlg.getByRole('checkbox', { name: 'Add', exact: true }).check();
+  await dlg.getByRole('button', { name: 'Save permissions' }).click();
   await page.locator('.toast', { hasText: 'Saved the permissions of the key' }).first().waitFor();
   const k = (await api('GET', '/me/api-keys')).find((x) => x.label === 'ui-key');
-  if (!k.permissions.includes('add')) throw new Error(`permissions ${k.permissions}`);
+  if (!k.permissions.includes('add') || !k.permissions.includes('view')) throw new Error(`permissions ${k.permissions}`);
+});
+
+await step('questions are overlays: renaming a space', async () => {
+  await page.goto(`${BASE}/spaces`);
+  const before = (await api('GET', '/spaces'))[0];
+  await page.locator('tr', { hasText: before.name }).first().getByRole('button', { name: 'Rename' }).click();
+  const dlg = page.getByRole('dialog');
+  await dlg.getByRole('textbox').fill('Umbenannt');
+  await dlg.getByRole('button', { name: 'Rename' }).click();
+  await page.waitForFunction(async (id) => (await (await fetch('/api/v1/spaces')).json()).find((x) => x.id === id).name === 'Umbenannt', before.id);
+  await api('PATCH', `/spaces/${before.id}`, { name: before.name });
 });
 
 await step('append only: uploading stays, changing goes', async () => {

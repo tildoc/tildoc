@@ -1,4 +1,5 @@
 <script>
+  import { askConfirm } from '#lib/dialogs.svelte.js';
   import { tx } from '#lib/i18n/index.js';
   // Details, versions, links and extracted text of one document. Shared by the
   // peek panel and the viewer's info drawer.
@@ -79,7 +80,7 @@
   }
 
   async function purgeVersion(v) {
-    if (!confirm(tx('docdetails_delete_version_x_for_good_it', { version: v }))) return;
+    if (!(await askConfirm({ title: tx('dialog_confirm_title'), message: tx('docdetails_delete_version_x_for_good_it', { version: v }), confirm: tx('common_delete'), danger: true }))) return;
     try {
       await del(`/documents/${doc.id}/versions/${v}`);
       viewVersion = 0;

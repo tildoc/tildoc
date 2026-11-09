@@ -28,6 +28,7 @@ const en = load('en-us.json');
 const errors = [];
 for (const [path, source] of files) {
   if (/\btx\(/.test(source) && !/import \{[^}]*\btx\b[^}]*\} from|export function tx\(/.test(source)) errors.push(`${path}: uses tx() without importing it`);
+  if (/(?<![\w.])(?:window\.)?(?:prompt|confirm|alert)\(/.test(source.replace(/\/\/.*$/gm, ''))) errors.push(`${path}: uses a browser dialog; use askConfirm or askText from dialogs.svelte.js`);
   if (/<Rich /.test(source) && !source.includes("Rich.svelte'")) errors.push(`${path}: uses <Rich> without importing it`);
 }
 const enBase = new Set(Object.keys(en).map(base));

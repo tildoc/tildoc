@@ -1,4 +1,5 @@
 <script>
+  import { askText } from '#lib/dialogs.svelte.js';
   import { tx } from '#lib/i18n/index.js';
   import { get, post, put, del, patch } from '#lib/api.js';
   import { session, refreshSpaces, toast, errorToast } from '#lib/state.svelte.js';
@@ -72,7 +73,7 @@
     }
   }
   async function createSpace() {
-    const name = prompt(tx('teams_name_of_the_new_team_space'), current.name);
+    const name = await askText({ title: tx('teams_new_team_space'), label: tx('teams_name_of_the_new_team_space'), value: current.name, confirm: tx('dialog_create') });
     if (!name) return;
     try {
       await post('/spaces', { name, team_id: current.id });

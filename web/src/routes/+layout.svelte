@@ -1,4 +1,5 @@
 <script>
+  import DialogHost from '#lib/components/DialogHost.svelte';
   import { tx } from '#lib/i18n/index.js';
   import { SOURCE_URL } from '#lib/format.js';
   import '../app.css';
@@ -149,6 +150,7 @@
 {#if ui.palette && session.user}<QuickSearch onclose={() => (ui.palette = false)} />{/if}
 {#if newCollection}<CollectionForm onsaved={(c) => { newCollection = false; goto(`/c/${c.id}`); }} onclose={() => (newCollection = false)} />{/if}
 
+<DialogHost />
 <div class="toasts" role="status" aria-live="polite">
   {#each ui.toasts as t (t.id)}<div class="toast {t.kind}">{t.message}</div>{/each}
 </div>

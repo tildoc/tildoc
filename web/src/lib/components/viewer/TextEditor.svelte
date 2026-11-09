@@ -1,4 +1,5 @@
 <script>
+  import { askConfirm } from '#lib/dialogs.svelte.js';
   import Rich from '#lib/i18n/Rich.svelte';
   import { tx } from '#lib/i18n/index.js';
   // Text editor for text/* documents in the full viewer (CodeMirror, loaded on
@@ -9,7 +10,7 @@
   // meanwhile (WebDAV, S3, SFTP), the review warns and compares with it — the
   // last save wins, the other version stays in the history.
   import { onMount, onDestroy, tick } from 'svelte';
-  import { beforeNavigate, afterNavigate } from '$app/navigation';
+  import { beforeNavigate, afterNavigate, goto } from '$app/navigation';
   import Icon from '../Icon.svelte';
   import Modal from '../Modal.svelte';
   import { api, get, ApiError } from '../../api.js';
@@ -180,8 +181,16 @@
   });
 
   // leaving with unsaved changes asks first
+  let leaving = false;
   beforeNavigate((nav) => {
-    if (dirty && mode === 'editing' && !confirm(tx('texteditor_discard_your_unsaved_changes'))) nav.cancel();
+    if (leaving || nav.willUnload || !dirty || mode !== 'editing') return; // closing the tab: beforeUnload below
+    nav.cancel();
+    const to = nav.to?.url;
+    askConfirm({ title: tx('dialog_confirm_title'), message: tx('texteditor_discard_your_unsaved_changes'), confirm: tx('dialog_discard'), danger: true }).then((ok) => {
+      if (!ok || !to) return;
+      leaving = true;
+      goto(to);
+    });
   });
   function beforeUnload(e) {
     if (dirty && mode === 'editing') e.preventDefault();

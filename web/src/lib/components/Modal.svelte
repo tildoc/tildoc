@@ -3,11 +3,13 @@
   import Icon from './Icon.svelte';
   let { title, onclose, children, footer, wide = false } = $props();
   function key(e) {
-    if (e.key === 'Escape') onclose?.();
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    e.preventDefault(); // handlers underneath (the viewer) must not close too
+    onclose?.();
   }
 </script>
 
-<svelte:window onkeydown={key} />
+<svelte:window onkeydowncapture={key} />
 <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onclose?.()}>
   <div class="modal" class:wide role="dialog" aria-modal="true" aria-label={title}>
     <header>

@@ -1,4 +1,5 @@
 <script>
+  import { askConfirm } from '#lib/dialogs.svelte.js';
   import { tx } from '#lib/i18n/index.js';
   // Continuous-scroll PDF view on pdf.js. Only pages near the viewport are
   // rendered; canvases and text layers are released again when scrolled away.
@@ -376,9 +377,9 @@
     } else r.links = document.createElement('div');
   }
 
-  function openExternal(u) {
+  async function openExternal(u) {
     if (!/^(https?:|mailto:)/i.test(u)) return;
-    if (confirm(tx('pdfview_this_link_in_the_document_leaves', { url: u }))) window.open(u, '_blank', 'noopener,noreferrer');
+    if (await askConfirm({ title: tx('dialog_confirm_title'), message: tx('pdfview_this_link_in_the_document_leaves', { url: u }), confirm: tx('dialog_open_link') })) window.open(u, '_blank', 'noopener,noreferrer');
   }
 
   // ------------------------------------------------------------ find

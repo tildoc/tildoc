@@ -1,4 +1,5 @@
 <script>
+  import { askText } from '#lib/dialogs.svelte.js';
   import { tx } from '#lib/i18n/index.js';
   import { get, post, patch, del } from '#lib/api.js';
   import { session, refreshSpaces, toast, errorToast } from '#lib/state.svelte.js';
@@ -34,7 +35,7 @@
     }
   }
   async function rename(s) {
-    const n = prompt(tx('spaces_new_name'), s.name);
+    const n = await askText({ title: tx('spaces_rename_space'), label: tx('spaces_new_name'), value: s.name, confirm: tx('common_rename') });
     if (!n) return;
     try {
       await patch(`/spaces/${s.id}`, { name: n });

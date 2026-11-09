@@ -1,4 +1,5 @@
 <script>
+  import { askConfirm, askText } from '#lib/dialogs.svelte.js';
   import { tx } from '#lib/i18n/index.js';
   // Who is on this server and what they may do.
   import { get, post, patch, del } from '#lib/api.js';
@@ -77,11 +78,11 @@
     }
   }
   async function resetPw(u) {
-    const pw = prompt(tx('access_new_password_for_x_min_8', { username: u.username }));
+    const pw = await askText({ title: tx('access_set_password'), label: tx('access_new_password_for_x_min_8', { username: u.username }), type: 'password', confirm: tx('dialog_save') });
     if (pw) update(u, { password: pw });
   }
   async function remove(u) {
-    if (!confirm(tx('access_delete_x_their_empty_spaces_go', { username: u.username }))) return;
+    if (!(await askConfirm({ title: tx('dialog_confirm_title'), message: tx('access_delete_x_their_empty_spaces_go', { username: u.username }), confirm: tx('common_delete'), danger: true }))) return;
     try {
       await del(`/users/${u.id}`);
       load();

@@ -183,5 +183,7 @@ When the user requests a programming task, **do not start coding immediately.**
   Files are i18next JSON v4 (Weblate-compatible). Whole sentences only: no
   gluing of fragments or English in placeholder values; inline emphasis through
   `Rich.svelte`; plurals through `count`. Module-level names use `labels()`.
+- **Questions to the user** are overlays: `askConfirm` / `askText`
+  (`lib/dialogs.svelte.js`), never browser `prompt`/`confirm`/`alert`.
 - **Large lists:** `FileTable` renders a window of rows above 200 rows;
   rows must keep one fixed height.
