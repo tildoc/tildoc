@@ -108,6 +108,17 @@ When the user requests a programming task, **do not start coding immediately.**
   equal content shares the Blob only. A copy is one Version with
   `forked_from` + `forked_version`. Client save patterns are matched by path
   (`reviveTx`, `retireLinkTx`, `renameByCopyTx`), never by content.
+- **Change graph** (`internal/core/changes.go`): Documents holding the same
+  Blob in any Version are joined; what others made of it is derived from
+  `document_versions`, never stored. Without rights on the other Document a
+  change shows only that it exists, its author and time: never a name, path,
+  Space, size, hash or document id. Nothing is applied to another holder's
+  Document; taking a change over (`AdoptChange`) stores where it came from.
+  Changes are addressed by `changeRef`, never by the other Document's id.
+  Only the author of a Version publishes it (`internal/core/publish.go`), to
+  Spaces holding earlier content; what a publication gives is computed in
+  `changeCaps`. The notification centre is derived from `change_requests`.
+  An isolated Space takes no part in the graph.
 - **Architecture rules:** only `internal/core` accesses PostgreSQL and the blob
   store. Protocol adapters (`api`, `s3`, `dav`, `sftpd`) go through `core`
   (and `vfs` for path-based access). Processing of files only through plugins; derived data is keyed by

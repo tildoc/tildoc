@@ -11,6 +11,7 @@
   import Icon from '#lib/components/Icon.svelte';
   import FolderTree from '#lib/components/FolderTree.svelte';
   import QuickSearch from '#lib/components/QuickSearch.svelte';
+  import NotificationCenter from '#lib/components/NotificationCenter.svelte';
   import { fadeEdges } from '#lib/fadeEdges.js';
   import { moveKeys } from '#lib/actions.js';
 
@@ -149,6 +150,7 @@
         {#if session.user.instance_permissions?.some((p) => ['tags.manage', 'backups.manage', 'settings.manage'].includes(p))}<a class="nav" class:active={path === '/admin'} href="/admin"><Icon name="shield" size={17} /> {tx('admin_administration')}</a>{/if}
         <div class="me">
           <span class="who" title={session.user.username}>{session.user.display_name || session.user.username}</span>
+          <NotificationCenter />
           <a class="btn icon" class:on={path === '/settings'} href="/settings" title={tx('layout_settings_and_access')} aria-label={tx('layout_settings_and_access')}><Icon name="settings" size={17} /></a>
           <button class="icon" onclick={logout} title={tx('layout_sign_out')} aria-label={tx('layout_sign_out')}><Icon name="logout" size={17} /></button>
         </div>

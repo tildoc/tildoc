@@ -74,3 +74,39 @@ test('edge paths are valid SVG path data', () => {
   ]);
   for (const e of edges) assert.match(edgePath(e, (l) => 10 + l * 16, (r) => 20 + r * 48), /^M [\d.]+ [\d.]+( (L|C) [\d., ]+)+$/);
 });
+
+test('changes of other documents branch off the version they continue from', () => {
+  // d1 changed version 1 twice, d2 changed it once: three paths leave version 1
+  const { rows, edges, lanes } = layoutHistory(
+    [{ version: 1, sha256: sha(1) }, { version: 2, sha256: sha(2) }],
+    [
+      { key: 'd1', version: 2, from: { version: 1 } },
+      { key: 'd1', version: 3, from: { key: 'd1', version: 2 } },
+      { key: 'd2', version: 2, from: { version: 1 } }
+    ]
+  );
+  assert.deepEqual(lanesOf(rows), { v1: [0, 0], 'c-d1-2': [1, 1], 'c-d1-3': [2, 1], 'c-d2-2': [3, 2], v2: [4, 0] });
+  assert.deepEqual(edge(edges, 'branch'), ['0,0>1,1', '1,1>1,2', '0,0>2,3']);
+  assert.deepEqual(edge(edges, 'main'), ['0,0>0,4']);
+  assert.equal(lanes, 3);
+});
+
+test('a change of a change branches off that change', () => {
+  const { rows, edges } = layoutHistory(
+    [{ version: 1, sha256: sha(1) }],
+    [
+      { key: 'd1', version: 2, from: { version: 1 } },
+      { key: 'd2', version: 2, from: { key: 'd1', version: 2 } }
+    ]
+  );
+  assert.deepEqual(lanesOf(rows), { v1: [0, 0], 'c-d1-2': [1, 1], 'c-d2-2': [2, 2] });
+  assert.deepEqual(edge(edges, 'branch'), ['0,0>1,1', '1,1>2,2']);
+});
+
+test('changes sit below the variants of their version', () => {
+  const { rows } = layoutHistory(
+    [{ version: 1, sha256: sha(1), variants: [{ kind: 'searchable_pdf', sha256: sha(11), input: sha(1) }] }],
+    [{ key: 'd1', version: 2, from: { version: 1 } }]
+  );
+  assert.deepEqual(rows.map((r) => r.id), ['v1', 'v1-searchable_pdf', 'c-d1-2']);
+});

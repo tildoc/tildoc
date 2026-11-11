@@ -167,7 +167,8 @@ func shaOf(h string) blob.SHA256 {
 
 // ---------------------------------------------------------------- validation
 
-var versionSources = map[string]bool{"web": true, "api": true, "webdav": true, "sftp": true, "s3": true, "rename": true, "copy": true, "restore": true, "editor": true, "office": true}
+var versionSources = map[string]bool{"web": true, "api": true, "webdav": true, "sftp": true, "s3": true, "rename": true, "copy": true, "restore": true, "editor": true, "office": true,
+	"plugin": true, "drop": true, "adopt": true}
 
 // validateManifest checks a bundle as untrusted input. server allows the
 // server-only parts (users, teams, keys).
@@ -220,7 +221,8 @@ func validateManifest(m *Manifest, server bool) error {
 			for i, v := range d.Versions {
 				// numbers rise but may have gaps: single versions can be purged
 				if v.Version < 1 || (i > 0 && v.Version <= d.Versions[i-1].Version) || !blobs[v.SHA256] || !versionSources[v.Source] ||
-					(v.RestoredFrom != nil && (v.Source != "restore" || *v.RestoredFrom < 1 || *v.RestoredFrom >= v.Version)) {
+					(v.RestoredFrom != nil && (v.Source != "restore" || *v.RestoredFrom < 1 || *v.RestoredFrom >= v.Version)) ||
+					(v.TakenFrom != nil && (v.Source != "adopt" || !looksLikeUUID(v.TakenFrom.Document) || v.TakenFrom.Document == d.ID || v.TakenFrom.Version < 1)) {
 					return bad("version %d of document %s", v.Version, d.ID)
 				}
 			}
@@ -521,6 +523,23 @@ func (s *Service) applyImport(ctx context.Context, tx pgx.Tx, p *Principal, br *
 			}
 		}
 	}
+	// what an adopted version was taken from, where both came along with the
+	// bundle's version numbers
+	for _, d := range docs {
+		if !imported[d.ID] {
+			continue
+		}
+		for _, v := range reduceDocument(d, opt).Versions {
+			if v.TakenFrom == nil || !imported[v.TakenFrom.Document] {
+				continue
+			}
+			if _, err := tx.Exec(ctx, `UPDATE document_versions SET taken_from_document=$3, taken_from_version=$4
+				WHERE document_id=$1 AND version=$2 AND EXISTS (SELECT 1 FROM document_versions WHERE document_id=$3 AND version=$4)`,
+				docMap[d.ID], v.Version, docMap[v.TakenFrom.Document], v.TakenFrom.Version); err != nil {
+				return err
+			}
+		}
+	}
 	for _, d := range docs {
 		if d.ForkedFrom == nil || !imported[d.ID] || docMap[*d.ForkedFrom] == "" {
 			continue
@@ -572,7 +591,7 @@ func keptBlobs(m *Manifest, opt ImportOptions) map[string]bool {
 func reduceDocument(d MDocument, opt ImportOptions) MDocument {
 	if opt.LatestOnly {
 		v := currentVersionOf(d)
-		v.Version, v.RestoredFrom = 1, nil
+		v.Version, v.RestoredFrom = 1, nil // taken_from stays: it names another document
 		d.Versions, d.CurrentVersion = []MVersion{v}, 1
 	}
 	if opt.NoMetadata {

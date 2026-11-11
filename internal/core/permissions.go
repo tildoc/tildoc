@@ -284,6 +284,32 @@ func (s *Service) docCaps(ctx context.Context, q db.Querier, p *Principal, docID
 	return effectiveCaps(p, spaceID, capsFromNames(names)), nil
 }
 
+// changeCaps is what the caller may do with one version of another document
+// that is a change to them: their rights on that document, plus view and
+// download wherever its author published it to a space they hold them in.
+func (s *Service) changeCaps(ctx context.Context, q db.Querier, p *Principal, docID, spaceID string, version int) (Cap, error) {
+	c, err := s.docCaps(ctx, q, p, docID, spaceID)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := q.Query(ctx, `SELECT space_id::text FROM version_publications WHERE document_id=$1 AND version=$2`, docID, version)
+	if err != nil {
+		return 0, err
+	}
+	spaces, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, err
+	}
+	for _, sid := range spaces {
+		sc, err := s.spaceCaps(ctx, q, p, sid)
+		if err != nil {
+			return 0, err
+		}
+		c |= sc & (CapView | CapDownload)
+	}
+	return withRequired(c), nil
+}
+
 // pluginCaps: a plugin has what it declares, within the space's write policy
 // and only in spaces it applies to. It needs no user.
 func (s *Service) pluginCaps(ctx context.Context, q db.Querier, p *Principal, spaceID string) (Cap, error) {

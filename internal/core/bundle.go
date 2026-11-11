@@ -46,15 +46,18 @@ type Manifest struct {
 	Roles       []MRole       `json:"roles,omitempty"`
 	Grants      []MGrant      `json:"grants,omitempty"`
 	ShareLinks  []MShareLink  `json:"share_links,omitempty"`
-	APIKeys     []MAPIKey     `json:"api_keys,omitempty"`
-	Tags        []MTag        `json:"tags"`
-	Spaces      []MSpace      `json:"spaces"`
-	Collections []MCollection `json:"collections"`
-	Imports     []MImport     `json:"imports,omitempty"`
-	AccessKeys  []MAccessKey  `json:"access_keys,omitempty"`
-	SSHKeys     []MSSHKey     `json:"ssh_keys,omitempty"`
-	Blobs       []MBlob       `json:"blobs"`
-	Derivatives []MDerivative `json:"derivatives"`
+	// server backups: changes published to other spaces, and requests for that
+	Publications   []MPublication   `json:"version_publications,omitempty"`
+	ChangeRequests []MChangeRequest `json:"change_requests,omitempty"`
+	APIKeys        []MAPIKey        `json:"api_keys,omitempty"`
+	Tags           []MTag           `json:"tags"`
+	Spaces         []MSpace         `json:"spaces"`
+	Collections    []MCollection    `json:"collections"`
+	Imports        []MImport        `json:"imports,omitempty"`
+	AccessKeys     []MAccessKey     `json:"access_keys,omitempty"`
+	SSHKeys        []MSSHKey        `json:"ssh_keys,omitempty"`
+	Blobs          []MBlob          `json:"blobs"`
+	Derivatives    []MDerivative    `json:"derivatives"`
 }
 
 // MBackup identifies a server backup.
@@ -155,6 +158,29 @@ type MRole struct {
 }
 
 // MShareLink is a share link (server backups only; tokens stay hashed).
+// MPublication is a version published to a space.
+type MPublication struct {
+	DocumentID  string    `json:"document_id"`
+	Version     int       `json:"version"`
+	SpaceID     string    `json:"space_id"`
+	PublishedBy *string   `json:"published_by"`
+	PublishedAt time.Time `json:"published_at"`
+}
+
+// MChangeRequest is a request to publish a version to the space of a document.
+type MChangeRequest struct {
+	ID            string     `json:"id"`
+	DocumentID    string     `json:"document_id"`
+	Version       int        `json:"version"`
+	ForDocumentID string     `json:"for_document_id"`
+	RequestedBy   string     `json:"requested_by"`
+	Status        string     `json:"status"`
+	CreatedAt     time.Time  `json:"created_at"`
+	DecidedAt     *time.Time `json:"decided_at"`
+	DecidedBy     *string    `json:"decided_by"`
+	SeenAt        *time.Time `json:"seen_at"`
+}
+
 type MShareLink struct {
 	ID           string     `json:"id"`
 	TokenHash    []byte     `json:"token_hash"`
@@ -266,6 +292,16 @@ type MVersion struct {
 	// RestoredFrom is set exactly for source "restore": the earlier version
 	// whose content was restored.
 	RestoredFrom *int `json:"restored_from,omitempty"`
+	// TakenFrom is set for source "adopt": the version of another document
+	// whose content was taken over (empty once that was purged, and in a space
+	// bundle when that document lives in another space).
+	TakenFrom *MVersionRef `json:"taken_from,omitempty"`
+}
+
+// MVersionRef names a version of a document.
+type MVersionRef struct {
+	Document string `json:"document"`
+	Version  int    `json:"version"`
 }
 
 // MLink is a place of a document.
@@ -438,7 +474,8 @@ func (b *manifestBuilder) documents(where string, arg any, withTrash bool) ([]MD
 	for i, d := range docs {
 		ids[i] = d.ID
 	}
-	vrows, err := b.tx.Query(b.ctx, `SELECT document_id::text, version, sha256, created_at, created_by::text, source, meta, restored_from
+	vrows, err := b.tx.Query(b.ctx, `SELECT document_id::text, version, sha256, created_at, created_by::text, source, meta, restored_from,
+		taken_from_document::text, taken_from_version
 		FROM document_versions WHERE document_id = ANY($1::uuid[]) ORDER BY document_id, version`, ids)
 	if err != nil {
 		return nil, err
@@ -447,9 +484,16 @@ func (b *manifestBuilder) documents(where string, arg any, withTrash bool) ([]MD
 		var docID string
 		var v MVersion
 		var sha []byte
-		if err := vrows.Scan(&docID, &v.Version, &sha, &v.CreatedAt, &v.CreatedBy, &v.Source, &v.Meta, &v.RestoredFrom); err != nil {
+		var fromDoc *string
+		var fromVersion *int
+		if err := vrows.Scan(&docID, &v.Version, &sha, &v.CreatedAt, &v.CreatedBy, &v.Source, &v.Meta, &v.RestoredFrom, &fromDoc, &fromVersion); err != nil {
 			vrows.Close()
 			return nil, err
+		}
+		if fromDoc != nil {
+			if _, here := idx[*fromDoc]; here || b.m.Kind == "server" { // a space bundle names no document of another space
+				v.TakenFrom = &MVersionRef{Document: *fromDoc, Version: *fromVersion}
+			}
 		}
 		v.SHA256 = hex.EncodeToString(sha)
 		b.blobs[v.SHA256] = true
@@ -523,8 +567,8 @@ func (b *manifestBuilder) space(id string, withTrash bool) (*MSpace, error) {
 	}
 	if withTrash { // server backup
 		st := &SpaceSettings{}
-		if err := b.tx.QueryRow(b.ctx, `SELECT allow_login_links, allow_public_links, allow_drop_links, allow_file_shares, allow_drop_in, write_policy FROM spaces WHERE id=$1`, id).
-			Scan(&st.AllowLoginLinks, &st.AllowPublicLinks, &st.AllowDropLinks, &st.AllowFileShares, &st.AllowDropIn, &st.WritePolicy); err != nil {
+		if err := b.tx.QueryRow(b.ctx, `SELECT allow_login_links, allow_public_links, allow_drop_links, allow_file_shares, allow_drop_in, isolated, write_policy FROM spaces WHERE id=$1`, id).
+			Scan(&st.AllowLoginLinks, &st.AllowPublicLinks, &st.AllowDropLinks, &st.AllowFileShares, &st.AllowDropIn, &st.Isolated, &st.WritePolicy); err != nil {
 			return nil, err
 		}
 		sp.Settings = st

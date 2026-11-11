@@ -23,7 +23,7 @@ name, and treat the whole bundle as untrusted input.
 | `backup` | server backups: `{id, mode: full\|differential, base_id}` |
 | `settings` | server backups: instance id, backup retention |
 | `people` | users referenced by the bundle (`id`, `username`); imports map them by username |
-| `users`, `identities`, `teams`, `team_links`, `roles`, `grants`, `share_links`, `api_keys`, `purge_log`, `audit_events`, `imports`, `access_keys`, `ssh_keys` | server backups only (passwords, link tokens and API keys only as hashes; access key secrets stay encrypted with the master key) |
+| `users`, `identities`, `teams`, `team_links`, `roles`, `grants`, `share_links`, `api_keys`, `purge_log`, `audit_events`, `imports`, `access_keys`, `ssh_keys`, `version_publications`, `change_requests` | server backups only (passwords, link tokens and API keys only as hashes; access key secrets stay encrypted with the master key) |
 | `tags` | `{id, name, color, created_by, created_at}` |
 | `spaces` | `{id, slug, name, owner_user_id, owner_team_id, created_at, folders, documents}` |
 | `collections` | server backups only: `{id, name, owner_user_id, owner_team_id, tag_id, items: [{document_id, added_by, added_at}]}` |
@@ -38,8 +38,11 @@ version it was taken from (`forked_version` is empty once that version was
 purged); versions are `{version, sha256, created_at, created_by, source,
 meta, restored_from}`, with rising numbers, which may have gaps where a version was purged, referencing blobs;
 `source` is one of `web`, `api`, `webdav`, `sftp`, `s3`, `rename`, `copy`,
-`restore`, `editor`, `office`; `restored_from` (an earlier version number) can only be set when `source` is
-`restore`, and is empty if that version was purged;
+`restore`, `editor`, `office`, `plugin`, `drop`, `adopt`; `restored_from` (an earlier version number) can only be set when `source` is
+`restore`, and is empty if that version was purged; `taken_from`
+(`{document, version}`: the version of another document whose content was
+taken over) only when `source` is `adopt`, and only for documents inside the
+bundle;
 links (places) are `{id, folder_id, name, original_path, import_id,
 created_at, created_by, updated_at, deleted_at, deleted_path}`.
 
@@ -82,7 +85,7 @@ that wraps the whole stream; the tar format inside stays the same.
 
 | Version | Change |
 |---------|--------|
-| 8 | `forked_version` on documents: a copy is one version and names the version it was taken from |
+| 8 | `forked_version` on documents: a copy is one version and names the version it was taken from. `taken_from` (`{document, version}`) on versions with source `adopt` |
 | 3 | roles and grants instead of per-space grants; identities, share links, API keys; team members have `is_manager` |
 | 2 | `restored_from` on versions (restores are a column now, no longer `meta.restored_from`) |
 | 1 | initial format |

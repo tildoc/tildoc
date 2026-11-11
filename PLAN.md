@@ -1945,38 +1945,56 @@ flowchart LR
 - [x] 52.4b Tests of 52.A adapted; all six suites green (2026-11-11)
 
 **52.B Graph**
-- [ ] 52.5 Rule: a holder sees changes that descend from content their
+- [x] 52.5 Rule: a holder sees changes that descend from content their
   Document holds in any Version. Derived from `document_versions.sha256`,
-  never stored. Empty files never join; widely held Blobs show a count and
-  expand on demand
-- [ ] 52.6 One query for the graph of a Document, computed in
-  `permissions.go` terms: full nodes where the caller can read the Document or
-  the Version was published to a Space they can read; otherwise existence only
-- [ ] 52.7 History graph UI: branches of other Documents, existence nodes,
-  compare, adopt (new Version on the same Blob, needs `write`; no merge of
-  content)
+  never stored (`internal/core/changes.go`). Empty files never join; content
+  held by 50 Versions or more joins nothing
+- [x] 52.6 `GET /documents/{id}/changes`: one recursive query. With rights on
+  the other Document (its Space is readable) the whole change; otherwise that
+  it exists, author and time. A Document only shared as a single file shows
+  none
+- [x] 52.7 History graph: one lane per other Document, any number of paths
+  from one node, a change of a change branches off that change; changes
+  without rights as open, dashed nodes. "Take over" (`POST
+  /documents/{id}/adopt`, source `adopt`, needs write here and download
+  there): a new Version on the same Blob, which stores what it was taken from
+  (`taken_from_document`, `taken_from_version`; the hook for a later merge)
+- [x] 52.7a Live: a new Version notifies the viewers of Documents holding its
+  earlier content (trigger `versions_event`, resolved in the event hub;
+  holders further down the graph see it on the next load)
+- [x] 52.7b Tests (`changes_test.go`, `history.test.js`), green 2026-11-11
+- [ ] 52.7c Open: comparing a change with the own Version before taking it
+  over; a count for widely held content instead of no join; a UI smoke step
 
 **52.C Publishing and requests**
-- [ ] 52.8 `version_publications(document_id, version, space_id, published_by,
-  published_at)`: gives `view` and `download` on that one Version to those who
-  can view the holding Document in that Space. Revocable; an adopted Version
-  stays. Audited
-- [ ] 52.9 `change_requests` (requester, Version, state: open, granted,
-  declined, withdrawn) and `notifications` (per user, read state), with a
-  trigger for live updates; notification centre in the UI
-- [ ] 52.10 Search unchanged: published Versions are found only once adopted
-- [ ] 52.11 Server backup carries publications, requests and notifications;
-  Space bundles do not (they concern other Spaces). Imported history joins the
-  graph but announces nothing
-- [ ] 52.12 Tests: one case per row of the continuation rule per adapter;
-  model-based sequence test for identity; concurrent writes; visibility matrix
-  (holder with and without rights, share link, limited key, trashed, purged);
-  graph query cost on the 300,000 document data set
+- [x] 52.8 `version_publications`: the author of a Version publishes it to
+  Spaces that hold content it descends from (`ChangeHolders`, the mirror of
+  the graph query). It gives view and download of that one Version where the
+  caller has them in that Space (`changeCaps` in `permissions.go`); nothing
+  about its Document. Taking it back does not undo what was taken over.
+  Audited (`change.publish`, `change.unpublish`)
+- [x] 52.8a Changes are addressed by an opaque reference, never by the other
+  Document's id: `/documents/{id}/changes/{ref}/content|adopt|request`. The
+  content is delivered under the name of the caller's own file
+- [x] 52.9 `change_requests`: a holder asks, the author grants (publishes to
+  the Space of the holder's Document) or declines; the notification centre
+  (bell, `GET /me/requests`) is derived from the requests, with a live event
+  per user. No separate notifications table
+- [x] 52.10 Search unchanged: published Versions are found only once adopted
+- [x] 52.11 Server backups carry publications and requests; Space bundles do
+  not
+- [x] 52.15 Space setting "isolated" (moved up from 52.D): its changes are
+  announced to nobody and it is shown none
+- [x] 52.16 `tildoc request approve <id>` (moved up from 52.D): the maintainer
+  grants a request in place of its author; audited as the system
+- [x] 52.12 Tests (`changes_test.go`: visibility with and without rights,
+  three paths, take over, publish, request, decline, approve, isolation;
+  `history.test.js`), green 2026-11-11
+- [ ] 52.12a Still missing: the
+  continuation table per adapter, the model-based identity test, concurrent
+  writes, the graph query on the 300,000 document data set, UI smoke steps
 
-**Breaks:** databases are recreated; identical files in one Space become
-separate Documents; bundle format version 8; Decisions 6, 10, 17, 22.
-
-**52.D Names in the change path, policies (after 52.A to 52.C)**
+**52.D Names in the change path, policies (not started)**
 - [ ] 52.13 `entry_events` (Link created, renamed, moved, trashed, restored;
   old and new value, who, when), written in the transaction that makes the
   change, append-only. A rename is a change like a new Version: holders see
@@ -1984,10 +2002,9 @@ separate Documents; bundle format version 8; Decisions 6, 10, 17, 22.
 - [ ] 52.14 Write policy split: one for people, one for plugins (same values,
   rules stay in `write_policy_allows`; `pluginCaps` reads the plugin one).
   Adopting is a write and obeys the policy of the adopting Space
-- [ ] 52.15 Space setting "isolated": its changes are announced to nobody and
-  it is shown no changes of others
-- [ ] 52.16 `tildoc request approve <id>` for the instance maintainer when the
-  author is disabled; audited with the CLI as actor
+
+**Breaks:** databases are recreated; identical files in one Space become
+separate Documents; bundle format version 8; Decisions 6, 10, 17, 22.
 
 **Answers of the owner (2026-11-11):**
 1. Existence shows author and time; never the file name. Accepted: whoever

@@ -18,6 +18,7 @@
       ['allow_drop_in', tx('spacesettings_drop_in_tokens'), tx('spacesettings_keys_that_scripts_and_devices_use')]
     ]],
     [tx('spacesettings_protection'), [
+      ['isolated', tx('spacesettings_isolated'), tx('spacesettings_changes_to_files_of_this_space')]
     ]]
   ];
   // plugins enabled on the server; a space can leave one out only if the server allows it

@@ -55,6 +55,7 @@ commands:
   backup full|differential|list                          (to TILDOC_BACKUP_DIR)
   backup verify FULL [DIFFERENTIAL]
   restore FULL [DIFFERENTIAL]                            (into an empty instance)
+  request approve ID    publish a change someone asked for, when its author can't
 
 configuration: TILDOC_* environment variables, see deploy/.env.example`)
 	os.Exit(2)
@@ -142,6 +143,8 @@ func main() {
 		err = backupCmd(ctx, cfg, log, os.Args[2:])
 	case "restore":
 		err = restoreCmd(ctx, cfg, log, os.Args[2:])
+	case "request":
+		err = requestCmd(ctx, cfg, log, os.Args[2:])
 	default:
 		usage()
 	}
@@ -238,6 +241,24 @@ func readPassword() (string, error) {
 		return "", err
 	}
 	return strings.TrimRight(line, "\r\n"), nil
+}
+
+// requestCmd: the maintainer grants a request for a change in place of its
+// author (account disabled or gone). The id is shown to the requester.
+func requestCmd(ctx context.Context, cfg *config.Config, log *slog.Logger, args []string) error {
+	if len(args) != 2 || args[0] != "approve" {
+		usage()
+	}
+	svc, err := open(ctx, cfg, log)
+	if err != nil {
+		return err
+	}
+	defer svc.DB.Close()
+	if err := svc.ApproveChangeRequest(ctx, args[1]); err != nil {
+		return err
+	}
+	fmt.Println("request granted: the change is published to the requester's space")
+	return nil
 }
 
 func userCmd(ctx context.Context, cfg *config.Config, log *slog.Logger, args []string) error {

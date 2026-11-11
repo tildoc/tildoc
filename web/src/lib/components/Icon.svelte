@@ -8,6 +8,7 @@
     text: tx('icon_m6_3h8l4_4v14h6zm14_3v4h4m8_5_11h7m8'),
     image: tx('icon_m4_5h16v14h4zm4_16l5_5_4_4'),
     upload: 'M12 16V4M7 9l5-5 5 5M4 20h16',
+    bell: 'M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4',
     download: 'M12 4v12M7 11l5 5 5-5M4 20h16',
     search: tx('icon_m10_5_17a6_5_6_5'),
     trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',

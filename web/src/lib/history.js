@@ -9,18 +9,38 @@ import { labelAnywhere } from './pluginLabels.js';
 //   variants side by side on one lower lane); only a second variant of
 //   the same node opens another lane;
 // - a version that continues from a variant (or from an older version, or
-//   restores one) joins back into lane 0 from that node.
+//   restores one) joins back into lane 0 from that node;
+// - changes other documents made of this content branch off the version they
+//   continue from, one lane per document; what yet another document made of
+//   such a change branches off that change. Any number of paths can leave
+//   one node.
 // Pure function: no DOM, unit-testable (node --test).
 
 export const variantLabel = (kind) => labelAnywhere(`variant.${kind}`, kind);
 
-// layoutHistory(versions) -> { rows, edges, lanes }
+// layoutHistory(versions, changes) -> { rows, edges, lanes }
 //   versions: API document.versions (any order)
-//   rows:  [{ id, kind: 'version'|'variant', lane, row, version, variant?, ... }]
+//   changes:  API /documents/{id}/changes (optional)
+//   rows:  [{ id, kind: 'version'|'variant'|'change', lane, row, version, variant?, ... }]
 //   edges: [{ kind: 'main'|'branch'|'merge'|'restore', from: {lane,row}, to: {lane,row}, via?: lane }]
-export function layoutHistory(versions) {
+export function layoutHistory(versions, changes = []) {
   const vs = [...(versions ?? [])].sort((a, b) => a.version - b.version);
   const rows = [];
+  // changes by the node they continue from: ':3' = version 3 of this
+  // document, 'd1:2' = version 2 of the other document d1
+  const node = (key, version) => `${key ?? ''}:${version}`;
+  const byOrigin = new Map();
+  for (const c of changes ?? []) {
+    const k = node(c.from?.key, c.from?.version);
+    byOrigin.set(k, [...(byOrigin.get(k) ?? []), c]);
+  }
+  const addChanges = (parent, origin) => {
+    for (const c of byOrigin.get(origin) ?? []) {
+      const r = { id: `c-${c.key}-${c.version}`, kind: 'change', change: c, data: c, row: rows.length, parent };
+      rows.push(r);
+      addChanges(r, node(c.key, c.version));
+    }
+  };
   const bySha = new Map(); // `${version}:${sha}` -> row of that node
   const versionRow = new Map(); // version -> row
 
@@ -41,6 +61,7 @@ export function layoutHistory(versions) {
       }
     };
     walk(vr, v.sha256);
+    addChanges(vr, node('', v.version));
   }
 
   // 2. what each version continues from (a node of an earlier version)
@@ -62,6 +83,12 @@ export function layoutHistory(versions) {
   // right of the lane they branch from).
   const intervals = [];
   for (const r of rows) {
+    if (r.kind === 'change') {
+      // the next change of the same document continues on its lane
+      const same = r.parent.kind === 'change' && r.parent.change.key === r.change.key;
+      intervals.push({ owner: r, start: r.parent.row + 1, end: r.row, after: () => r.parent.lane, follow: same ? r.parent : null });
+      continue;
+    }
     if (r.kind !== 'variant') continue;
     let end = r.row;
     for (const j of joins) if (j.from === r) end = Math.max(end, j.to.row - 1);
@@ -90,7 +117,7 @@ export function layoutHistory(versions) {
   for (let i = 1; i < vs.length; i++) {
     edges.push({ kind: 'main', from: pt(versionRow.get(vs[i - 1].version)), to: pt(versionRow.get(vs[i].version)) });
   }
-  for (const r of rows) if (r.kind === 'variant') edges.push({ kind: 'branch', from: pt(r.parent), to: pt(r) });
+  for (const r of rows) if (r.kind !== 'version') edges.push({ kind: 'branch', from: pt(r.parent), to: pt(r) });
   for (const j of joins) {
     if (j.from.kind === 'variant') edges.push({ kind: 'merge', from: pt(j.from), to: pt(j.to) });
     else edges.push({ kind: 'restore', from: pt(j.from), to: pt(j.to), via: j.lane }); // lane assigned in step 3

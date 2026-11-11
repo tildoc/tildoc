@@ -46,13 +46,14 @@ type SpaceSettings struct {
 	AllowDropLinks   bool   `json:"allow_drop_links"`
 	AllowFileShares  bool   `json:"allow_file_shares"`
 	AllowDropIn      bool   `json:"allow_drop_in"`
+	Isolated         bool   `json:"isolated"`     // no change of its documents is announced, none of others shown
 	WritePolicy      string `json:"write_policy"` // see the Write* constants
 }
 
 const spaceSelect = `
 	SELECT s.id::text, s.slug, s.name, s.owner_user_id::text, s.owner_team_id::text, coalesce(t.name,''),
 	       f.id::text, s.created_at, space_settings_allow(s, h.held), h.held,
-	       s.allow_login_links, s.allow_public_links, s.allow_drop_links, s.allow_file_shares, s.allow_drop_in, s.write_policy,
+	       s.allow_login_links, s.allow_public_links, s.allow_drop_links, s.allow_file_shares, s.allow_drop_in, s.isolated, s.write_policy,
 	       NOT (s.owner_user_id IS NOT DISTINCT FROM $1::uuid
 	            OR EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = s.owner_team_id AND m.user_id = $1::uuid))
 	FROM spaces s
@@ -65,7 +66,7 @@ func scanSpace(row pgx.Row, p *Principal) (*Space, error) {
 	var names, held []string
 	st := &sp.Settings
 	err := row.Scan(&sp.ID, &sp.Slug, &sp.Name, &sp.OwnerUserID, &sp.OwnerTeamID, &sp.TeamName, &sp.RootFolderID, &sp.CreatedAt, &names, &held,
-		&st.AllowLoginLinks, &st.AllowPublicLinks, &st.AllowDropLinks, &st.AllowFileShares, &st.AllowDropIn, &st.WritePolicy, &sp.Shared)
+		&st.AllowLoginLinks, &st.AllowPublicLinks, &st.AllowDropLinks, &st.AllowFileShares, &st.AllowDropIn, &st.Isolated, &st.WritePolicy, &sp.Shared)
 	if err != nil {
 		return nil, err
 	}
@@ -222,8 +223,8 @@ func (s *Service) UpdateSpaceSettings(ctx context.Context, p *Principal, spaceID
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		var was SpaceSettings
 		if err := tx.QueryRow(ctx, `SELECT allow_login_links, allow_public_links, allow_drop_links, allow_file_shares,
-			allow_drop_in, write_policy FROM spaces WHERE id=$1 FOR UPDATE`, spaceID).
-			Scan(&was.AllowLoginLinks, &was.AllowPublicLinks, &was.AllowDropLinks, &was.AllowFileShares, &was.AllowDropIn, &was.WritePolicy); err != nil {
+			allow_drop_in, isolated, write_policy FROM spaces WHERE id=$1 FOR UPDATE`, spaceID).
+			Scan(&was.AllowLoginLinks, &was.AllowPublicLinks, &was.AllowDropLinks, &was.AllowFileShares, &was.AllowDropIn, &was.Isolated, &was.WritePolicy); err != nil {
 			return err
 		}
 		if st.WritePolicy == "" {
@@ -233,8 +234,8 @@ func (s *Service) UpdateSpaceSettings(ctx context.Context, p *Principal, spaceID
 			return errf(ErrForbidden, "this space is frozen: unfreeze it to change its settings")
 		}
 		if _, err := tx.Exec(ctx, `UPDATE spaces SET allow_login_links=$2, allow_public_links=$3, allow_drop_links=$4, allow_file_shares=$5, allow_drop_in=$6,
-			write_policy=$7 WHERE id=$1`, spaceID, st.AllowLoginLinks, st.AllowPublicLinks, st.AllowDropLinks, st.AllowFileShares, st.AllowDropIn,
-			st.WritePolicy); err != nil {
+			write_policy=$7, isolated=$8 WHERE id=$1`, spaceID, st.AllowLoginLinks, st.AllowPublicLinks, st.AllowDropLinks, st.AllowFileShares, st.AllowDropIn,
+			st.WritePolicy, st.Isolated); err != nil {
 			return err
 		}
 		if err := s.audit(ctx, tx, p, "space.settings", "space", spaceID, spaceID, map[string]any{"settings": st}); err != nil {

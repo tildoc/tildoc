@@ -294,6 +294,118 @@ func (s *Server) addVersion(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, 201, d)
 }
 
+func (s *Server) documentChanges(w http.ResponseWriter, r *http.Request) error {
+	l, err := s.Svc.DocumentChanges(r.Context(), principal(r), r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, 200, l)
+}
+
+func (s *Server) adoptChange(w http.ResponseWriter, r *http.Request) error {
+	d, err := s.Svc.AdoptChange(r.Context(), principal(r), r.PathValue("id"), r.PathValue("ref"))
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, 200, d)
+}
+
+// changeContent downloads a change. Always as a file: it is someone else's
+// content, shown only after it was taken over.
+func (s *Server) changeContent(w http.ResponseWriter, r *http.Request) error {
+	f, ci, err := s.Svc.OpenChange(r.Context(), principal(r), r.PathValue("id"), r.PathValue("ref"))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	ServeContent(w, r, f, ci.Name, ci.MIME, ci.MD5, ci.ModTime, Attachment)
+	return nil
+}
+
+func (s *Server) requestChange(w http.ResponseWriter, r *http.Request) error {
+	if err := s.Svc.RequestChange(r.Context(), principal(r), r.PathValue("id"), r.PathValue("ref")); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func versionOf(r *http.Request) (int, error) {
+	v, err := strconv.Atoi(r.PathValue("v"))
+	if err != nil {
+		return 0, &core.Error{Kind: core.ErrInvalid, Msg: "invalid version"}
+	}
+	return v, nil
+}
+
+func (s *Server) changeHolders(w http.ResponseWriter, r *http.Request) error {
+	v, err := versionOf(r)
+	if err != nil {
+		return err
+	}
+	l, err := s.Svc.ChangeHolders(r.Context(), principal(r), r.PathValue("id"), v)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, 200, l)
+}
+
+func (s *Server) publishChange(w http.ResponseWriter, r *http.Request) error {
+	v, err := versionOf(r)
+	if err != nil {
+		return err
+	}
+	var b publishBody
+	if err := readJSON(r, &b); err != nil {
+		return err
+	}
+	l, err := s.Svc.PublishChange(r.Context(), principal(r), r.PathValue("id"), v, b.SpaceIDs)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, 200, l)
+}
+
+func (s *Server) changeInbox(w http.ResponseWriter, r *http.Request) error {
+	in, err := s.Svc.ChangeInbox(r.Context(), principal(r))
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, 200, in)
+}
+
+func (s *Server) requestsSeen(w http.ResponseWriter, r *http.Request) error {
+	if err := s.Svc.MarkRequestsSeen(r.Context(), principal(r)); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) grantRequest(w http.ResponseWriter, r *http.Request) error {
+	if err := s.Svc.DecideChangeRequest(r.Context(), principal(r), r.PathValue("id"), true); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) declineRequest(w http.ResponseWriter, r *http.Request) error {
+	if err := s.Svc.DecideChangeRequest(r.Context(), principal(r), r.PathValue("id"), false); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) withdrawRequest(w http.ResponseWriter, r *http.Request) error {
+	if err := s.Svc.WithdrawChangeRequest(r.Context(), principal(r), r.PathValue("id")); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
 func (s *Server) restoreVersion(w http.ResponseWriter, r *http.Request) error {
 	v, err := strconv.Atoi(r.PathValue("v"))
 	if err != nil {

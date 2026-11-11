@@ -12,7 +12,7 @@ import (
 // changed; clients reload the data through the normal, permission-checked
 // API.
 type Event struct {
-	Type string `json:"type"` // space | transfer | resync
+	Type string `json:"type"` // space | transfer | requests | resync
 	// space: something in the space changed; Tree when folders changed,
 	// Documents lists changed documents when known.
 	SpaceID   string   `json:"space_id,omitempty"`
@@ -22,6 +22,7 @@ type Event struct {
 	TransferID string  `json:"transfer_id,omitempty"`
 	Status     string  `json:"status,omitempty"`
 	Progress   float64 `json:"progress,omitempty"`
+	// requests: the subscriber's notification centre changed (no fields).
 }
 
 // ErrTooManyStreams is returned when a user has too many open event streams.
@@ -229,8 +230,16 @@ func (h *EventHub) flush(ctx context.Context, batch []rawEvent) {
 	}
 	transfers := map[string]rawEvent{}
 	var shas [][]byte
+	var changed []string
+	inboxes := map[string]bool{} // users whose notification centre changed
 	for _, ev := range batch {
 		switch ev.T {
+		case "requests":
+			inboxes[ev.User] = true
+		case "change":
+			if looksLikeUUID(ev.ID) {
+				changed = append(changed, ev.ID)
+			}
 		case "space":
 			c := change(ev.ID)
 			c.tree = c.tree || ev.Tree
@@ -262,7 +271,26 @@ func (h *EventHub) flush(ctx context.Context, batch []rawEvent) {
 			rows.Close()
 		}
 	}
-	if len(spaces) == 0 && len(transfers) == 0 {
+	if len(changed) > 0 {
+		// documents holding content of a document that got a new version: their
+		// viewers see the change at once (DocumentChanges says what they may see)
+		rows, err := h.svc.DB.Query(ctx, `
+			SELECT DISTINCT d.space_id::text, d.id::text FROM document_versions o
+			JOIN blobs b ON b.sha256 = o.sha256 AND b.size > 0
+			JOIN document_versions v ON v.sha256 = o.sha256 AND v.document_id <> o.document_id
+			JOIN documents d ON d.id = v.document_id AND d.deleted_at IS NULL
+			WHERE o.document_id = ANY($1::uuid[]) LIMIT 500`, changed)
+		if err == nil {
+			for rows.Next() {
+				var sid, did string
+				if rows.Scan(&sid, &did) == nil {
+					change(sid).docs[did] = true
+				}
+			}
+			rows.Close()
+		}
+	}
+	if len(spaces) == 0 && len(transfers) == 0 && len(inboxes) == 0 {
 		return
 	}
 
@@ -287,6 +315,9 @@ func (h *EventHub) flush(ctx context.Context, batch []rawEvent) {
 				}
 				out = append(out, ev)
 			}
+		}
+		if inboxes[sub.p.UserID] {
+			out = append(out, Event{Type: "requests"})
 		}
 		for _, t := range transfers {
 			if t.User == sub.p.UserID {

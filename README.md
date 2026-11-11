@@ -18,6 +18,7 @@ Arch Linux works natively.
 | **Links** | A document can be given further places in its space on purpose. Every document shows all its links (UI, WebDAV prop `tildoc:links`, S3 header `x-amz-meta-tildoc-links`); a write through any of them changes the document. |
 | **Versions** | Overwriting a file creates a new version (UI, S3 `PUT`, WebDAV `PUT`/`MOVE` over a file, SFTP posix-rename). Old versions stay downloadable/restorable. |
 | **Copies** | A copy is a new document with the current content as its one version. It knows which document and version it was copied from; no bytes are stored again. |
+| **Changes elsewhere** | Documents that hold the same content are joined in one history graph. When someone changes their copy, everyone holding the earlier content sees at once that it was changed, by whom and when, never the file name. The content stays in its space until its author shares that version with the spaces of the others, who can ask for it (notification centre) and then take it over as a new version of their own file. Nothing is ever applied to someone else's file. A space can be set to *isolated* to take no part in this. |
 | **Provenance** | The path a file was imported at is kept forever. Files can be remapped freely and moved back with "Original location". |
 | **Trash** | Deleting a link removes only that link. A document goes to the trash with its last link and is purged after the retention period (default 30 days). Purging (also emptying the trash) deletes the content at once, incl. extracted text and OCR variants, unless another document still uses the same content; uploading it again later is processed from scratch. |
 
@@ -433,7 +434,7 @@ cd web && npm run dev   # UI dev server with proxy to :8080
 Layout:
 
 ```
-cmd/tildoc        single binary: serve | worker | all | migrate | user | export | import | backup | restore | health
+cmd/tildoc        single binary: serve | worker | all | migrate | user | export | import | backup | restore | request | health
 internal/core      domain logic (only package touching DB + blob store)
 internal/vfs       path-based filesystem view used by WebDAV, SFTP, S3
 internal/api       REST API + UI serving       internal/s3     S3 gateway (SigV4, aws-chunked, multipart)

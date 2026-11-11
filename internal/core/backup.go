@@ -281,6 +281,29 @@ func (s *Service) serverManifest(ctx context.Context, b *Backup, exclude map[str
 		}); err != nil {
 			return err
 		}
+		if err := collectRows(ctx, tx, `SELECT document_id::text, version, space_id::text, published_by::text, published_at
+			FROM version_publications ORDER BY published_at, document_id, version, space_id`, func(r pgx.Rows) error {
+			var x MPublication
+			if err := r.Scan(&x.DocumentID, &x.Version, &x.SpaceID, &x.PublishedBy, &x.PublishedAt); err != nil {
+				return err
+			}
+			m.Publications = append(m.Publications, x)
+			return nil
+		}); err != nil {
+			return err
+		}
+		if err := collectRows(ctx, tx, `SELECT id::text, document_id::text, version, for_document_id::text, requested_by::text, status, created_at,
+			decided_at, decided_by::text, seen_at FROM change_requests ORDER BY id`, func(r pgx.Rows) error {
+			var x MChangeRequest
+			if err := r.Scan(&x.ID, &x.DocumentID, &x.Version, &x.ForDocumentID, &x.RequestedBy, &x.Status, &x.CreatedAt,
+				&x.DecidedAt, &x.DecidedBy, &x.SeenAt); err != nil {
+				return err
+			}
+			m.ChangeRequests = append(m.ChangeRequests, x)
+			return nil
+		}); err != nil {
+			return err
+		}
 		if err := collectRows(ctx, tx, `SELECT k.id::text, k.user_id::text, k.secret_hash, k.label, (SELECT folder_id::text FROM api_key_spaces WHERE key_id = k.id AND folder_id IS NOT NULL LIMIT 1), k.all_spaces, k.expires_at, k.created_at, k.last_used_at, k.revoked_at,
 			ARRAY(SELECT permission FROM api_key_permissions WHERE key_id = k.id ORDER BY permission),
 			ARRAY(SELECT space_id::text FROM api_key_spaces WHERE key_id = k.id ORDER BY space_id) FROM api_keys k ORDER BY k.created_at, k.id`, func(r pgx.Rows) error {
@@ -844,6 +867,12 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 		version   *int
 	}
 	var forks []fork
+	type taken struct {
+		doc     string
+		version int
+		from    MVersionRef
+	}
+	var takens []taken
 	for _, sp := range m.Spaces {
 		for _, f := range sp.Folders {
 			if err := ex(`INSERT INTO entries(id, space_id, kind, parent_id, name, created_at, created_by) VALUES($1,$2,'folder',$3,$4,$5,$6)`,
@@ -867,6 +896,9 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 				if err := ex(`INSERT INTO document_versions(document_id, version, sha256, created_at, created_by, source, meta, restored_from)
 					VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, d.ID, v.Version, h[:], v.CreatedAt, v.CreatedBy, v.Source, v.Meta, v.RestoredFrom); err != nil {
 					return err
+				}
+				if v.TakenFrom != nil {
+					takens = append(takens, taken{d.ID, v.Version, *v.TakenFrom})
 				}
 			}
 			for _, l := range d.Links {
@@ -893,6 +925,12 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 		if err := ex(`UPDATE documents SET forked_from=$2, forked_version=(
 				SELECT version FROM document_versions WHERE document_id=$2 AND version=$3)
 			WHERE id=$1 AND EXISTS (SELECT 1 FROM documents WHERE id=$2)`, f.doc, f.from, f.version); err != nil {
+			return err
+		}
+	}
+	for _, t := range takens {
+		if err := ex(`UPDATE document_versions SET taken_from_document=$3, taken_from_version=$4 WHERE document_id=$1 AND version=$2
+			AND EXISTS (SELECT 1 FROM document_versions WHERE document_id=$3 AND version=$4)`, t.doc, t.version, t.from.Document, t.from.Version); err != nil {
 			return err
 		}
 	}
@@ -933,6 +971,19 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 		if err := ex(`INSERT INTO share_links(id, token_hash, space_id, document_id, folder_id, kind, preset, label, password_hash, expires_at, created_by, created_at, revoked_at)
 			VALUES($1,$2,$3::uuid,$4::uuid,$5::uuid,$6,$7,$8,$9,$10,$11,$12,$13)`, l.ID, l.TokenHash, l.SpaceID, l.DocumentID, l.FolderID, l.Kind, presetColumn(l.Preset), l.Label,
 			l.PasswordHash, l.ExpiresAt, l.CreatedBy, l.CreatedAt, l.RevokedAt); err != nil {
+			return err
+		}
+	}
+	for _, x := range m.Publications {
+		if err := ex(`INSERT INTO version_publications(document_id, version, space_id, published_by, published_at) VALUES($1,$2,$3,$4,$5)`,
+			x.DocumentID, x.Version, x.SpaceID, x.PublishedBy, x.PublishedAt); err != nil {
+			return err
+		}
+	}
+	for _, x := range m.ChangeRequests {
+		if err := ex(`INSERT INTO change_requests(id, document_id, version, for_document_id, requested_by, status, created_at, decided_at, decided_by, seen_at)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, x.ID, x.DocumentID, x.Version, x.ForDocumentID, x.RequestedBy, x.Status, x.CreatedAt,
+			x.DecidedAt, x.DecidedBy, x.SeenAt); err != nil {
 			return err
 		}
 	}
@@ -985,8 +1036,8 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 	// last: the write policy of a space does not apply to restoring it
 	for _, sp := range m.Spaces {
 		if st := sp.Settings; st != nil {
-			if err := ex(`UPDATE spaces SET allow_login_links=$2, allow_public_links=$3, allow_drop_links=$4, allow_file_shares=$5, allow_drop_in=$6, write_policy=$7 WHERE id=$1`,
-				sp.ID, st.AllowLoginLinks, st.AllowPublicLinks, st.AllowDropLinks, st.AllowFileShares, st.AllowDropIn, st.WritePolicy); err != nil {
+			if err := ex(`UPDATE spaces SET allow_login_links=$2, allow_public_links=$3, allow_drop_links=$4, allow_file_shares=$5, allow_drop_in=$6, write_policy=$7, isolated=$8 WHERE id=$1`,
+				sp.ID, st.AllowLoginLinks, st.AllowPublicLinks, st.AllowDropLinks, st.AllowFileShares, st.AllowDropIn, st.WritePolicy, st.Isolated); err != nil {
 				return err
 			}
 		}

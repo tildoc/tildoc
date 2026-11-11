@@ -307,11 +307,27 @@ var apiDocs = map[string]routeDoc{
 	"POST /api/v1/documents/{id}/versions":             {Summary: "Add a version.", Tag: tagDocuments, RawBody: contentStream, Resp: typ[core.Document](), Status: 201, Errs: []int{400, 403, 413}},
 	"POST /api/v1/documents/{id}/versions/{v}/restore": {Summary: "Make an earlier version the current one.", Tag: tagDocuments, Resp: typ[core.Document](), Errs: []int{400, 403}},
 	"DELETE /api/v1/documents/{id}/versions/{v}":       {Summary: "Delete a version for good.", Tag: tagDocuments, Errs: []int{400, 403}},
-	"POST /api/v1/documents/{id}/reprocess":            {Summary: "Queue the document for processing again.", Tag: tagDocuments, Status: 202, Errs: []int{403}},
-	"POST /api/v1/documents/{id}/tags":                 {Summary: "Tag a document by tag id or by name.", Tag: tagDocuments, Body: typ[tagDocumentBody](), Resp: typ[core.Document](), Note: "A name is created when missing.", Errs: []int{403}},
-	"DELETE /api/v1/documents/{id}/tags/{tag}":         {Summary: "Remove a tag from a document.", Tag: tagDocuments, Resp: typ[core.Document]()},
-	"POST /api/v1/documents/{id}/office":               {Summary: "Open a document in the office server.", Tag: tagDocuments, Auth: authSession, Resp: typ[officeOpenResponse](), Errs: []int{400}},
-	"GET /api/v1/office":                               {Summary: "List the file types the office server handles.", Tag: tagDocuments, Resp: typ[officeInfoResponse]()},
+	"GET /api/v1/documents/{id}/changes": {Summary: "List what other documents made of content this document holds.", Tag: tagDocuments, Resp: typ[[]core.Change](), Errs: []int{404},
+		Note: "Everyone who can see the document learns that a change exists, who made it and when. Document, name, size and hash are only given with rights on the other document."},
+	"GET /api/v1/documents/{id}/changes/{ref}/content": {Summary: "Download the content of a change.", Tag: tagDocuments, Content: contentStream, Ranged: true, Errs: []int{403, 404},
+		Note: "Needs rights on the other document, or the change published to a space the caller can download from. Delivered under the name of the caller's own document."},
+	"POST /api/v1/documents/{id}/changes/{ref}/adopt": {Summary: "Take a change over as a new version.", Tag: tagDocuments, Resp: typ[core.Document](), Errs: []int{400, 403, 404},
+		Note: "Needs write on this document and the content of the change. The other document stays as it is."},
+	"POST /api/v1/documents/{id}/changes/{ref}/request": {Summary: "Ask the author of a change to publish it to this document's space.", Tag: tagDocuments, Status: 204, Errs: []int{400, 403, 404}},
+	"GET /api/v1/documents/{id}/versions/{v}/publication": {Summary: "List the spaces a version can be published to.", Tag: tagDocuments, Resp: typ[[]core.HolderSpace](), Errs: []int{400, 403, 404},
+		Note: "Only for the author of the version. Spaces holding content it descends from; of spaces the author can't open only name and owner."},
+	"PUT /api/v1/documents/{id}/versions/{v}/publication": {Summary: "Set the spaces a version is published to.", Tag: tagDocuments, Body: typ[publishBody](), Resp: typ[[]core.HolderSpace](), Errs: []int{400, 403, 404},
+		Note: "Only for the author. Open requests from those spaces are granted."},
+	"GET /api/v1/me/requests":                  {Summary: "Read the notification centre: requests for changes.", Tag: tagDocuments, Resp: typ[core.Inbox]()},
+	"POST /api/v1/me/requests/seen":            {Summary: "Mark the answers to own requests as seen.", Tag: tagDocuments, Status: 204},
+	"POST /api/v1/me/requests/{id}/grant":      {Summary: "Grant a request: publish the change to the requester's space.", Tag: tagDocuments, Status: 204, Errs: []int{403, 404}},
+	"POST /api/v1/me/requests/{id}/decline":    {Summary: "Decline a request.", Tag: tagDocuments, Status: 204, Errs: []int{403, 404}},
+	"DELETE /api/v1/me/requests/{id}":          {Summary: "Withdraw an own open request.", Tag: tagDocuments, Status: 204, Errs: []int{404}},
+	"POST /api/v1/documents/{id}/reprocess":    {Summary: "Queue the document for processing again.", Tag: tagDocuments, Status: 202, Errs: []int{403}},
+	"POST /api/v1/documents/{id}/tags":         {Summary: "Tag a document by tag id or by name.", Tag: tagDocuments, Body: typ[tagDocumentBody](), Resp: typ[core.Document](), Note: "A name is created when missing.", Errs: []int{403}},
+	"DELETE /api/v1/documents/{id}/tags/{tag}": {Summary: "Remove a tag from a document.", Tag: tagDocuments, Resp: typ[core.Document]()},
+	"POST /api/v1/documents/{id}/office":       {Summary: "Open a document in the office server.", Tag: tagDocuments, Auth: authSession, Resp: typ[officeOpenResponse](), Errs: []int{400}},
+	"GET /api/v1/office":                       {Summary: "List the file types the office server handles.", Tag: tagDocuments, Resp: typ[officeInfoResponse]()},
 
 	// editing
 	"PUT /api/v1/documents/{id}/text": {Summary: "Save the editor's text as a new version.", Tag: tagEditing, Auth: authSession, RawBody: "text/plain", Resp: typ[core.Document](),
@@ -676,6 +692,10 @@ type updateTagBody struct {
 
 type mergeTagBody struct {
 	Into string `json:"into" doc:"required"`
+}
+
+type publishBody struct {
+	SpaceIDs []string `json:"space_ids"`
 }
 
 type tagDocumentBody struct {

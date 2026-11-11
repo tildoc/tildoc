@@ -99,6 +99,9 @@ CREATE TABLE spaces (
     allow_drop_links   boolean NOT NULL DEFAULT false,
     allow_file_shares  boolean NOT NULL DEFAULT false,
     allow_drop_in      boolean NOT NULL DEFAULT false,
+    -- isolated: changes of its documents are announced to nobody, and it is
+    -- shown no changes of others (the change graph ends at this space)
+    isolated           boolean NOT NULL DEFAULT false,
     write_policy       text NOT NULL DEFAULT 'open' CHECK (write_policy IN ('open', 'append_only', 'read_only', 'frozen')),
     created_at    timestamptz NOT NULL DEFAULT now(),
     CHECK ((owner_user_id IS NULL) <> (owner_team_id IS NULL))
@@ -342,15 +345,25 @@ CREATE TABLE document_versions (
     sha256      bytea NOT NULL REFERENCES blobs,
     created_at  timestamptz NOT NULL DEFAULT now(),
     created_by  uuid REFERENCES users ON DELETE SET NULL,
-    source      text NOT NULL CHECK (source IN ('web', 'api', 'webdav', 'sftp', 's3', 'rename', 'copy', 'restore', 'editor', 'office', 'plugin', 'drop')),
+    source      text NOT NULL CHECK (source IN ('web', 'api', 'webdav', 'sftp', 's3', 'rename', 'copy', 'restore', 'editor', 'office', 'plugin', 'drop', 'adopt')),
     meta        jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(meta) = 'object'),
     -- a restore re-adds the content of an earlier version of the same document
     restored_from integer CHECK (restored_from < version),
     PRIMARY KEY (document_id, version),
     FOREIGN KEY (document_id, restored_from) REFERENCES document_versions (document_id, version)
         ON DELETE SET NULL (restored_from) DEFERRABLE INITIALLY DEFERRED,
-    CHECK (restored_from IS NULL OR source = 'restore') -- NULL with source restore: that version was purged
+    CHECK (restored_from IS NULL OR source = 'restore'), -- NULL with source restore: that version was purged
+    -- an adopted change: the version of another document whose content was
+    -- taken over. Stored, not derived: several documents can hold that content,
+    -- and a later merge has new content with this second parent.
+    taken_from_document uuid,
+    taken_from_version  integer,
+    FOREIGN KEY (taken_from_document, taken_from_version) REFERENCES document_versions (document_id, version)
+        ON DELETE SET NULL,
+    CHECK ((taken_from_document IS NULL) = (taken_from_version IS NULL)),
+    CHECK (taken_from_document IS NULL OR source = 'adopt' AND taken_from_document <> document_id) -- NULL with source adopt: it was purged
 );
+CREATE INDEX document_versions_taken ON document_versions(taken_from_document, taken_from_version) WHERE taken_from_document IS NOT NULL;
 CREATE INDEX document_versions_sha ON document_versions(sha256);
 
 ALTER TABLE documents ADD FOREIGN KEY (id, current_version)
@@ -767,6 +780,16 @@ CREATE TRIGGER documents_event AFTER UPDATE ON documents FOR EACH ROW
           OR OLD.space_id IS DISTINCT FROM NEW.space_id)
     EXECUTE FUNCTION documents_event();
 
+-- a new version: the holders of the document's earlier content see at once
+-- that it was changed (the hub finds them)
+CREATE FUNCTION versions_event() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_notify('tildoc_events', json_build_object('t', 'change', 'id', NEW.document_id)::text);
+    RETURN NULL;
+END $$;
+CREATE TRIGGER versions_event AFTER INSERT ON document_versions FOR EACH ROW WHEN (NEW.version > 1)
+    EXECUTE FUNCTION versions_event();
+
 CREATE FUNCTION document_tags_event() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     r record;
@@ -858,6 +881,68 @@ BEGIN
 END $$;
 CREATE TRIGGER versions_write_policy BEFORE INSERT OR DELETE ON document_versions
     FOR EACH ROW EXECUTE FUNCTION versions_write_policy();
+
+-- A change made visible to another space by its author. It gives view and
+-- download of that one version to whoever has them in that space; nothing
+-- about the document it belongs to.
+CREATE TABLE version_publications (
+    document_id  uuid NOT NULL,
+    version      integer NOT NULL,
+    space_id     uuid NOT NULL REFERENCES spaces ON DELETE CASCADE,
+    published_by uuid REFERENCES users ON DELETE SET NULL, -- NULL: the maintainer, on the command line
+    published_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (document_id, version, space_id),
+    FOREIGN KEY (document_id, version) REFERENCES document_versions (document_id, version) ON DELETE CASCADE
+);
+CREATE INDEX version_publications_space ON version_publications(space_id);
+
+-- holders looking at their document see a publication come and go at once
+CREATE FUNCTION version_publications_event() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_notify('tildoc_events', json_build_object('t', 'change', 'id',
+        CASE WHEN TG_OP = 'DELETE' THEN OLD.document_id ELSE NEW.document_id END)::text);
+    RETURN NULL;
+END $$;
+CREATE TRIGGER version_publications_event AFTER INSERT OR DELETE ON version_publications
+    FOR EACH ROW EXECUTE FUNCTION version_publications_event();
+
+-- Someone who sees that a change exists asks its author to publish it to
+-- the space of their own document holding the earlier content (for_document).
+-- seen_at: the requester has seen the answer.
+CREATE TABLE change_requests (
+    id              uuid PRIMARY KEY DEFAULT uuidv7(),
+    document_id     uuid NOT NULL,
+    version         integer NOT NULL,
+    for_document_id uuid NOT NULL REFERENCES documents ON DELETE CASCADE,
+    requested_by    uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+    status          text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'granted', 'declined', 'withdrawn')),
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    decided_at      timestamptz,
+    decided_by      uuid REFERENCES users ON DELETE SET NULL, -- NULL once decided: the maintainer, or that user is gone
+    seen_at         timestamptz,
+    FOREIGN KEY (document_id, version) REFERENCES document_versions (document_id, version) ON DELETE CASCADE,
+    CHECK (document_id <> for_document_id),
+    CHECK ((status = 'open') = (decided_at IS NULL)),
+    CHECK (seen_at IS NULL OR decided_at IS NOT NULL)
+);
+CREATE UNIQUE INDEX change_requests_open ON change_requests(document_id, version, for_document_id, requested_by) WHERE status = 'open';
+CREATE INDEX change_requests_version ON change_requests(document_id, version);
+CREATE INDEX change_requests_requester ON change_requests(requested_by);
+CREATE INDEX change_requests_for ON change_requests(for_document_id);
+
+-- the notification centres of the author and of the requester follow at once
+CREATE FUNCTION change_requests_event() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE author uuid;
+BEGIN
+    SELECT created_by INTO author FROM document_versions WHERE document_id = NEW.document_id AND version = NEW.version;
+    PERFORM pg_notify('tildoc_events', json_build_object('t', 'requests', 'user', NEW.requested_by)::text);
+    IF author IS NOT NULL THEN
+        PERFORM pg_notify('tildoc_events', json_build_object('t', 'requests', 'user', author)::text);
+    END IF;
+    RETURN NULL;
+END $$;
+CREATE TRIGGER change_requests_event AFTER INSERT OR UPDATE OF status ON change_requests
+    FOR EACH ROW EXECUTE FUNCTION change_requests_event();
 
 -- an application's own id for a document: makes its uploads safe to retry
 CREATE TABLE external_refs (

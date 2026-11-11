@@ -9,6 +9,7 @@
   import TagEditor from './TagEditor.svelte';
   import CollectionPicker from './CollectionPicker.svelte';
   import HistoryGraph from './HistoryGraph.svelte';
+  import PublishDialog from './PublishDialog.svelte';
   import PdfInfo from './PdfInfo.svelte';
   import { pdfInfo } from '../viewer/pdfinfo.svelte.js';
   import { get, post, del, api } from '../api.js';
@@ -47,6 +48,47 @@
   });
   let text = $state(null);
   let versionInput = $state();
+
+  // what other documents made of this content; the parent reloads doc on
+  // live events, which asks again
+  let changes = $state([]);
+  $effect(() => {
+    const id = doc?.id;
+    doc?.versions;
+    if (!id) return;
+    get(`/documents/${id}/changes`)
+      .then((l) => {
+        if (doc?.id === id) changes = l;
+      })
+      .catch(() => (changes = []));
+  });
+  $effect(() => {
+    doc?.id;
+    untrack(() => (changes = []));
+  });
+
+  let publishing = $state(0); // the version whose publication is being chosen
+  const reloadChanges = () => get(`/documents/${doc.id}/changes`).then((l) => (changes = l)).catch(() => {});
+  async function request(c) {
+    try {
+      await post(`/documents/${doc.id}/changes/${c.ref}/request`);
+      toast(tx('docdetails_asked_the_author_to_share_the'), 'success');
+      reloadChanges();
+    } catch (e) {
+      errorToast(e);
+    }
+  }
+  async function adopt(c) {
+    try {
+      await post(`/documents/${doc.id}/changes/${c.ref}/adopt`);
+      toast(tx('docdetails_took_the_change_over_as_the_current'), 'success');
+      viewVersion = 0;
+      viewVariant = '';
+      onchanged?.();
+    } catch (e) {
+      errorToast(e);
+    }
+  }
 
   $effect(() => {
     doc?.id;
@@ -168,11 +210,18 @@
           <button class="link" onclick={() => (tab = 'history')}>{tx('docdetails_show_history')}</button>
         </p>
       {/if}
+      {#if changes.length}
+        <p class="muted small summary">
+          {tx('docdetails_changes_elsewhere', { count: changes.length })}
+          <button class="link" onclick={() => (tab = 'history')}>{tx('docdetails_show_history')}</button>
+        </p>
+      {/if}
       {#if doc.forked_from}<p class="muted small">{tx('docdetails_this_document_is_a_copy')}</p>{/if}
     {:else if tab === 'pdf'}
       {#if pdfInfo.current}<PdfInfo info={pdfInfo.current} />{:else}<p class="muted">{tx('common_opening_document')}</p>{/if}
     {:else if tab === 'history'}
-      <HistoryGraph {doc} {canWrite} bind:viewVersion bind:viewVariant onrestore={restore} onpurge={purgeVersion} />
+      <HistoryGraph {doc} {changes} {canWrite} bind:viewVersion bind:viewVariant onrestore={restore} onpurge={purgeVersion} onadopt={adopt} onrequest={request} onpublish={(v) => (publishing = v)} />
+      {#if publishing}<PublishDialog {doc} version={publishing} onclose={() => (publishing = 0)} />{/if}
     {:else if tab === 'links'}
       <ul class="list">
         {#each doc.links as l (l.id)}
