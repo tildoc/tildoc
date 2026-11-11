@@ -73,7 +73,7 @@ func TestShareTokensAreHashed(t *testing.T) {
 	f := newFixture(t)
 	enablePublic(t, f)
 	_, tok := ck2(f.svc.CreateShareLink(f.ctx, f.alice, core.NewShareLink{SpaceID: f.home.ID, Kind: "public", Preset: "view", Password: "linkpass1"}))
-	if n := f.count(t, `SELECT count(*) FROM share_links WHERE convert_from(token_hash, 'LATIN1') = $1 OR password_hash = $2`, tok, "linkpass1"); n != 0 {
+	if n := f.count(t, `SELECT count(*) FROM share_links WHERE token_hash = convert_to($1, 'UTF8') OR password_hash = $2`, tok, "linkpass1"); n != 0 {
 		t.Fatal("token or password stored in the clear")
 	}
 }

@@ -356,7 +356,7 @@
   "importdialog_the_import_failed": "The import failed.",
   "importdialog_try_another_file": "Try another file",
   "importdialog_uploading": "Uploading",
-  "importdialog_x_new_documents_x_joined_documents": "{{documents}} new documents, {{merged}} documents that were already here, {{places}} places. {{blobs_existing}} files were already stored and not stored again.",
+  "importdialog_x_new_documents_x_already_here": "{{documents}} new documents, {{unchanged}} documents that were already here, {{places}} places. {{blobs_existing}} files were already stored and not stored again.",
   "importdialog_you_can_close_this_window_the": "You can close this window; the import continues on the server.",
   "keyrights_all": "All",
   "keyrights_all_of": "All of {{group}}",
@@ -946,5 +946,7 @@
   "spacesettings_no_versions_from_plugins": "No versions from plugins",
   "spacesettings_plugins_add_no_versions_they_still": "Plugins add no versions; they still tag files.",
   "spacesettings_plugins_change_nothing": "Plugins change nothing",
-  "spacesettings_no_versions_and_no_tags_from": "No versions and no tags from plugins. Text for search and variants are still made."
+  "spacesettings_no_versions_and_no_tags_from": "No versions and no tags from plugins. Text for search and variants are still made.",
+  "historygraph_plugin": "Plugin",
+  "historygraph_drop_in": "Drop-In"
 }

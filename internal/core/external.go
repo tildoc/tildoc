@@ -84,9 +84,9 @@ func (s *Service) PutExternal(ctx context.Context, p *Principal, spaceID, source
 	if err != nil {
 		return nil, err
 	}
-	// a retry after a crash lands here too; a fork moves the reference along
+	// a retry after a crash lands here too; the reference keeps its document
 	_, err = s.DB.Exec(ctx, `INSERT INTO external_refs(space_id, source, ref, document_id) VALUES($1,$2,$3,$4)
-		ON CONFLICT (space_id, source, ref) DO UPDATE SET document_id = EXCLUDED.document_id`, spaceID, source, ref, res.File.DocumentID)
+		ON CONFLICT (space_id, source, ref) DO NOTHING`, spaceID, source, ref, res.File.DocumentID)
 	return res, err
 }
 

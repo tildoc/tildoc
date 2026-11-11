@@ -31,22 +31,27 @@ remain future work.
 - Deleting is a **soft delete** (trash with retention, then purge + blob GC).
 - Derived artifacts (text, searchable PDF) are keyed by **blob hash** and can be regenerated.
 
-### Never Store Twice (SHA-256 Deduplication)
+### Never Store Twice, Never Guess Identity
+
+Content is stored once per server (SHA-256). Which Document a file is, is
+decided by the act, never by the content (Decision 48).
 
 | Situation | Result |
 |-----------|--------|
-| Hash unknown | Store blob, create document + link at target path |
-| Hash known, live document with this content **in the target space** | No new blob/document — only a new **link** to the existing document |
-| Hash known, only **in other spaces** | Blob reused; new document in target space (spaces isolated) |
-| Target path already holds a document (overwrite) | New **version** of that document; same hash as current → no-op |
+| Upload to a new path | New Document and Link; the Blob is stored only if its hash is unknown |
+| Upload to a path that holds a Document | New **Version** of that Document; same hash as current → no-op |
+| Copy (UI, WebDAV, SFTP, S3 `CopyObject`) | New Document with one Version, which names the Document and Version it was copied from |
+| Further place for a Document, on purpose | Another Link to the same Document; a write through any Link changes it |
 
-- Copy within a space (WebDAV/SFTP/S3 `CopyObject`, UI) = new link to the same document.
-  S3 copy+delete "renames" therefore keep document identity and history.
-- Derived artifacts are per blob → deduplicated files are instantly searchable.
-- Dedup happens server-side after streaming to a temp file.
+- S3 has no rename: a delete of the only Link of a Document just copied
+  hands the Document to the copy's Link, so identity and history survive.
+- Derived artifacts are per Blob → known content is searchable at once.
+- Documents that hold the same content in any Version form one change graph
+  (Decision 49, Phase 52).
+- Hashing happens server-side after streaming to a temp file.
 
 > **WARNING (privacy):** no "do you have hash X?" endpoint across spaces/users.
-> Responses (timing, ETag) must not differ between new and deduplicated uploads.
+> Responses (timing, ETag) must not differ between new and already known content.
 
 ### Copy-on-Write for Multi-Linked Documents
 
@@ -95,6 +100,9 @@ OCR binary missing → status `ocr_pending`; bulk re-processing available.
 | **Blob** | Immutable content, SHA-256 addressed (internal) | ETag (MD5) |
 | **Import** | Upload batch incl. original drop location (provenance) | per client session |
 | **Entry** | Internal: a row of the namespace table `entries` — a Folder or a Link | — |
+| **Change** | What another Document made of content this Document holds: a later Version there, or a rename | — |
+| **Holder** | A Document (and its Space) holding earlier content of a Change | — |
+| **Publication** | A Version made visible to a Holder's Space by its author | — |
 | **Tag** | Server-wide label attached to documents | S3 object tagging; WebDAV `tildoc:tags` |
 | **Collection** | Personal or team list of documents across spaces; grants no access | read-only `/@collections/<name>/` in WebDAV/SFTP |
 
@@ -1933,7 +1941,7 @@ flowchart LR
   existing Document with the same content (revokes Decisions 6 and 10)
 - [x] 52.2 No copy-on-write fork: a write through any Link writes the Document
   (revokes Decision 17); copy creates a Document with one Version and
-  `forked_from` + `forked_version`
+  `copied_from` + `copied_version`
 - [x] 52.3 Cross-space move and import no longer merge by content (revokes
   Decision 22); `mergeHistoryTx` goes; re-import is idempotent by path
 - [x] 52.4 `AddStepVersion` only adds a Version while the job's Blob is still
@@ -2010,6 +2018,21 @@ flowchart LR
 - [ ] 52.13b Open: publishing a rename to holders without rights (today only
   content is published); Space bundles carry no `entry_events` (server
   backups do); folder renames are not events of the files inside
+
+**52.E Clean-up of what the earlier model left behind**
+- [x] 52.17 `forked_from`/`forked_version` are `copied_from`/`copied_version`
+  (schema, API, bundle); the origin of a copy is only named to callers with
+  rights on it (`copy` says that it is one)
+- [x] 52.18 Index for the copies of a Document: the rename by copy + delete
+  asked on every delete without one
+- [x] 52.19 Import result `unchanged` instead of `merged`; test names; a test
+  step that updated a table gone since Phase 9 and so tested nothing; the
+  external reference no longer follows a fork that can't happen
+- [x] 52.20 Concept section and glossary of this plan describe the current
+  model
+- Checked and left: no unreachable Go code (one unused interface method), no
+  unused translations, every SQL function is used; the only columns no Go
+  code names are the four `*_kind` helpers of foreign keys and `singleton`
 
 **Breaks:** databases are recreated; identical files in one Space become
 separate Documents; bundle format version 8; Decisions 6, 10, 17, 22.

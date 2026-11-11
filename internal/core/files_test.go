@@ -62,7 +62,7 @@ func (f *fixture) count(t *testing.T, sql string, args ...any) int {
 	return n
 }
 
-func TestPutDedupVersionFork(t *testing.T) {
+func TestPutVersionsPlacesAndCopies(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	installFake(t, f, core.AccessOpen)
@@ -145,7 +145,7 @@ func TestPutDedupVersionFork(t *testing.T) {
 	cp := ck(f.svc.CopyLink(f.ctx, f.alice, r7.File.LinkID, root.ID, "copy.pdf", false))
 	cd := ck(f.svc.GetDocument(f.ctx, f.alice, cp.DocumentID))
 	if cp.DocumentID == d.ID || len(cd.Versions) != 1 || cd.Versions[0].Source != "copy" ||
-		cd.ForkedFrom == nil || *cd.ForkedFrom != d.ID || cd.ForkedVersion == nil || *cd.ForkedVersion != 6 {
+		cd.CopiedFrom == nil || *cd.CopiedFrom != d.ID || cd.CopiedVersion == nil || *cd.CopiedVersion != 6 {
 		t.Fatalf("copy: %+v", cd)
 	}
 	f.put(t, f.alice, sp, "/copy.pdf", "copy changed")
@@ -157,8 +157,8 @@ func TestPutDedupVersionFork(t *testing.T) {
 	if err := f.svc.PurgeVersion(f.ctx, f.alice, d.ID, 6); err != nil {
 		t.Fatal(err)
 	}
-	if cd = ck(f.svc.GetDocument(f.ctx, f.alice, cp.DocumentID)); cd.ForkedFrom == nil || cd.ForkedVersion != nil {
-		t.Fatalf("copy after the purge of its source version: %+v %+v", cd.ForkedFrom, cd.ForkedVersion)
+	if cd = ck(f.svc.GetDocument(f.ctx, f.alice, cp.DocumentID)); cd.CopiedFrom == nil || cd.CopiedVersion != nil {
+		t.Fatalf("copy after the purge of its source version: %+v %+v", cd.CopiedFrom, cd.CopiedVersion)
 	}
 }
 
@@ -210,7 +210,9 @@ func TestMoveRenameProvenance(t *testing.T) {
 	}
 	ck(f.svc.MoveLink(f.ctx, f.alice, r.File.LinkID, "", "contract-final.pdf", false))
 	// age the link: later moves keep provenance
-	f.env.Pool.Exec(f.ctx, `UPDATE links SET created_at = now() - interval '1 hour'`)
+	if _, err := f.env.Pool.Exec(f.ctx, `UPDATE entries SET created_at = now() - interval '1 hour' WHERE kind = 'link'`); err != nil {
+		t.Fatal(err)
+	}
 	m = ck(f.svc.MoveLink(f.ctx, f.alice, r.File.LinkID, archive.ID, "", false))
 	if m.Path != "/Archive/contract-final.pdf" || m.OriginalPath != "/import/contract.pdf" {
 		t.Fatalf("move: %+v", m)

@@ -33,7 +33,7 @@ type ImportResult struct {
 	SpaceID       string `json:"space_id"`
 	FolderID      string `json:"folder_id"`
 	Documents     int    `json:"documents"`      // new documents
-	Merged        int    `json:"merged"`         // already here: the same content at the same place
+	Unchanged     int    `json:"unchanged"`      // already here: the same content at the same place
 	Places        int    `json:"places"`         // links created
 	BlobsNew      int    `json:"blobs_new"`      // contents stored for the first time
 	BlobsExisting int    `json:"blobs_existing"` // contents already on the server
@@ -503,7 +503,7 @@ func (s *Service) applyImport(ctx context.Context, tx pgx.Tx, p *Principal, br *
 			}
 		}
 		if final != "" {
-			res.Merged++
+			res.Unchanged++
 		} else {
 			if final, err = s.importDocumentTx(ctx, tx, p, spaceID, rd, people, tagMap); err != nil {
 				return err
@@ -541,16 +541,16 @@ func (s *Service) applyImport(ctx context.Context, tx pgx.Tx, p *Principal, br *
 		}
 	}
 	for _, d := range docs {
-		if d.ForkedFrom == nil || !imported[d.ID] || docMap[*d.ForkedFrom] == "" {
+		if d.CopiedFrom == nil || !imported[d.ID] || docMap[*d.CopiedFrom] == "" {
 			continue
 		}
 		var version *int // only where the bundle's numbers hold and the version came along
-		if imported[*d.ForkedFrom] {
-			version = d.ForkedVersion
+		if imported[*d.CopiedFrom] {
+			version = d.CopiedVersion
 		}
-		if _, err := tx.Exec(ctx, `UPDATE documents SET forked_from=$2, forked_version=(
+		if _, err := tx.Exec(ctx, `UPDATE documents SET copied_from=$2, copied_version=(
 				SELECT version FROM document_versions WHERE document_id=$2 AND version=$3) WHERE id=$1`,
-			docMap[d.ID], docMap[*d.ForkedFrom], version); err != nil {
+			docMap[d.ID], docMap[*d.CopiedFrom], version); err != nil {
 			return err
 		}
 	}

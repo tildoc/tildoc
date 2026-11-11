@@ -32,9 +32,9 @@ name, and treat the whole bundle as untrusted input.
 
 A folder is `{id, parent_id, name, created_at, created_by}`; exactly one root
 per space (`parent_id` null, empty name). A document is `{id, created_at,
-updated_at, created_by, forked_from, forked_version, deleted_at,
+updated_at, created_by, copied_from, copied_version, deleted_at,
 current_version, versions, links, tags}`; a copy names the document and the
-version it was taken from (`forked_version` is empty once that version was
+version it was taken from (`copied_version` is empty once that version was
 purged); versions are `{version, sha256, created_at, created_by, source,
 meta, restored_from}`, with rising numbers, which may have gaps where a version was purged, referencing blobs;
 `source` is one of `web`, `api`, `webdav`, `sftp`, `s3`, `rename`, `copy`,
@@ -85,7 +85,7 @@ that wraps the whole stream; the tar format inside stays the same.
 
 | Version | Change |
 |---------|--------|
-| 8 | `forked_version` on documents: a copy is one version and names the version it was taken from. `taken_from` (`{document, version}`) on versions with source `adopt` |
+| 8 | `copied_version` on documents: a copy is one version and names the version it was taken from. `taken_from` (`{document, version}`) on versions with source `adopt` |
 | 3 | roles and grants instead of per-space grants; identities, share links, API keys; team members have `is_manager` |
 | 2 | `restored_from` on versions (restores are a column now, no longer `meta.restored_from`) |
 | 1 | initial format |

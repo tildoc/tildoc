@@ -261,7 +261,7 @@ func (s *Service) writeVersionTx(ctx context.Context, tx pgx.Tx, p *Principal, l
 // stays with the original. Tags come along, nothing else does.
 func (s *Service) copyDocTx(ctx context.Context, tx pgx.Tx, p *Principal, docID, targetSpace string) (string, error) {
 	var id string
-	err := tx.QueryRow(ctx, `INSERT INTO documents(space_id, current_version, created_by, forked_from, forked_version)
+	err := tx.QueryRow(ctx, `INSERT INTO documents(space_id, current_version, created_by, copied_from, copied_version)
 		SELECT $2, 1, $3, id, current_version FROM documents WHERE id=$1 RETURNING id::text`, docID, targetSpace, p.userRef()).Scan(&id)
 	if err != nil {
 		return "", err

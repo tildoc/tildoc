@@ -334,13 +334,15 @@ CREATE TABLE documents (
     updated_at      timestamptz NOT NULL DEFAULT now(),
     created_by      uuid REFERENCES users ON DELETE SET NULL,
     -- a copy: the document and the version it was taken from
-    forked_from     uuid REFERENCES documents ON DELETE SET NULL,
-    forked_version  integer, -- NULL with forked_from set: that version was purged
+    copied_from     uuid REFERENCES documents ON DELETE SET NULL,
+    copied_version  integer, -- NULL with copied_from set: that version was purged
     deleted_at      timestamptz, -- in the trash since (exactly when no live link exists)
     UNIQUE (id, space_id)
 );
 CREATE INDEX documents_space ON documents(space_id);
 CREATE INDEX documents_deleted ON documents(deleted_at) WHERE deleted_at IS NOT NULL;
+-- finds the copies of a document: a rename by copy + delete asks on every delete
+CREATE INDEX documents_copied_from ON documents(copied_from) WHERE copied_from IS NOT NULL;
 
 CREATE TABLE document_versions (
     document_id uuid NOT NULL REFERENCES documents ON DELETE CASCADE,
@@ -371,12 +373,12 @@ CREATE INDEX document_versions_sha ON document_versions(sha256);
 
 ALTER TABLE documents ADD FOREIGN KEY (id, current_version)
     REFERENCES document_versions (document_id, version) DEFERRABLE INITIALLY DEFERRED;
-ALTER TABLE documents ADD FOREIGN KEY (forked_from, forked_version)
-    REFERENCES document_versions (document_id, version) ON DELETE SET NULL (forked_version);
+ALTER TABLE documents ADD FOREIGN KEY (copied_from, copied_version)
+    REFERENCES document_versions (document_id, version) ON DELETE SET NULL (copied_version);
 
 -- document_heads: documents with the content of their current version.
 CREATE VIEW document_heads AS
-    SELECT d.id, d.space_id, d.current_version, d.created_at, d.updated_at, d.created_by, d.forked_from, d.forked_version, d.deleted_at,
+    SELECT d.id, d.space_id, d.current_version, d.created_at, d.updated_at, d.created_by, d.copied_from, d.copied_version, d.deleted_at,
            v.sha256, v.meta
     FROM documents d JOIN document_versions v ON v.document_id = d.id AND v.version = d.current_version;
 

@@ -876,11 +876,11 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 			return err
 		}
 	}
-	type fork struct {
+	type copied struct {
 		doc, from string
 		version   *int
 	}
-	var forks []fork
+	var copies []copied
 	type taken struct {
 		doc     string
 		version int
@@ -899,8 +899,8 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 				VALUES($1,$2,$3,$4,$5,$6,$7)`, d.ID, sp.ID, d.CurrentVersion, d.CreatedAt, d.UpdatedAt, d.CreatedBy, d.DeletedAt); err != nil {
 				return err
 			}
-			if d.ForkedFrom != nil {
-				forks = append(forks, fork{d.ID, *d.ForkedFrom, d.ForkedVersion})
+			if d.CopiedFrom != nil {
+				copies = append(copies, copied{d.ID, *d.CopiedFrom, d.CopiedVersion})
 			}
 			for _, v := range d.Versions {
 				h := shaOf(v.SHA256)
@@ -935,8 +935,8 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 			}
 		}
 	}
-	for _, f := range forks {
-		if err := ex(`UPDATE documents SET forked_from=$2, forked_version=(
+	for _, f := range copies {
+		if err := ex(`UPDATE documents SET copied_from=$2, copied_version=(
 				SELECT version FROM document_versions WHERE document_id=$2 AND version=$3)
 			WHERE id=$1 AND EXISTS (SELECT 1 FROM documents WHERE id=$2)`, f.doc, f.from, f.version); err != nil {
 			return err

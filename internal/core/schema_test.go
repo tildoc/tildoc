@@ -115,9 +115,9 @@ func TestMoveIntoSpaceWithSameContentKeepsIdentity(t *testing.T) {
 	if len(src.Links) != 1 || src.Links[0].Name != "c2.txt" || len(src.Versions) != 2 {
 		t.Fatalf("source after the move: %+v", src)
 	}
-	if cp := ck(f.svc.GetDocument(f.ctx, f.alice, mc.DocumentID)); cp.ForkedFrom == nil || *cp.ForkedFrom != c.File.DocumentID ||
-		cp.ForkedVersion == nil || *cp.ForkedVersion != 2 {
-		t.Fatalf("copy origin: %+v %+v", cp.ForkedFrom, cp.ForkedVersion)
+	if cp := ck(f.svc.GetDocument(f.ctx, f.alice, mc.DocumentID)); cp.CopiedFrom == nil || *cp.CopiedFrom != c.File.DocumentID ||
+		cp.CopiedVersion == nil || *cp.CopiedVersion != 2 {
+		t.Fatalf("copy origin: %+v %+v", cp.CopiedFrom, cp.CopiedVersion)
 	}
 
 	// a fresh upload of the same bytes is a document of its own

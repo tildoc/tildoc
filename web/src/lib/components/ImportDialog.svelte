@@ -95,7 +95,7 @@
     <p class="muted small">{phase === 'apply' ? tx('importdialog_you_can_close_this_window_the') : ''}</p>
   {:else if phase === 'done'}
     <p><strong>{tx('importdialog_imported')}</strong></p>
-    <p class="muted">{tx('importdialog_x_new_documents_x_joined_documents', { documents: result.documents, merged: result.merged, places: result.places, blobs_existing: result.blobs_existing })}</p>
+    <p class="muted">{tx('importdialog_x_new_documents_x_already_here', { documents: result.documents, unchanged: result.unchanged, places: result.places, blobs_existing: result.blobs_existing })}</p>
     <div class="row end"><button onclick={onclose}>{tx('importdialog_close')}</button><button class="primary" onclick={openResult}>{tx('common_open')}</button></div>
   {:else}
     <p class="err"><strong>{tx('importdialog_the_import_failed')}</strong> {transfer?.error}</p>

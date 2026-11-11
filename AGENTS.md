@@ -106,7 +106,7 @@ When the user requests a programming task, **do not start coding immediately.**
   file, copy) and gets Versions only through writes addressed to it (path or
   id). Never look a Document up by its content to link, fork or merge it;
   equal content shares the Blob only. A copy is one Version with
-  `forked_from` + `forked_version`. Client save patterns are matched by path
+  `copied_from` + `copied_version`. Client save patterns are matched by path
   (`reviveTx`, `retireLinkTx`, `renameByCopyTx`), never by content.
 - **Change graph** (`internal/core/changes.go`): Documents holding the same
   Blob in any Version are joined; what others made of it is derived from

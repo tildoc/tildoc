@@ -490,7 +490,7 @@ func (s *Service) renameByCopyTx(ctx context.Context, tx pgx.Tx, p *Principal, l
 	var docID, copyID string
 	err := tx.QueryRow(ctx, `SELECT d.id::text, c.id::text FROM entries l
 		JOIN documents d ON d.id = l.document_id
-		JOIN documents c ON c.forked_from = d.id AND c.forked_version = d.current_version
+		JOIN documents c ON c.copied_from = d.id AND c.copied_version = d.current_version
 		WHERE l.id = $1 AND l.kind = 'link' AND l.deleted_at IS NULL
 		  AND c.space_id = d.space_id AND c.deleted_at IS NULL AND c.current_version = 1
 		  AND c.created_at > now() - make_interval(secs => $2) AND c.created_by IS NOT DISTINCT FROM $3::uuid

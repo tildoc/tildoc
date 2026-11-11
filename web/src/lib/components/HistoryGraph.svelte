@@ -63,7 +63,7 @@
   // Row metadata, always in this order: date | size | where it came from
   // (upload channel of a version, program and version that made a variant).
   // Further details go into the tooltip.
-  const SOURCE = { web: tx('historygraph_web_upload'), api: 'API', webdav: tx('historygraph_webdav'), sftp: 'SFTP', s3: 'S3', rename: tx('common_rename'), copy: tx('common_copy'), restore: tx('historygraph_restore'), editor: tx('historygraph_editor'), office: tx('historygraph_office'), adopt: tx('historygraph_taken_over') };
+  const SOURCE = { web: tx('historygraph_web_upload'), api: 'API', webdav: tx('historygraph_webdav'), sftp: 'SFTP', s3: 'S3', rename: tx('common_rename'), copy: tx('common_copy'), restore: tx('historygraph_restore'), editor: tx('historygraph_editor'), office: tx('historygraph_office'), adopt: tx('historygraph_taken_over'), plugin: tx('historygraph_plugin'), drop: tx('historygraph_drop_in') };
   const changeInfo = (c) => [date(c.created_at), c.kind !== 'name' && open(c) ? size(c.size) : ''].filter(Boolean).join(' | ');
   const versionInfo = (v) => [date(v.created_at), size(v.size), SOURCE[v.source] ?? v.source].join(' | ');
   const variantInfo = (x) => [date(x.created_at), size(x.size), x.engine || tx('historygraph_unknown_program')].join(' | ');

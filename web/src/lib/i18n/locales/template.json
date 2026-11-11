@@ -356,7 +356,7 @@
   "importdialog_the_import_failed": "",
   "importdialog_try_another_file": "",
   "importdialog_uploading": "",
-  "importdialog_x_new_documents_x_joined_documents": "",
+  "importdialog_x_new_documents_x_already_here": "",
   "importdialog_you_can_close_this_window_the": "",
   "keyrights_all": "",
   "keyrights_all_of": "",
@@ -946,5 +946,7 @@
   "spacesettings_no_versions_from_plugins": "",
   "spacesettings_plugins_add_no_versions_they_still": "",
   "spacesettings_plugins_change_nothing": "",
-  "spacesettings_no_versions_and_no_tags_from": ""
+  "spacesettings_no_versions_and_no_tags_from": "",
+  "historygraph_plugin": "",
+  "historygraph_drop_in": ""
 }

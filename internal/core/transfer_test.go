@@ -188,7 +188,7 @@ func TestBundleRoundTrip(t *testing.T) {
 
 	// importing again into the same space is idempotent
 	again := ck(env2.Svc.ImportBundle(f.ctx, carol, bytes.NewReader(bundle.Bytes()), nil, core.ImportOptions{TargetFolderID: sp.RootFolderID}, nil))
-	if again.Places != 0 || again.Merged != 2 || again.Documents != 0 || again.BlobsNew != 0 {
+	if again.Places != 0 || again.Unchanged != 2 || again.Documents != 0 || again.BlobsNew != 0 {
 		t.Fatalf("re-import: %+v", again)
 	}
 	if d2 := ck(env2.Svc.GetDocument(f.ctx, carol, vf.DocumentID)); len(d2.Versions) != 2 {

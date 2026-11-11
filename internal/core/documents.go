@@ -30,8 +30,9 @@ type Document struct {
 	CreatedAt     time.Time     `json:"created_at"`
 	UpdatedAt     time.Time     `json:"updated_at"`
 	DeletedAt     *time.Time    `json:"deleted_at"`
-	ForkedFrom    *string       `json:"forked_from"`    // a copy: of this document,
-	ForkedVersion *int          `json:"forked_version"` // taken from this version
+	Copy          bool          `json:"copy"`           // made as a copy of another document
+	CopiedFrom    *string       `json:"copied_from"`    // which one (only with rights on it),
+	CopiedVersion *int          `json:"copied_version"` // and from which version
 	HasText       bool          `json:"has_text"`
 	Versions      []VersionInfo `json:"versions"`
 	Links         []LinkRef     `json:"links"`
@@ -170,12 +171,12 @@ func (s *Service) GetDocument(ctx context.Context, p *Principal, id string) (*Do
 	err := s.DB.QueryRow(ctx, `
 		SELECT d.space_id::text, d.current_version, d.sha256, b.md5, b.size, b.mime,
 		       blob_status(d.sha256), blob_step_error(d.sha256),
-		       d.created_at, d.updated_at, d.deleted_at, d.forked_from::text, d.forked_version,
+		       d.created_at, d.updated_at, d.deleted_at, d.copied_from::text, d.copied_version,
 		       t.sha256 IS NOT NULL
 		FROM document_heads d JOIN blobs b ON b.sha256=d.sha256
 		LEFT JOIN blob_texts t ON t.sha256=search_text_of(d.sha256)
 		WHERE d.id=$1`, id).Scan(&d.SpaceID, &d.Version, &sha, &md5, &d.Size, &d.MIME, &d.Status,
-		&d.ProcessError, &d.CreatedAt, &d.UpdatedAt, &d.DeletedAt, &d.ForkedFrom, &d.ForkedVersion, &d.HasText)
+		&d.ProcessError, &d.CreatedAt, &d.UpdatedAt, &d.DeletedAt, &d.CopiedFrom, &d.CopiedVersion, &d.HasText)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errf(ErrNotFound, "document not found")
 	}
@@ -294,6 +295,13 @@ func (s *Service) GetDocument(ctx context.Context, p *Principal, id string) (*Do
 	}
 	if err := s.DB.QueryRow(ctx, `SELECT blob_access($1, $2::uuid)`, d.SHA256[:], d.SpaceID).Scan(&d.Access); err != nil {
 		return nil, err
+	}
+	// that it is a copy is its own business; of which document only with rights there
+	d.Copy = d.CopiedFrom != nil
+	if d.Copy {
+		if _, _, err := s.viewableDocument(ctx, p, *d.CopiedFrom); err != nil {
+			d.CopiedFrom, d.CopiedVersion = nil, nil
+		}
 	}
 	return d, nil
 }
