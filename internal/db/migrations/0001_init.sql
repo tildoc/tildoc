@@ -103,6 +103,9 @@ CREATE TABLE spaces (
     -- shown no changes of others (the change graph ends at this space)
     isolated           boolean NOT NULL DEFAULT false,
     write_policy       text NOT NULL DEFAULT 'open' CHECK (write_policy IN ('open', 'append_only', 'read_only', 'frozen')),
+    -- the same for what plugins change (versions, tags): people and plugins
+    -- are limited separately
+    plugin_write_policy text NOT NULL DEFAULT 'open' CHECK (plugin_write_policy IN ('open', 'append_only', 'read_only', 'frozen')),
     created_at    timestamptz NOT NULL DEFAULT now(),
     CHECK ((owner_user_id IS NULL) <> (owner_team_id IS NULL))
 );
@@ -419,6 +422,60 @@ CREATE INDEX entries_trashed ON entries(parent_id, name, deleted_at) WHERE delet
 CREATE INDEX entries_name_trgm ON entries USING gin (name gin_trgm_ops) WHERE kind = 'link';
 -- search: words in file names, the expression must match searchSQL
 CREATE INDEX entries_name_tsv ON entries USING gin (to_tsvector('simple', regexp_replace(name, '[._-]+', ' ', 'g'))) WHERE kind = 'link';
+
+-- What happened to the places of a document: its names are part of its
+-- history like its versions. Written by the trigger below in the transaction
+-- that makes the change, append-only. A path is the folder path with the name.
+-- Folder renames are not events of the files inside.
+CREATE TABLE entry_events (
+    id          uuid PRIMARY KEY DEFAULT uuidv7(),
+    document_id uuid NOT NULL REFERENCES documents ON DELETE CASCADE,
+    kind        text NOT NULL CHECK (kind IN ('placed', 'renamed', 'moved', 'trashed', 'restored', 'removed')),
+    old_path    text,
+    new_path    text,
+    at          timestamptz NOT NULL DEFAULT now(),
+    actor_id    uuid REFERENCES users ON DELETE SET NULL, -- NULL: unknown, the system, or that user is gone
+    CHECK ((kind IN ('placed', 'restored')) = (old_path IS NULL)),
+    CHECK ((kind IN ('trashed', 'removed')) = (new_path IS NULL))
+);
+CREATE INDEX entry_events_document ON entry_events(document_id, at);
+
+-- The actor comes from the transaction (core sets tildoc.actor); a restore of
+-- a backup brings its own events (tildoc.restoring).
+CREATE FUNCTION entries_history() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    actor uuid := nullif(current_setting('tildoc.actor', true), '')::uuid;
+    old_path text;
+    new_path text;
+BEGIN
+    IF current_setting('tildoc.restoring', true) = 'on' THEN
+        RETURN NULL;
+    END IF;
+    IF TG_OP = 'INSERT' THEN
+        INSERT INTO entry_events(document_id, kind, new_path, actor_id)
+        VALUES (NEW.document_id, 'placed', folder_path(NEW.parent_id) || '/' || NEW.name, coalesce(actor, NEW.created_by));
+        RETURN NULL;
+    END IF;
+    old_path := coalesce(OLD.deleted_path, folder_path(OLD.parent_id) || '/' || OLD.name);
+    new_path := folder_path(NEW.parent_id) || '/' || NEW.name;
+    IF NEW.document_id <> OLD.document_id THEN -- the place shows another document now
+        IF EXISTS (SELECT 1 FROM documents WHERE id = OLD.document_id) THEN
+            INSERT INTO entry_events(document_id, kind, old_path, actor_id) VALUES (OLD.document_id, 'removed', old_path, actor);
+        END IF;
+        INSERT INTO entry_events(document_id, kind, new_path, actor_id) VALUES (NEW.document_id, 'placed', new_path, actor);
+    ELSIF OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL THEN
+        INSERT INTO entry_events(document_id, kind, old_path, actor_id) VALUES (NEW.document_id, 'trashed', NEW.deleted_path, actor);
+    ELSIF OLD.deleted_at IS NOT NULL AND NEW.deleted_at IS NULL THEN
+        INSERT INTO entry_events(document_id, kind, new_path, actor_id) VALUES (NEW.document_id, 'restored', new_path, actor);
+    ELSIF NEW.deleted_at IS NULL AND NEW.parent_id IS DISTINCT FROM OLD.parent_id THEN
+        INSERT INTO entry_events(document_id, kind, old_path, new_path, actor_id) VALUES (NEW.document_id, 'moved', old_path, new_path, actor);
+    ELSIF NEW.deleted_at IS NULL AND NEW.name <> OLD.name THEN
+        INSERT INTO entry_events(document_id, kind, old_path, new_path, actor_id) VALUES (NEW.document_id, 'renamed', old_path, new_path, actor);
+    END IF;
+    RETURN NULL;
+END $$;
+CREATE TRIGGER entries_history AFTER INSERT OR UPDATE OF parent_id, name, document_id, deleted_at ON entries
+    FOR EACH ROW WHEN (NEW.kind = 'link') EXECUTE FUNCTION entries_history();
 
 -- A document is in the trash exactly when none of its links is live.
 CREATE FUNCTION check_document_trash() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -874,7 +931,8 @@ CREATE FUNCTION versions_write_policy() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE doc uuid := COALESCE(NEW.document_id, OLD.document_id);
 BEGIN
     IF (TG_OP = 'DELETE' OR NEW.version > 1) AND EXISTS (SELECT 1 FROM documents d JOIN spaces s ON s.id = d.space_id
-            WHERE d.id = doc AND NOT write_policy_allows(s.write_policy, 'write')) THEN
+            WHERE d.id = doc AND NOT write_policy_allows(
+                CASE WHEN TG_OP = 'INSERT' AND NEW.source = 'plugin' THEN s.plugin_write_policy ELSE s.write_policy END, 'write')) THEN
         RAISE EXCEPTION 'the write policy of this space does not allow this' USING ERRCODE = 'check_violation';
     END IF;
     RETURN COALESCE(NEW, OLD);

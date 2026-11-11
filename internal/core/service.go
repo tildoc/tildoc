@@ -38,6 +38,17 @@ func (s *Service) tx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	return db.InTx(ctx, s.DB, fn)
 }
 
+// actAs names who acts in a transaction, for the history the database writes
+// itself (entries_history). Without it an event has no actor.
+func actAs(ctx context.Context, tx pgx.Tx, p *Principal) error {
+	id := ""
+	if u := p.userRef(); u != nil {
+		id = *u
+	}
+	_, err := tx.Exec(ctx, `SELECT set_config('tildoc.actor', $1, true)`, id)
+	return err
+}
+
 // Principal is an authenticated caller.
 type Principal struct {
 	UserID      string

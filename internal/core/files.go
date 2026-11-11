@@ -463,6 +463,9 @@ func (s *Service) MoveFolder(ctx context.Context, p *Principal, folderID, dstPar
 	}
 	resultID := folderID
 	err = s.tx(ctx, func(tx pgx.Tx) error {
+		if err := actAs(ctx, tx, p); err != nil {
+			return err
+		}
 		if err := lockFolders(ctx, tx, *src.ParentID, dstParentID); err != nil {
 			return err
 		}
@@ -552,6 +555,9 @@ func (s *Service) DeleteFolder(ctx context.Context, p *Principal, folderID strin
 		return err
 	}
 	return s.tx(ctx, func(tx pgx.Tx) error {
+		if err := actAs(ctx, tx, p); err != nil {
+			return err
+		}
 		if err := lockFolders(ctx, tx, *f.ParentID, folderID); err != nil {
 			return err
 		}

@@ -12,7 +12,7 @@
   import PublishDialog from './PublishDialog.svelte';
   import PdfInfo from './PdfInfo.svelte';
   import { pdfInfo } from '../viewer/pdfinfo.svelte.js';
-  import { get, post, del, api } from '../api.js';
+  import { get, post, del, patch, api } from '../api.js';
   import { toast, errorToast, session, refreshCollections } from '../state.svelte.js';
   import { size, date, shortType, statusLabel } from '../format.js';
   import { goto } from '$app/navigation';
@@ -52,20 +52,42 @@
   // what other documents made of this content; the parent reloads doc on
   // live events, which asks again
   let changes = $state([]);
+  let events = $state([]); // what happened to this document's own places
   $effect(() => {
     const id = doc?.id;
     doc?.versions;
+    doc?.links;
     if (!id) return;
     get(`/documents/${id}/changes`)
       .then((l) => {
         if (doc?.id === id) changes = l;
       })
       .catch(() => (changes = []));
+    get(`/documents/${id}/events`)
+      .then((l) => {
+        if (doc?.id === id) events = l;
+      })
+      .catch(() => (events = []));
   });
   $effect(() => {
     doc?.id;
-    untrack(() => (changes = []));
+    untrack(() => {
+      changes = [];
+      events = [];
+    });
   });
+  // a rename elsewhere is applied by hand: this file gets the same name
+  async function useName(c) {
+    const link = file?.link_id ?? doc.links[0]?.id;
+    if (!link) return;
+    try {
+      await patch(`/files/${link}`, { name: c.new_name });
+      toast(tx('docdetails_renamed_to_x', { name: c.new_name }), 'success');
+      onchanged?.();
+    } catch (e) {
+      errorToast(e);
+    }
+  }
 
   let publishing = $state(0); // the version whose publication is being chosen
   const reloadChanges = () => get(`/documents/${doc.id}/changes`).then((l) => (changes = l)).catch(() => {});
@@ -220,7 +242,7 @@
     {:else if tab === 'pdf'}
       {#if pdfInfo.current}<PdfInfo info={pdfInfo.current} />{:else}<p class="muted">{tx('common_opening_document')}</p>{/if}
     {:else if tab === 'history'}
-      <HistoryGraph {doc} {changes} {canWrite} bind:viewVersion bind:viewVariant onrestore={restore} onpurge={purgeVersion} onadopt={adopt} onrequest={request} onpublish={(v) => (publishing = v)} />
+      <HistoryGraph {doc} {changes} {events} onusename={useName} {canWrite} bind:viewVersion bind:viewVariant onrestore={restore} onpurge={purgeVersion} onadopt={adopt} onrequest={request} onpublish={(v) => (publishing = v)} />
       {#if publishing}<PublishDialog {doc} version={publishing} onclose={() => (publishing = 0)} />{/if}
     {:else if tab === 'links'}
       <ul class="list">

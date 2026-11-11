@@ -309,6 +309,7 @@ var apiDocs = map[string]routeDoc{
 	"DELETE /api/v1/documents/{id}/versions/{v}":       {Summary: "Delete a version for good.", Tag: tagDocuments, Errs: []int{400, 403}},
 	"GET /api/v1/documents/{id}/changes": {Summary: "List what other documents made of content this document holds.", Tag: tagDocuments, Resp: typ[[]core.Change](), Errs: []int{404},
 		Note: "Everyone who can see the document learns that a change exists, who made it and when. Document, name, size and hash are only given with rights on the other document."},
+	"GET /api/v1/documents/{id}/events": {Summary: "List what happened to the places of a document: placed, renamed, moved, trashed, restored.", Tag: tagDocuments, Resp: typ[[]core.EntryEvent](), Errs: []int{404}},
 	"GET /api/v1/documents/{id}/changes/{ref}/content": {Summary: "Download the content of a change.", Tag: tagDocuments, Content: contentStream, Ranged: true, Errs: []int{403, 404},
 		Note: "Needs rights on the other document, or the change published to a space the caller can download from. Delivered under the name of the caller's own document."},
 	"POST /api/v1/documents/{id}/changes/{ref}/adopt": {Summary: "Take a change over as a new version.", Tag: tagDocuments, Resp: typ[core.Document](), Errs: []int{400, 403, 404},

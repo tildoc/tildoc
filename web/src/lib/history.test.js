@@ -110,3 +110,32 @@ test('changes sit below the variants of their version', () => {
   );
   assert.deepEqual(rows.map((r) => r.id), ['v1', 'v1-searchable_pdf', 'c-d1-2']);
 });
+
+test('renames of another document are nodes of their own', () => {
+  const { rows, edges } = layoutHistory(
+    [{ version: 1, sha256: sha(1) }],
+    [
+      { kind: 'content', key: 'd1', version: 2, from: { version: 1 } },
+      { kind: 'name', key: 'd1', version: 2, seq: 1, from: { key: 'd1', version: 2 } },
+      { kind: 'name', key: 'd1', version: 2, seq: 2, from: { key: 'd1', version: 2, seq: 1 } },
+      { kind: 'name', key: 'd2', version: 1, seq: 1, from: { version: 1 } }
+    ]
+  );
+  assert.deepEqual(lanesOf(rows), { v1: [0, 0], 'c-d1-2': [1, 1], 'c-d1-2-n1': [2, 1], 'c-d1-2-n2': [3, 1], 'c-d2-1-n1': [4, 2] });
+  assert.deepEqual(edge(edges, 'branch'), ['0,0>1,1', '1,1>1,2', '1,2>1,3', '0,0>2,4']);
+});
+
+test('own renames and moves sit on the main line after their version', () => {
+  const { rows, edges } = layoutHistory(
+    [{ version: 1, sha256: sha(1), created_at: '2026-01-01T10:00:00Z' }, { version: 2, sha256: sha(2), created_at: '2026-01-03T10:00:00Z' }],
+    [],
+    [
+      { kind: 'placed', at: '2026-01-01T10:00:00Z' },
+      { kind: 'renamed', at: '2026-01-02T10:00:00Z' },
+      { kind: 'moved', at: '2026-01-04T10:00:00Z' }
+    ]
+  );
+  assert.deepEqual(rows.map((r) => [r.id, r.kind, r.lane]), [['v1', 'version', 0], ['e0', 'event', 0], ['v2', 'version', 0], ['e1', 'event', 0]]);
+  assert.deepEqual(edge(edges, 'main'), ['0,0>0,2']);
+  assert.deepEqual(edge(edges, 'branch'), []);
+});

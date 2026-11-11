@@ -70,6 +70,9 @@ func (s *Service) createStaged(ctx context.Context, p *Principal, folder *Folder
 	defer c.discardUnused()
 	var linkID string
 	err := s.tx(ctx, func(tx pgx.Tx) error {
+		if err := actAs(ctx, tx, p); err != nil {
+			return err
+		}
 		if err := c.commit(ctx, tx); err != nil {
 			return err
 		}

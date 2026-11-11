@@ -38,6 +38,11 @@
     ['read_only', tx('spacesettings_write_protection'), tx('spacesettings_policy_read_only_help')],
     ['frozen', tx('spacesettings_policy_frozen'), tx('spacesettings_policy_frozen_help')]
   ];
+  const pluginPolicies = [
+    ['open', tx('spacesettings_plugins_may_change_files'), tx('spacesettings_new_versions_and_tags_from_plugins')],
+    ['read_only', tx('spacesettings_no_versions_from_plugins'), tx('spacesettings_plugins_add_no_versions_they_still')],
+    ['frozen', tx('spacesettings_plugins_change_nothing'), tx('spacesettings_no_versions_and_no_tags_from')]
+  ];
   async function save(e) {
     e.preventDefault();
     try {
@@ -59,8 +64,13 @@
     {#each groups as [title, items] (title)}
       <h3>{title}</h3>
       {#if title === tx('spacesettings_protection')}
+        <h4>{tx('spacesettings_changes_by_people')}</h4>
         {#each policies as [value, label, help] (value)}
           <label class="inline opt"><input type="radio" name="write_policy" {value} bind:group={st.write_policy} aria-label={label} /><span><strong>{label}</strong><small>{help}</small></span></label>
+        {/each}
+        <h4>{tx('spacesettings_changes_by_plugins')}</h4>
+        {#each pluginPolicies as [value, label, help] (value)}
+          <label class="inline opt"><input type="radio" name="plugin_write_policy" {value} bind:group={st.plugin_write_policy} aria-label={label} /><span><strong>{label}</strong><small>{help}</small></span></label>
         {/each}
       {/if}
       {#if title === tx('spacesettings_protection')}

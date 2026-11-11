@@ -1994,14 +1994,22 @@ flowchart LR
   continuation table per adapter, the model-based identity test, concurrent
   writes, the graph query on the 300,000 document data set, UI smoke steps
 
-**52.D Names in the change path, policies (not started)**
-- [ ] 52.13 `entry_events` (Link created, renamed, moved, trashed, restored;
-  old and new value, who, when), written in the transaction that makes the
-  change, append-only. A rename is a change like a new Version: holders see
-  that it happened, the name only once published, and apply it themselves
-- [ ] 52.14 Write policy split: one for people, one for plugins (same values,
-  rules stay in `write_policy_allows`; `pluginCaps` reads the plugin one).
-  Adopting is a write and obeys the policy of the adopting Space
+**52.D Names in the change path, policies**
+- [x] 52.13 `entry_events`: placed, renamed, moved, trashed, restored,
+  removed, with old and new path, when and who. Written by the trigger
+  `entries_history` in the transaction that makes the change, so no code path
+  can skip it; core only names the actor (`actAs`). Append-only for the
+  application. Shown in the History tab on the main line
+  (`GET /documents/{id}/events`)
+- [x] 52.13a A rename of a joined Document is a change (kind `name`): holders
+  see that it happened, by whom and when; the new name only with rights on
+  that Document, where "Use this name" renames the holder's own file
+- [x] 52.14 Write policy split: `spaces.plugin_write_policy` (same values).
+  `pluginCaps` and the version trigger read it for plugins; people keep
+  `write_policy`. Taking a change over is a write by a person
+- [ ] 52.13b Open: publishing a rename to holders without rights (today only
+  content is published); Space bundles carry no `entry_events` (server
+  backups do); folder renames are not events of the files inside
 
 **Breaks:** databases are recreated; identical files in one Space become
 separate Documents; bundle format version 8; Decisions 6, 10, 17, 22.

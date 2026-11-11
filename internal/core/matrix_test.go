@@ -540,7 +540,7 @@ func TestSpaceSettings(t *testing.T) {
 	doc := f.put(t, f.alice, f.home.ID, "/a.txt", "text")
 
 	// everything off by default: no way of sharing by link or file
-	if st := spaceFor(t, f, f.alice, f.home.ID).Settings; st != (core.SpaceSettings{WritePolicy: core.WriteOpen}) {
+	if st := spaceFor(t, f, f.alice, f.home.ID).Settings; st != (core.SpaceSettings{WritePolicy: core.WriteOpen, PluginWritePolicy: core.WriteOpen}) {
 		t.Fatalf("defaults %+v", st)
 	}
 	_, _, err := f.svc.CreateShareLink(f.ctx, f.alice, core.NewShareLink{SpaceID: f.home.ID, Kind: "public", Preset: "view"})

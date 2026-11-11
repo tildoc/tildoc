@@ -18,20 +18,33 @@
   import { session } from '../state.svelte.js';
 
   // viewVersion: 0 = current; viewVariant: '' = the default for that version
-  let { doc, changes = [], canWrite = false, viewVersion = $bindable(0), viewVariant = $bindable(''), onrestore, onpurge, onadopt, onrequest, onpublish } = $props();
+  let { doc, changes = [], events = [], onusename, canWrite = false, viewVersion = $bindable(0), viewVariant = $bindable(''), onrestore, onpurge, onadopt, onrequest, onpublish } = $props();
   // the content of a change can be had: rights on its document, or its author shared it
   const open = (c) => c.readable || c.published;
   const REQUEST = { open: tx('historygraph_asked'), declined: tx('historygraph_declined') };
 
   const ROW = 54, LANE = 16, PAD = 10, R = 5;
-  const graph = $derived(layoutHistory(doc.versions, changes));
+  const graph = $derived(layoutHistory(doc.versions, changes, events));
+  const EVENT = {
+    placed: (e) => tx('historygraph_event_placed', { path: e.new_path }),
+    renamed: (e) => tx('historygraph_event_renamed', { path: e.new_path }),
+    moved: (e) => tx('historygraph_event_moved', { path: e.new_path }),
+    trashed: (e) => tx('historygraph_event_trashed', { path: e.old_path }),
+    restored: (e) => tx('historygraph_event_restored', { path: e.new_path }),
+    removed: (e) => tx('historygraph_event_removed', { path: e.old_path })
+  };
+  const eventText = (e) => EVENT[e.kind]?.(e) ?? e.kind;
+  const changeTitle = (c) => {
+    if (c.kind === 'name') return c.readable ? tx('historygraph_renamed_to_x', { name: c.new_name }) : tx('historygraph_renamed_elsewhere');
+    return c.readable && c.name ? c.name : tx('historygraph_changed_elsewhere');
+  };
   const width = $derived(PAD * 2 + (graph.lanes - 1) * LANE);
   const x = (lane) => PAD + lane * LANE;
   const y = (row) => row * ROW + 19; // centre of the title line
   const color = (lane) => `var(--lane-${lane % 4})`;
   const shownVer = $derived(viewVersion || doc.version);
   const shownVar = $derived(shownVariant(doc, viewVersion, viewVariant));
-  const isShown = (r) => r.kind !== 'change' && r.version === shownVer && nodeVariant(r) === shownVar;
+  const isShown = (r) => (r.kind === 'version' || r.kind === 'variant') && r.version === shownVer && nodeVariant(r) === shownVar;
 
   function select(r) {
     ({ viewVersion, viewVariant } = nodeSelection(doc, r));
@@ -51,7 +64,7 @@
   // (upload channel of a version, program and version that made a variant).
   // Further details go into the tooltip.
   const SOURCE = { web: tx('historygraph_web_upload'), api: 'API', webdav: tx('historygraph_webdav'), sftp: 'SFTP', s3: 'S3', rename: tx('common_rename'), copy: tx('common_copy'), restore: tx('historygraph_restore'), editor: tx('historygraph_editor'), office: tx('historygraph_office'), adopt: tx('historygraph_taken_over') };
-  const changeInfo = (c) => [date(c.created_at), open(c) ? size(c.size) : ''].filter(Boolean).join(' | ');
+  const changeInfo = (c) => [date(c.created_at), c.kind !== 'name' && open(c) ? size(c.size) : ''].filter(Boolean).join(' | ');
   const versionInfo = (v) => [date(v.created_at), size(v.size), SOURCE[v.source] ?? v.source].join(' | ');
   const variantInfo = (x) => [date(x.created_at), size(x.size), x.engine || tx('historygraph_unknown_program')].join(' | ');
 
@@ -81,8 +94,10 @@
       {#if isShown(r)}<circle cx={x(r.lane)} cy={y(r.row)} r={R + 3.5} class="ring" style:stroke={color(r.lane)} />{/if}
       {#if r.kind === 'version'}
         <circle cx={x(r.lane)} cy={y(r.row)} r={R} style:fill={color(0)} style:stroke={color(0)} />
+      {:else if r.kind === 'event'}
+        <circle cx={x(0)} cy={y(r.row)} r={R - 2} class="event" style:stroke={color(0)} />
       {:else if r.kind === 'change'}
-        <circle cx={x(r.lane)} cy={y(r.row)} r={R} class="change" class:closed={!open(r.data)}
+        <circle cx={x(r.lane)} cy={y(r.row)} r={r.data.kind === 'name' ? R - 2 : R} class="change" class:closed={!open(r.data)}
           style:stroke={color(r.lane)} style:fill={open(r.data) ? color(r.lane) : null} />
       {:else}
         <circle cx={x(r.lane)} cy={y(r.row)} r={R} class="variant" class:search={r.data.search_text && r.version === doc.version}
@@ -94,14 +109,20 @@
   <ol class="rows" style:padding-left="{width + 6}px" aria-label={tx('historygraph_history_versions_and_their_variants_oldest')}>
     {#each graph.rows as r (r.id)}
       <li class={r.kind} class:shown={isShown(r)}>
-        {#if r.kind === 'change'}
+        {#if r.kind === 'event'}
+          {@const e = r.data}
+          <div class="title"><span class="vname">{eventText(e)}</span></div>
+          <span class="meta">{[date(e.at), e.actor ? tx('historygraph_changed_by_x', { author: e.actor }) : ''].filter(Boolean).join(' | ')}</span>
+        {:else if r.kind === 'change'}
           {@const c = r.data}
           <div class="title">
-            <strong title={c.readable ? c.path : tx('historygraph_the_content_of_this_change_is_not')}>{c.readable && c.name ? c.name : tx('historygraph_changed_elsewhere')}</strong>
+            <strong title={c.readable ? c.path : tx('historygraph_the_content_of_this_change_is_not')}>{changeTitle(c)}</strong>
             {#if c.author}<span class="rel">{tx('historygraph_changed_by_x', { author: c.author })}</span>{/if}
             {#if c.published && !c.readable}<span class="pill">{tx('historygraph_shared_with_your_space')}</span>{:else if !open(c) && REQUEST[c.request]}<span class="pill">{REQUEST[c.request]}</span>{/if}
             <span class="acts">
-              {#if open(c)}
+              {#if c.kind === 'name'}
+                {#if c.readable && canWrite && c.new_name !== doc.name}<button class="small ghost" onclick={() => onusename?.(c)} title={tx('historygraph_give_this_file_the_same_name')}>{tx('historygraph_use_this_name')}</button>{/if}
+              {:else if open(c)}
                 {#if canWrite}<button class="small ghost" onclick={() => onadopt?.(c)} title={tx('historygraph_take_this_change_over_as_a_new')}>{tx('historygraph_take_over')}</button>{/if}
                 {#if c.link_id}<button class="small ghost" onclick={() => goto(`/f/${c.folder_id}?sel=${c.link_id}`)} title={tx('historygraph_show_this_file_in_its_folder')} aria-label={tx('historygraph_show_this_file_in_its_folder')}><Icon name="link" size={14} /></button>{/if}
                 <a class="btn small ghost" href={`/api/v1/documents/${doc.id}/changes/${c.ref}/content`} download title={tx('historygraph_download_this_change')} aria-label={tx('historygraph_download_this_change')}><Icon name="download" size={14} /></a>
@@ -161,6 +182,7 @@
   .variant { fill: var(--surface); stroke-width: 2.5; }
   .variant.search { fill: var(--highlight); }
   .change { stroke-width: 2.5; }
+  .event { fill: var(--surface); stroke-width: 2; }
   .change.closed { fill: var(--surface); stroke-dasharray: 3 2; }
   .rows li.change .title strong { font-weight: 600; }
   .rows { list-style: none; margin: 0; padding: 0; }

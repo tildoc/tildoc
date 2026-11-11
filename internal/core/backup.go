@@ -281,6 +281,16 @@ func (s *Service) serverManifest(ctx context.Context, b *Backup, exclude map[str
 		}); err != nil {
 			return err
 		}
+		if err := collectRows(ctx, tx, `SELECT id::text, document_id::text, kind, old_path, new_path, at, actor_id::text FROM entry_events ORDER BY id`, func(r pgx.Rows) error {
+			var x MEntryEvent
+			if err := r.Scan(&x.ID, &x.DocumentID, &x.Kind, &x.OldPath, &x.NewPath, &x.At, &x.ActorID); err != nil {
+				return err
+			}
+			m.EntryEvents = append(m.EntryEvents, x)
+			return nil
+		}); err != nil {
+			return err
+		}
 		if err := collectRows(ctx, tx, `SELECT document_id::text, version, space_id::text, published_by::text, published_at
 			FROM version_publications ORDER BY published_at, document_id, version, space_id`, func(r pgx.Rows) error {
 			var x MPublication
@@ -774,6 +784,10 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 		_, err := tx.Exec(ctx, sql, args...)
 		return err
 	}
+	// the backup brings the history of places itself (entries_history)
+	if err := ex(`SELECT set_config('tildoc.restoring', 'on', true)`); err != nil {
+		return err
+	}
 	if err := ex(`UPDATE instance_settings SET instance_id=$1, backup_keep=$2, public_links=$3, updated_at=now()`,
 		m.Settings.InstanceID, m.Settings.BackupKeep, m.Settings.PublicLinks); err != nil {
 		return err
@@ -974,6 +988,12 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 			return err
 		}
 	}
+	for _, x := range m.EntryEvents {
+		if err := ex(`INSERT INTO entry_events(id, document_id, kind, old_path, new_path, at, actor_id) VALUES($1,$2,$3,$4,$5,$6,$7)`,
+			x.ID, x.DocumentID, x.Kind, x.OldPath, x.NewPath, x.At, x.ActorID); err != nil {
+			return err
+		}
+	}
 	for _, x := range m.Publications {
 		if err := ex(`INSERT INTO version_publications(document_id, version, space_id, published_by, published_at) VALUES($1,$2,$3,$4,$5)`,
 			x.DocumentID, x.Version, x.SpaceID, x.PublishedBy, x.PublishedAt); err != nil {
@@ -1036,8 +1056,8 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 	// last: the write policy of a space does not apply to restoring it
 	for _, sp := range m.Spaces {
 		if st := sp.Settings; st != nil {
-			if err := ex(`UPDATE spaces SET allow_login_links=$2, allow_public_links=$3, allow_drop_links=$4, allow_file_shares=$5, allow_drop_in=$6, write_policy=$7, isolated=$8 WHERE id=$1`,
-				sp.ID, st.AllowLoginLinks, st.AllowPublicLinks, st.AllowDropLinks, st.AllowFileShares, st.AllowDropIn, st.WritePolicy, st.Isolated); err != nil {
+			if err := ex(`UPDATE spaces SET allow_login_links=$2, allow_public_links=$3, allow_drop_links=$4, allow_file_shares=$5, allow_drop_in=$6, write_policy=$7, isolated=$8, plugin_write_policy=coalesce(nullif($9, ''), 'open') WHERE id=$1`,
+				sp.ID, st.AllowLoginLinks, st.AllowPublicLinks, st.AllowDropLinks, st.AllowFileShares, st.AllowDropIn, st.WritePolicy, st.Isolated, st.PluginWritePolicy); err != nil {
 				return err
 			}
 		}

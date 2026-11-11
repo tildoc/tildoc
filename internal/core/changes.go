@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"path"
 	"strconv"
 	"time"
 
@@ -24,6 +25,10 @@ import (
 //   - with view on the space the change was published to (publish.go): its
 //     content;
 //   - with rights on the other document: the file it is.
+//
+// A name is part of a file like its content: a rename of another document
+// after it joined is a change too (from entry_events). Its new name shows
+// only with rights on that document; the holder applies it themselves.
 
 // changeHubLimit: content held by this many versions or more joins nothing
 // (a template, a logo): it would tie unrelated documents together.
@@ -32,12 +37,21 @@ const changeHubLimit = 50
 // changeRowLimit bounds the answer.
 const changeRowLimit = 1000
 
-// Change is a version of another document that descends from content this
-// document holds.
+// kinds of change
+const (
+	changeContent = "content"
+	changeName    = "name"
+)
+
+// Change is what another document made of content this document holds: a
+// version that descends from it (Kind content), or a rename of that document
+// afterwards (Kind name).
 type Change struct {
-	Ref       string       `json:"ref"` // names the change towards the server; says nothing about its document
-	Key       string       `json:"key"` // names the other document inside this answer only
-	Version   int          `json:"version"`
+	Kind      string       `json:"kind"`          // content | name
+	Ref       string       `json:"ref"`           // names the change towards the server; says nothing about its document
+	Key       string       `json:"key"`           // names the other document inside this answer only
+	Version   int          `json:"version"`       // content: the version; name: the version that was current then
+	Seq       int          `json:"seq,omitempty"` // name: which rename after that version (1, 2, ...)
 	CreatedAt time.Time    `json:"created_at"`
 	Author    string       `json:"author"`
 	From      ChangeOrigin `json:"from"`
@@ -54,6 +68,7 @@ type Change struct {
 	Path       string `json:"path,omitempty"`
 	LinkID     string `json:"link_id,omitempty"`
 	FolderID   string `json:"folder_id,omitempty"`
+	NewName    string `json:"new_name,omitempty"` // Kind name
 }
 
 // ChangeOrigin is the node a change continues from: a version of this
@@ -61,6 +76,7 @@ type Change struct {
 type ChangeOrigin struct {
 	Key     string `json:"key,omitempty"`
 	Version int    `json:"version"`
+	Seq     int    `json:"seq,omitempty"`
 }
 
 // changeNode is a change with what the server knows about it.
@@ -114,7 +130,7 @@ func (s *Service) DocumentChanges(ctx context.Context, p *Principal, docID strin
 		if !c.Readable {
 			c.DocumentID, c.SpaceID, c.Name, c.Path, c.LinkID, c.FolderID = "", "", "", "", "", ""
 		}
-		if c.Readable || c.Published {
+		if c.Kind == changeContent && (c.Readable || c.Published) {
 			sha := n.sha
 			c.SHA256 = &sha
 		} else {
@@ -211,7 +227,7 @@ func (s *Service) changeNodes(ctx context.Context, p *Principal, docID string) (
 		if keys[n.docID] == "" {
 			keys[n.docID] = "d" + strconv.Itoa(len(keys)+1)
 		}
-		n.c.Key, n.c.Ref = keys[n.docID], changeRef(n.docID, n.c.Version)
+		n.c.Kind, n.c.Key, n.c.Ref = changeContent, keys[n.docID], changeRef(n.docID, n.c.Version)
 		n.c.DocumentID, n.c.SpaceID = n.docID, n.spaceID
 		nodes = append(nodes, n)
 	}
@@ -256,7 +272,71 @@ func (s *Service) changeNodes(ctx context.Context, p *Principal, docID string) (
 		}
 		out = append(out, n)
 	}
-	return out, nil
+	rows.Close()
+
+	// names: a rename of a joined document, after it joined
+	byDoc := map[string][]int{}
+	var ids []string
+	for i := range nodes {
+		if byDoc[nodes[i].docID] == nil {
+			ids = append(ids, nodes[i].docID)
+		}
+		byDoc[nodes[i].docID] = append(byDoc[nodes[i].docID], i)
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	erows, err := s.DB.Query(ctx, `SELECT e.id::text, e.document_id::text, e.at, e.new_path, coalesce(nullif(u.display_name, ''), u.username, '')
+		FROM entry_events e LEFT JOIN users u ON u.id = e.actor_id
+		WHERE e.document_id = ANY($1::uuid[]) AND e.kind = 'renamed' ORDER BY e.document_id, e.at, e.id LIMIT $2`, ids, changeRowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer erows.Close()
+	renames := map[string]int{} // document and version -> renames so far
+	for erows.Next() {
+		var id, doc, newPath, author string
+		var at time.Time
+		if err := erows.Scan(&id, &doc, &at, &newPath, &author); err != nil {
+			return nil, err
+		}
+		idx := byDoc[doc]
+		if !at.After(nodes[idx[0]].c.CreatedAt) {
+			continue // before it joined: not this document's business
+		}
+		base := nodes[idx[0]]
+		for _, i := range idx {
+			if !nodes[i].c.CreatedAt.After(at) {
+				base = nodes[i]
+			}
+		}
+		k := doc + ":" + strconv.Itoa(base.c.Version)
+		renames[k]++
+		n := changeNode{docID: doc, spaceID: base.spaceID, sha: base.sha, change: true, c: Change{
+			Kind: changeName, Ref: changeRef(id, 0), Key: base.c.Key, Version: base.c.Version, Seq: renames[k],
+			CreatedAt: at, Author: author, Readable: base.c.Readable,
+			DocumentID: doc, SpaceID: base.spaceID, Name: base.c.Name, Path: base.c.Path, LinkID: base.c.LinkID, FolderID: base.c.FolderID,
+		}}
+		if n.c.Readable {
+			n.c.NewName = path.Base(newPath)
+		}
+		switch v, mine := own[base.sha]; {
+		case renames[k] > 1:
+			n.c.From = ChangeOrigin{Key: base.c.Key, Version: base.c.Version, Seq: renames[k] - 1}
+		case base.change:
+			n.c.From = ChangeOrigin{Key: base.c.Key, Version: base.c.Version}
+		case mine:
+			n.c.From = ChangeOrigin{Version: v}
+		default:
+			if o, ok := first[base.sha]; ok && o.Key != base.c.Key {
+				n.c.From = o
+			} else {
+				n.c.From = ChangeOrigin{Version: current}
+			}
+		}
+		out = append(out, n)
+	}
+	return out, erows.Err()
 }
 
 // changeByRef finds a change of a document by its reference.
@@ -266,7 +346,7 @@ func (s *Service) changeByRef(ctx context.Context, p *Principal, docID, ref stri
 		return nil, err
 	}
 	for i := range nodes {
-		if nodes[i].c.Ref == ref {
+		if nodes[i].c.Ref == ref && nodes[i].c.Kind == changeContent { // a name has no content to read or ask for
 			return &nodes[i], nil
 		}
 	}
@@ -356,4 +436,39 @@ func (s *Service) AdoptChange(ctx context.Context, p *Principal, docID, ref stri
 		return nil, err
 	}
 	return s.GetDocument(ctx, p, docID)
+}
+
+// EntryEvent is one event in the history of a document's places: where it was
+// put, renamed, moved, trashed and restored.
+type EntryEvent struct {
+	Kind    string    `json:"kind"` // placed | renamed | moved | trashed | restored | removed
+	OldPath string    `json:"old_path,omitempty"`
+	NewPath string    `json:"new_path,omitempty"`
+	At      time.Time `json:"at"`
+	Actor   string    `json:"actor"`
+}
+
+// DocumentEvents lists what happened to the places of a document, oldest
+// first. Not for a document shared as a single file: paths belong to its space.
+func (s *Service) DocumentEvents(ctx context.Context, p *Principal, docID string) ([]EntryEvent, error) {
+	out := []EntryEvent{}
+	_, inSpace, err := s.viewableDocument(ctx, p, docID)
+	if err != nil || !inSpace {
+		return out, err
+	}
+	rows, err := s.DB.Query(ctx, `SELECT e.kind, coalesce(e.old_path, ''), coalesce(e.new_path, ''), e.at,
+		coalesce(nullif(u.display_name, ''), u.username, '')
+		FROM entry_events e LEFT JOIN users u ON u.id = e.actor_id WHERE e.document_id=$1 ORDER BY e.at, e.id LIMIT 2000`, docID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var e EntryEvent
+		if err := rows.Scan(&e.Kind, &e.OldPath, &e.NewPath, &e.At, &e.Actor); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }

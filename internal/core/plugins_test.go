@@ -175,8 +175,8 @@ func TestPluginFollowsTheRules(t *testing.T) {
 	wantKind(t, f.svc.CompleteStep(f.ctx, "fake", jobs[0].ID, core.StepChanges{Text: &text}), core.ErrForbidden)
 	wantKind(t, f.svc.CompleteStep(f.ctx, "fake", jobs[0].ID, core.StepChanges{Access: "blocked"}), core.ErrForbidden)
 
-	// a frozen space stays as it is, and its version stays
-	ck(f.svc.UpdateSpaceSettings(f.ctx, f.alice, f.home.ID, core.SpaceSettings{WritePolicy: core.WriteFrozen}))
+	// a space frozen for plugins stays as it is, and its version stays
+	ck(f.svc.UpdateSpaceSettings(f.ctx, f.alice, f.home.ID, core.SpaceSettings{PluginWritePolicy: core.WriteFrozen}))
 	noErr(t, f.svc.AddStepVersion(f.ctx, "fake", jobs[0].ID, strings.NewReader("changed")))
 	c := core.StepChanges{}
 	c.Tags.Add = []string{"Neu"}
@@ -187,6 +187,10 @@ func TestPluginFollowsTheRules(t *testing.T) {
 	}
 	_, err := f.svc.ClaimSteps(f.ctx, "nobody", 1)
 	wantKind(t, err, core.ErrNotFound)
+	// people are limited separately: they still write there
+	if r := f.put(t, f.alice, f.home.ID, "/a.txt", "written by a person"); !r.NewVersion {
+		t.Fatalf("people in a space frozen for plugins: %+v", r)
+	}
 }
 
 func TestPluginManifests(t *testing.T) {

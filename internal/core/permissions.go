@@ -311,11 +311,11 @@ func (s *Service) changeCaps(ctx context.Context, q db.Querier, p *Principal, do
 }
 
 // pluginCaps: a plugin has what it declares, within the space's write policy
-// and only in spaces it applies to. It needs no user.
+// for plugins and only in spaces it applies to. It needs no user.
 func (s *Service) pluginCaps(ctx context.Context, q db.Querier, p *Principal, spaceID string) (Cap, error) {
 	var names []string
 	var applies bool
-	err := q.QueryRow(ctx, `SELECT ARRAY(SELECT n FROM unnest($3::text[]) n WHERE write_policy_allows(s.write_policy, n)), plugin_applies(s.id, $2)
+	err := q.QueryRow(ctx, `SELECT ARRAY(SELECT n FROM unnest($3::text[]) n WHERE write_policy_allows(s.plugin_write_policy, n)), plugin_applies(s.id, $2)
 		FROM spaces s WHERE s.id = $1`, spaceID, p.Plugin, (CapView|CapDownload|p.PluginCaps).Names()).Scan(&names, &applies)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, errf(ErrNotFound, "space not found")

@@ -86,6 +86,9 @@ func (s *Service) PutStaged(ctx context.Context, p *Principal, spaceID string, s
 	res := &PutResult{}
 	var linkID string
 	err := s.tx(ctx, func(tx pgx.Tx) error {
+		if err := actAs(ctx, tx, p); err != nil {
+			return err
+		}
 		if err := c.commit(ctx, tx); err != nil {
 			return err
 		}

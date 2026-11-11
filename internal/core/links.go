@@ -221,6 +221,9 @@ func (s *Service) MoveLink(ctx context.Context, p *Principal, linkID, dstFolderI
 	}
 	var result string
 	err = s.tx(ctx, func(tx pgx.Tx) error {
+		if err := actAs(ctx, tx, p); err != nil {
+			return err
+		}
 		var err error
 		result, err = s.moveLinkTx(ctx, tx, p, linkID, dstFolderID, newName, overwrite)
 		return err
@@ -307,6 +310,9 @@ func (s *Service) CopyLink(ctx context.Context, p *Principal, linkID, dstFolderI
 	}
 	var result string
 	err = s.tx(ctx, func(tx pgx.Tx) error {
+		if err := actAs(ctx, tx, p); err != nil {
+			return err
+		}
 		var err error
 		result, err = s.copyLinkTx(ctx, tx, p, linkID, dstFolderID, newName, overwrite)
 		return err
@@ -341,6 +347,9 @@ func (s *Service) CopyFolder(ctx context.Context, p *Principal, folderID, dstPar
 	}
 	var newID string
 	err = s.tx(ctx, func(tx pgx.Tx) error {
+		if err := actAs(ctx, tx, p); err != nil {
+			return err
+		}
 		if anc, err := isAncestor(ctx, tx, folderID, dstParentID); err != nil {
 			return err
 		} else if anc {
@@ -424,6 +433,9 @@ func (s *Service) AddLink(ctx context.Context, p *Principal, docID, folderID, na
 	}
 	var id string
 	err = s.tx(ctx, func(tx pgx.Tx) error {
+		if err := actAs(ctx, tx, p); err != nil {
+			return err
+		}
 		if _, err := lockFolder(ctx, tx, folderID); err != nil {
 			return err
 		}
@@ -454,6 +466,9 @@ func (s *Service) DeleteLink(ctx context.Context, p *Principal, linkID string) e
 		return err
 	}
 	return s.tx(ctx, func(tx pgx.Tx) error {
+		if err := actAs(ctx, tx, p); err != nil {
+			return err
+		}
 		if _, err := lockFolder(ctx, tx, f.FolderID); err != nil {
 			return err
 		}
@@ -515,6 +530,9 @@ func (s *Service) RestoreOriginal(ctx context.Context, p *Principal, linkIDs []s
 			continue
 		}
 		err = s.tx(ctx, func(tx pgx.Tx) error {
+			if err := actAs(ctx, tx, p); err != nil {
+				return err
+			}
 			dir, err := s.mkdirAllTx(ctx, tx, p, f.SpaceID, segs[:len(segs)-1])
 			if err != nil {
 				return err

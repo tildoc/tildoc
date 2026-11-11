@@ -23,7 +23,7 @@ name, and treat the whole bundle as untrusted input.
 | `backup` | server backups: `{id, mode: full\|differential, base_id}` |
 | `settings` | server backups: instance id, backup retention |
 | `people` | users referenced by the bundle (`id`, `username`); imports map them by username |
-| `users`, `identities`, `teams`, `team_links`, `roles`, `grants`, `share_links`, `api_keys`, `purge_log`, `audit_events`, `imports`, `access_keys`, `ssh_keys`, `version_publications`, `change_requests` | server backups only (passwords, link tokens and API keys only as hashes; access key secrets stay encrypted with the master key) |
+| `users`, `identities`, `teams`, `team_links`, `roles`, `grants`, `share_links`, `api_keys`, `purge_log`, `audit_events`, `imports`, `access_keys`, `ssh_keys`, `version_publications`, `change_requests`, `entry_events` | server backups only (passwords, link tokens and API keys only as hashes; access key secrets stay encrypted with the master key) |
 | `tags` | `{id, name, color, created_by, created_at}` |
 | `spaces` | `{id, slug, name, owner_user_id, owner_team_id, created_at, folders, documents}` |
 | `collections` | server backups only: `{id, name, owner_user_id, owner_team_id, tag_id, items: [{document_id, added_by, added_at}]}` |

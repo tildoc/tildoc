@@ -15,4 +15,5 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO tildoc_ap
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO tildoc_app;
 
 REVOKE UPDATE, DELETE ON audit_events FROM tildoc_app;
+REVOKE UPDATE, DELETE ON entry_events FROM tildoc_app; -- gone only with its document
 REVOKE INSERT, UPDATE, DELETE ON schema_migrations FROM tildoc_app;

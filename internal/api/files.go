@@ -302,6 +302,14 @@ func (s *Server) documentChanges(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, 200, l)
 }
 
+func (s *Server) documentEvents(w http.ResponseWriter, r *http.Request) error {
+	l, err := s.Svc.DocumentEvents(r.Context(), principal(r), r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, 200, l)
+}
+
 func (s *Server) adoptChange(w http.ResponseWriter, r *http.Request) error {
 	d, err := s.Svc.AdoptChange(r.Context(), principal(r), r.PathValue("id"), r.PathValue("ref"))
 	if err != nil {

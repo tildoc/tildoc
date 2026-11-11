@@ -316,7 +316,7 @@ func (s *Service) ClaimSteps(ctx context.Context, plugin string, limit int) ([]S
 		rows, err = tx.Query(ctx, `UPDATE blob_steps b SET status='unsupported', access='open', updated_at=now()
 			WHERE b.plugin=$1 AND b.status='pending' AND NOT EXISTS (SELECT 1 FROM document_versions v JOIN documents d ON d.id = v.document_id
 				JOIN spaces sp ON sp.id = d.space_id WHERE (v.sha256 = b.sha256 OR v.sha256 IN (SELECT x.source_sha256 FROM blob_derivatives x WHERE x.derived_sha256 = b.sha256))
-					AND sp.write_policy <> 'frozen' AND plugin_applies(d.space_id, $1))
+					AND sp.plugin_write_policy <> 'frozen' AND plugin_applies(d.space_id, $1))
 			RETURNING b.sha256`, plugin)
 		if err != nil {
 			return err

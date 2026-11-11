@@ -49,15 +49,17 @@ type Manifest struct {
 	// server backups: changes published to other spaces, and requests for that
 	Publications   []MPublication   `json:"version_publications,omitempty"`
 	ChangeRequests []MChangeRequest `json:"change_requests,omitempty"`
-	APIKeys        []MAPIKey        `json:"api_keys,omitempty"`
-	Tags           []MTag           `json:"tags"`
-	Spaces         []MSpace         `json:"spaces"`
-	Collections    []MCollection    `json:"collections"`
-	Imports        []MImport        `json:"imports,omitempty"`
-	AccessKeys     []MAccessKey     `json:"access_keys,omitempty"`
-	SSHKeys        []MSSHKey        `json:"ssh_keys,omitempty"`
-	Blobs          []MBlob          `json:"blobs"`
-	Derivatives    []MDerivative    `json:"derivatives"`
+	// server backups: what happened to the places of documents
+	EntryEvents []MEntryEvent `json:"entry_events,omitempty"`
+	APIKeys     []MAPIKey     `json:"api_keys,omitempty"`
+	Tags        []MTag        `json:"tags"`
+	Spaces      []MSpace      `json:"spaces"`
+	Collections []MCollection `json:"collections"`
+	Imports     []MImport     `json:"imports,omitempty"`
+	AccessKeys  []MAccessKey  `json:"access_keys,omitempty"`
+	SSHKeys     []MSSHKey     `json:"ssh_keys,omitempty"`
+	Blobs       []MBlob       `json:"blobs"`
+	Derivatives []MDerivative `json:"derivatives"`
 }
 
 // MBackup identifies a server backup.
@@ -158,6 +160,17 @@ type MRole struct {
 }
 
 // MShareLink is a share link (server backups only; tokens stay hashed).
+// MEntryEvent is one event in the history of a document's places.
+type MEntryEvent struct {
+	ID         string    `json:"id"`
+	DocumentID string    `json:"document_id"`
+	Kind       string    `json:"kind"`
+	OldPath    *string   `json:"old_path"`
+	NewPath    *string   `json:"new_path"`
+	At         time.Time `json:"at"`
+	ActorID    *string   `json:"actor_id"`
+}
+
 // MPublication is a version published to a space.
 type MPublication struct {
 	DocumentID  string    `json:"document_id"`
@@ -567,8 +580,8 @@ func (b *manifestBuilder) space(id string, withTrash bool) (*MSpace, error) {
 	}
 	if withTrash { // server backup
 		st := &SpaceSettings{}
-		if err := b.tx.QueryRow(b.ctx, `SELECT allow_login_links, allow_public_links, allow_drop_links, allow_file_shares, allow_drop_in, isolated, write_policy FROM spaces WHERE id=$1`, id).
-			Scan(&st.AllowLoginLinks, &st.AllowPublicLinks, &st.AllowDropLinks, &st.AllowFileShares, &st.AllowDropIn, &st.Isolated, &st.WritePolicy); err != nil {
+		if err := b.tx.QueryRow(b.ctx, `SELECT allow_login_links, allow_public_links, allow_drop_links, allow_file_shares, allow_drop_in, isolated, write_policy, plugin_write_policy FROM spaces WHERE id=$1`, id).
+			Scan(&st.AllowLoginLinks, &st.AllowPublicLinks, &st.AllowDropLinks, &st.AllowFileShares, &st.AllowDropIn, &st.Isolated, &st.WritePolicy, &st.PluginWritePolicy); err != nil {
 			return nil, err
 		}
 		sp.Settings = st

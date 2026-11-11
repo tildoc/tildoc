@@ -279,3 +279,85 @@ func TestChangeOfAChange(t *testing.T) {
 		t.Fatalf("b: %+v c: %+v", bc, cc)
 	}
 }
+
+// The places of a document are part of its history: the database records
+// every one of them with who did it.
+func TestPlacesHaveAHistory(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	a := f.put(t, f.alice, f.home.ID, "/in/a.txt", "one")
+	root := ck(f.svc.FolderByPath(f.ctx, f.alice, f.home.ID, nil))
+	ck(f.svc.MoveLink(f.ctx, f.alice, a.File.LinkID, "", "b.txt", false))
+	ck(f.svc.MoveLink(f.ctx, f.alice, a.File.LinkID, root.ID, "", false))
+	noErr(t, f.svc.DeleteLink(f.ctx, f.alice, a.File.LinkID))
+	ck(f.svc.RestoreDocument(f.ctx, f.alice, a.File.DocumentID))
+	var got []string
+	for _, e := range ck(f.svc.DocumentEvents(f.ctx, f.alice, a.File.DocumentID)) {
+		if e.Actor != "alice" || e.At.IsZero() {
+			t.Fatalf("who and when: %+v", e)
+		}
+		got = append(got, e.Kind+" "+e.OldPath+">"+e.NewPath)
+	}
+	want := "placed >/in/a.txt|renamed /in/a.txt>/in/b.txt|moved /in/b.txt>/b.txt|trashed /b.txt>|restored >/b.txt"
+	if strings.Join(got, "|") != want {
+		t.Fatalf("events:\n got %s\nwant %s", strings.Join(got, "|"), want)
+	}
+	// the history can't be rewritten
+	if _, err := f.svc.DB.Exec(f.ctx, `UPDATE entry_events SET new_path = '/x' WHERE document_id = $1`, a.File.DocumentID); err == nil {
+		t.Fatal("the application could change the history of places")
+	}
+	if _, err := f.svc.DB.Exec(f.ctx, `DELETE FROM entry_events WHERE document_id = $1`, a.File.DocumentID); err == nil {
+		t.Fatal("the application could delete the history of places")
+	}
+	_, err := f.svc.DocumentEvents(f.ctx, f.bob, a.File.DocumentID)
+	wantKind(t, err, core.ErrNotFound)
+}
+
+// A rename of a joined document is a change: everyone holding the content
+// sees that it happened, the new name only with rights on that document.
+func TestRenamesElsewhere(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	a := f.put(t, f.alice, f.home.ID, "/a.txt", "base")
+	b := f.put(t, f.bob, f.bhome.ID, "/b.txt", "base")
+	work := ck(f.svc.CreateSpace(f.ctx, f.alice, "alice-work", "Work", ""))
+	w := f.put(t, f.alice, work.ID, "/w.txt", "base")
+	ck(f.svc.MoveLink(f.ctx, f.bob, b.File.LinkID, "", "streng-geheim.txt", false))
+	ck(f.svc.MoveLink(f.ctx, f.alice, w.File.LinkID, "", "final.txt", false))
+	f.put(t, f.alice, work.ID, "/final.txt", "work two")
+	ck(f.svc.MoveLink(f.ctx, f.alice, w.File.LinkID, "", "final-2.txt", false))
+
+	l := ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID))
+	names := map[string]core.Change{}
+	var closed core.Change
+	for _, c := range l {
+		if c.Kind != "name" {
+			continue
+		}
+		if c.Readable {
+			names[c.NewName] = c
+		} else {
+			closed = c
+		}
+	}
+	if len(l) != 4 || len(names) != 2 {
+		t.Fatalf("changes: %+v", l)
+	}
+	raw, _ := json.Marshal(closed)
+	if closed.Author != "bob" || closed.From != (core.ChangeOrigin{Version: 1}) || strings.Contains(string(raw), "geheim") {
+		t.Fatalf("a rename without rights: %s", raw)
+	}
+	first, second := names["final.txt"], names["final-2.txt"]
+	if first.From != (core.ChangeOrigin{Version: 1}) || first.Seq != 1 || first.Version != 1 ||
+		second.Version != 2 || second.Seq != 1 || second.From != (core.ChangeOrigin{Key: second.Key, Version: 2}) {
+		t.Fatalf("readable renames: %+v %+v", first, second)
+	}
+	// a name is nothing to ask for or take over
+	wantKind(t, f.svc.RequestChange(f.ctx, f.alice, a.File.DocumentID, closed.Ref), core.ErrNotFound)
+	_, err := f.svc.AdoptChange(f.ctx, f.alice, a.File.DocumentID, first.Ref)
+	wantKind(t, err, core.ErrNotFound)
+	// the holder's own file keeps its name
+	if d := ck(f.svc.GetDocument(f.ctx, f.alice, a.File.DocumentID)); d.Name != "a.txt" {
+		t.Fatalf("a rename elsewhere reached this file: %s", d.Name)
+	}
+}

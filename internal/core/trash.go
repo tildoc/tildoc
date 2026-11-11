@@ -76,6 +76,9 @@ func (s *Service) RestoreDocument(ctx context.Context, p *Principal, docID strin
 		return nil, err
 	}
 	err = s.tx(ctx, func(tx pgx.Tx) error {
+		if err := actAs(ctx, tx, p); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `SELECT id::text, coalesce(deleted_path,''), name FROM entries
 			WHERE document_id=$1 AND deleted_at = (SELECT max(deleted_at) FROM entries WHERE document_id=$1)`, docID)
 		if err != nil {

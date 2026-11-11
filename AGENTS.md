@@ -119,6 +119,12 @@ When the user requests a programming task, **do not start coding immediately.**
   Spaces holding earlier content; what a publication gives is computed in
   `changeCaps`. The notification centre is derived from `change_requests`.
   An isolated Space takes no part in the graph.
+- **History of places:** `entry_events` is written only by the trigger
+  `entries_history`; never insert into it from Go (a restore sets
+  `tildoc.restoring`). A transaction that changes Links calls `actAs` first.
+- **Write policies:** people and plugins are limited separately
+  (`write_policy`, `plugin_write_policy`); the rule stays in
+  `write_policy_allows`.
 - **Architecture rules:** only `internal/core` accesses PostgreSQL and the blob
   store. Protocol adapters (`api`, `s3`, `dav`, `sftpd`) go through `core`
   (and `vfs` for path-based access). Processing of files only through plugins; derived data is keyed by
