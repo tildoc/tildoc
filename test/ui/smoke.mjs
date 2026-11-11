@@ -1232,6 +1232,58 @@ await step('language: chosen in Settings, untranslated text stays English', asyn
   await page.locator('html[lang="en-us"]').waitFor({ state: 'attached' });
 });
 
+await step('changes elsewhere: ask, share, compare, take over', async () => {
+  const sp = await home();
+  const f = await api('POST', '/folders', { parent_id: sp.root_folder_id, name: 'Elsewhere' });
+  await api('PUT', `/folders/${f.id}/files?path=plan.txt`, 'the plan\n');
+  // mia holds the same content in a space the admin can't open, and changes it
+  const mc = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const mp = await mc.newPage();
+  await mp.request.post(BASE + '/api/v1/auth/login', { data: { username: 'mia', password: 'miapass12' } });
+  const ms = (await (await mp.request.get(BASE + '/api/v1/spaces')).json()).find((x) => x.slug === 'mia');
+  for (const body of ['the plan\n', 'the plan\nwith a second line\n']) {
+    const r = await mp.request.put(`${BASE}/api/v1/folders/${ms.root_folder_id}/files?path=mias-plan.txt`, {
+      data: body, headers: { 'X-Tildoc-CSRF': '1', 'Content-Type': 'application/octet-stream' }
+    });
+    if (!r.ok()) throw new Error(`mia's upload: ${r.status()}`);
+  }
+
+  // the admin sees that it was changed and by whom, not the file; and asks
+  await page.goto(`${BASE}/f/${f.id}`);
+  await row('plan.txt').locator('.news').waitFor(); // marked in the list until its history was looked at
+  await row('plan.txt').click();
+  await page.locator('aside.peek').getByText('1 version in another file joined to this one.').waitFor();
+  await page.locator('aside.peek').getByRole('tab', { name: /^History/ }).click();
+  await row('plan.txt').locator('.news').waitFor({ state: 'detached' });
+  const hist = page.locator('aside.peek .hist');
+  const change = hist.locator('li.change');
+  await change.getByText('Version in another file').waitFor();
+  await change.getByText('by mia').waitFor();
+  if (await hist.getByText('mias-plan.txt').count()) throw new Error('the name of a file without rights is shown');
+  await change.getByRole('button', { name: 'Ask for it' }).click();
+  await toast('Asked the author');
+  await change.getByText('Asked').waitFor();
+
+  // mia finds the request in her notification centre and shares the change
+  await mp.goto(BASE);
+  await mp.getByRole('button', { name: 'Notifications (1 new)' }).click();
+  const inbox = mp.getByRole('dialog');
+  await inbox.getByText(/Ada Admin asks for your change of mias-plan\.txt/).waitFor();
+  await inbox.getByRole('button', { name: 'Share it' }).click();
+  await mp.locator('.toast', { hasText: 'Shared the change' }).first().waitFor();
+  await mc.close();
+
+  // which arrives by itself; compared first, then taken over as a new version
+  await change.getByText('Shared with your space').waitFor();
+  await change.getByRole('button', { name: 'Take over' }).click();
+  const cmp = page.getByRole('dialog');
+  await cmp.locator('.diff .cm-content', { hasText: 'with a second line' }).waitFor();
+  await cmp.getByRole('button', { name: 'Take over as a new version' }).click();
+  await toast('Took the change over');
+  await hist.getByText('Version 2').waitFor();
+  await change.waitFor({ state: 'detached' });
+});
+
 await browser.close();
 if (errors.length) {
   console.error('\nBrowser errors:\n' + errors.join('\n'));

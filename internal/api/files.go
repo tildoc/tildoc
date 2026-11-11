@@ -302,6 +302,37 @@ func (s *Server) documentChanges(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, 200, l)
 }
 
+// idsBody is a list of document ids.
+type idsBody struct {
+	IDs []string `json:"ids"`
+}
+
+// idsAnswer: those of the ids asked about that the answer is yes for.
+type idsAnswer struct {
+	IDs []string `json:"ids"`
+}
+
+// changedElsewhere: which of the listed documents have news in their tree.
+func (s *Server) changedElsewhere(w http.ResponseWriter, r *http.Request) error {
+	var b idsBody
+	if err := readJSON(r, &b); err != nil {
+		return err
+	}
+	l, err := s.Svc.ChangedElsewhere(r.Context(), principal(r), b.IDs)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, 200, idsAnswer{IDs: l})
+}
+
+func (s *Server) historySeen(w http.ResponseWriter, r *http.Request) error {
+	if err := s.Svc.MarkHistorySeen(r.Context(), principal(r), r.PathValue("id")); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
 func (s *Server) documentEvents(w http.ResponseWriter, r *http.Request) error {
 	l, err := s.Svc.DocumentEvents(r.Context(), principal(r), r.PathValue("id"))
 	if err != nil {
@@ -368,6 +399,26 @@ func (s *Server) publishChange(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	l, err := s.Svc.PublishChange(r.Context(), principal(r), r.PathValue("id"), v, b.SpaceIDs)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, 200, l)
+}
+
+func (s *Server) renameHolders(w http.ResponseWriter, r *http.Request) error {
+	l, err := s.Svc.RenameHolders(r.Context(), principal(r), r.PathValue("id"), r.PathValue("event"))
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, 200, l)
+}
+
+func (s *Server) publishRename(w http.ResponseWriter, r *http.Request) error {
+	var b publishBody
+	if err := readJSON(r, &b); err != nil {
+		return err
+	}
+	l, err := s.Svc.PublishRename(r.Context(), principal(r), r.PathValue("id"), r.PathValue("event"), b.SpaceIDs)
 	if err != nil {
 		return err
 	}

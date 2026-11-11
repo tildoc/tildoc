@@ -6,10 +6,16 @@
   import { COLUMNS, loadView, saveView } from '../columns.js';
   import { iconFor, size, date } from '../format.js';
   import { preloadDoc, cancelPreload } from '../preload.js';
+  import { historyNews, askHistoryNews } from '../historyNews.svelte.js';
 
   // rows: [{key, kind: 'folder'|'file', name, ...}]
   let { rows, view = 'folder', selected = $bindable([]), onopen, onpeek, onrowclick, ondropon, sortable = true, keyboard = true, empty } = $props();
 
+  // which of the listed files have something new in their history elsewhere
+  // (asked again whenever the list is loaded: live events reload it)
+  $effect(() => {
+    askHistoryNews(rows.map((r) => r.document_id));
+  });
   let cfg = $state(loadView(untrack(() => view)));
   let chooser = $state(false);
   let anchor = null;
@@ -242,6 +248,7 @@
                       onpointerenter={() => preloadDoc(row)} onpointerleave={cancelPreload} onfocus={() => preloadDoc(row)}>{row.name}</button>
                     <small class="mobile-meta">{row.kind === 'folder' ? tx('filetable_folder') : `${size(row.size)}, ${date(row.modified_at)}`}</small>
                   </span>
+                  {#if row.document_id && historyNews.has(row.document_id)}<span class="news" role="img" title={tx('filetable_something_new_in_its_history')} aria-label={tx('filetable_something_new_in_its_history')}></span>{/if}
                   {#if row.link_count > 1}<span class="badge" title={tx('filetable_appears_in', { count: row.link_count })}><Icon name="link" size={12} />{row.link_count}</span>{/if}
                   {#if row.in_office}<span class="badge" title={tx('filetable_open_in_office_a_new_version')}>{tx('filetable_in_office')}</span>{/if}
                   {#if row.tags?.length}<span class="tags"><TagChips tags={row.tags} small /></span>{/if}
@@ -295,6 +302,10 @@
   .ic.folder { color: var(--manila); }
   .ic.pdf { color: var(--err); }
   .tags { display: inline-flex; min-width: 0; overflow: hidden; }
+  /* something new in the file's history elsewhere: fades in and out a few times, then stays */
+  .news { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; animation: news 1.6s ease-in-out 4; }
+  @keyframes news { 50% { opacity: 0.2; } }
+  @media (prefers-reduced-motion: reduce) { .news { animation: none; } }
   .badge { display: inline-flex; align-items: center; gap: 3px; font-size: 0.75rem; border: 1px solid var(--line); border-radius: 99px; padding: 0 6px; color: var(--ink-2); flex: none; }
   .muted { color: var(--ink-2); }
   .secondary { color: var(--ink-2); font-size: var(--t-sm); }

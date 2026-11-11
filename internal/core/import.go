@@ -167,6 +167,8 @@ func shaOf(h string) blob.SHA256 {
 
 // ---------------------------------------------------------------- validation
 
+var entryEventKinds = map[string]bool{"placed": true, "renamed": true, "moved": true, "trashed": true, "restored": true, "removed": true}
+
 var versionSources = map[string]bool{"web": true, "api": true, "webdav": true, "sftp": true, "s3": true, "rename": true, "copy": true, "restore": true, "editor": true, "office": true,
 	"plugin": true, "drop": true, "adopt": true}
 
@@ -224,6 +226,14 @@ func validateManifest(m *Manifest, server bool) error {
 					(v.RestoredFrom != nil && (v.Source != "restore" || *v.RestoredFrom < 1 || *v.RestoredFrom >= v.Version)) ||
 					(v.TakenFrom != nil && (v.Source != "adopt" || !looksLikeUUID(v.TakenFrom.Document) || v.TakenFrom.Document == d.ID || v.TakenFrom.Version < 1)) {
 					return bad("version %d of document %s", v.Version, d.ID)
+				}
+			}
+			for _, e := range d.Events {
+				long := func(p *string) bool { return p != nil && len(*p) > 8192 }
+				if !entryEventKinds[e.Kind] || long(e.OldPath) || long(e.NewPath) ||
+					(e.OldPath == nil) != (e.Kind == "placed" || e.Kind == "restored") ||
+					(e.NewPath == nil) != (e.Kind == "trashed" || e.Kind == "removed") {
+					return bad("event of document %s", d.ID)
 				}
 			}
 			for _, l := range d.Links {
@@ -595,7 +605,7 @@ func reduceDocument(d MDocument, opt ImportOptions) MDocument {
 		d.Versions, d.CurrentVersion = []MVersion{v}, 1
 	}
 	if opt.NoMetadata {
-		d.Tags, d.External = nil, nil
+		d.Tags, d.External, d.Events = nil, nil, nil
 		versions := make([]MVersion, len(d.Versions))
 		for i, v := range d.Versions {
 			v.Meta = nil
@@ -803,6 +813,14 @@ func (s *Service) importDocumentTx(ctx context.Context, tx pgx.Tx, p *Principal,
 	for _, e := range d.External {
 		if _, err := tx.Exec(ctx, `INSERT INTO external_refs(space_id, source, ref, document_id, created_at)
 			SELECT space_id, $2, $3, id, $4 FROM documents WHERE id=$1 ON CONFLICT DO NOTHING`, id, e.Source, e.Ref, e.CreatedAt); err != nil {
+			return "", err
+		}
+	}
+	// its earlier places come along as history; being placed here is recorded
+	// by the database when the links are made
+	for _, e := range d.Events {
+		if _, err := tx.Exec(ctx, `INSERT INTO entry_events(document_id, kind, old_path, new_path, at, actor_id) VALUES($1,$2,$3,$4,$5,$6)`,
+			id, e.Kind, e.OldPath, e.NewPath, e.At, mapped(people, e.ActorID)); err != nil {
 			return "", err
 		}
 	}

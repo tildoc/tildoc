@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"path"
+	"slices"
 	"strconv"
 	"time"
 
@@ -15,8 +16,8 @@ import (
 )
 
 // The change graph. Documents that hold the same content in any version are
-// joined at it: what another document made of that content afterwards is a
-// change the holder sees. Nothing of this is stored; it follows from
+// joined at it, and each of them shows the same tree: all versions of all of
+// them, also those from before they met. Nothing of this is stored; it follows from
 // document_versions. A change never alters the holder's document: they see
 // it and take it over themselves (AdoptChange).
 //
@@ -43,9 +44,8 @@ const (
 	changeName    = "name"
 )
 
-// Change is what another document made of content this document holds: a
-// version that descends from it (Kind content), or a rename of that document
-// afterwards (Kind name).
+// Change is a node of the tree in another document: a version of it (Kind
+// content) or a rename (Kind name).
 type Change struct {
 	Kind      string       `json:"kind"`          // content | name
 	Ref       string       `json:"ref"`           // names the change towards the server; says nothing about its document
@@ -56,7 +56,7 @@ type Change struct {
 	Author    string       `json:"author"`
 	From      ChangeOrigin `json:"from"`
 	Readable  bool         `json:"readable"`          // the caller has rights on the other document
-	Published bool         `json:"published"`         // its author published the content to a space of the caller
+	Published bool         `json:"published"`         // its author published it (content, or the new name) to a space of the caller
 	Request   string       `json:"request,omitempty"` // the caller's latest request for it: open, granted, declined, withdrawn
 	// with Readable or Published
 	Size   int64        `json:"size,omitempty"`
@@ -68,11 +68,51 @@ type Change struct {
 	Path       string `json:"path,omitempty"`
 	LinkID     string `json:"link_id,omitempty"`
 	FolderID   string `json:"folder_id,omitempty"`
-	NewName    string `json:"new_name,omitempty"` // Kind name
+	// Kind name, with Readable or Published
+	NewName string `json:"new_name,omitempty"`
+}
+
+// Holding is another document that holds the content of a version of this
+// document without having changed it: where the two meet.
+type Holding struct {
+	Version   int       `json:"version"`    // the version of this document with that content
+	Key       string    `json:"key"`        // names the other document inside this answer only
+	CreatedAt time.Time `json:"created_at"` // when the other document got the content
+	Author    string    `json:"author"`
+	Earlier   bool      `json:"earlier"`  // it held the content first: this document continues it
+	Readable  bool      `json:"readable"` // the caller has rights on the other document
+	// with Readable
+	TheirVersion int    `json:"their_version,omitempty"`
+	DocumentID   string `json:"document_id,omitempty"`
+	SpaceID      string `json:"space_id,omitempty"`
+	Name         string `json:"name,omitempty"`
+	Path         string `json:"path,omitempty"`
+	LinkID       string `json:"link_id,omitempty"`
+	FolderID     string `json:"folder_id,omitempty"`
+}
+
+// ChangeGraph is what a document's holders see of the same content elsewhere.
+type ChangeGraph struct {
+	Changes []Change `json:"changes"`
+	// Held: the documents that hold content of this one as it is.
+	Held []Holding `json:"held"`
+	// Joins: a path that runs into a node that is there already.
+	Joins []ChangeJoin `json:"joins"`
+	// WidelyHeld: so many versions on this server hold the document's current
+	// content that it joins nothing (0: it joins).
+	WidelyHeld int `json:"widely_held"`
+}
+
+// ChangeJoin is an edge between two nodes of the tree besides From: the
+// version after From has the content of To.
+type ChangeJoin struct {
+	From ChangeOrigin `json:"from"`
+	To   ChangeOrigin `json:"to"`
 }
 
 // ChangeOrigin is the node a change continues from: a version of this
-// document (Key empty) or an earlier change.
+// document (Key empty) or another change. Version 0: nothing, the other
+// document starts with this change.
 type ChangeOrigin struct {
 	Key     string `json:"key,omitempty"`
 	Version int    `json:"version"`
@@ -82,10 +122,13 @@ type ChangeOrigin struct {
 // changeNode is a change with what the server knows about it.
 type changeNode struct {
 	c       Change
+	eventID string // Kind name: the rename
 	docID   string
 	spaceID string
 	sha     blob.SHA256
-	change  bool
+	joins   bool         // its content joins documents (not empty, not widely held)
+	change  bool         // a node of its own; else it is the node at
+	at      ChangeOrigin // the node of the tree this version is
 }
 
 // changeRef names a version without giving away its document.
@@ -119,16 +162,35 @@ func (s *Service) viewableDocument(ctx context.Context, p *Principal, docID stri
 
 // DocumentChanges lists what other documents made of content this document
 // holds, oldest first per document.
-func (s *Service) DocumentChanges(ctx context.Context, p *Principal, docID string) ([]Change, error) {
-	nodes, err := s.changeNodes(ctx, p, docID)
+func (s *Service) DocumentChanges(ctx context.Context, p *Principal, docID string) (*ChangeGraph, error) {
+	set, err := s.changeNodes(ctx, p, docID)
 	if err != nil {
 		return nil, err
+	}
+	nodes := set.nodes
+	g := &ChangeGraph{Held: []Holding{}, Joins: append([]ChangeJoin{}, set.joins...)}
+	for _, h := range set.held {
+		if !h.Readable {
+			h.TheirVersion, h.DocumentID, h.SpaceID, h.Name, h.Path, h.LinkID, h.FolderID = 0, "", "", "", "", "", ""
+		}
+		g.Held = append(g.Held, h)
+	}
+	// content held this widely joins nothing: say so instead of showing an empty graph
+	if err := s.DB.QueryRow(ctx, `SELECT count(*) FROM (SELECT 1 FROM document_versions h
+		JOIN document_heads d ON d.sha256 = h.sha256 WHERE d.id = $1 LIMIT 100000) x`, docID).Scan(&g.WidelyHeld); err != nil {
+		return nil, err
+	}
+	if g.WidelyHeld < changeHubLimit {
+		g.WidelyHeld = 0
 	}
 	out := make([]Change, 0, len(nodes))
 	for _, n := range nodes {
 		c := n.c
 		if !c.Readable {
 			c.DocumentID, c.SpaceID, c.Name, c.Path, c.LinkID, c.FolderID = "", "", "", "", "", ""
+		}
+		if !c.Readable && !c.Published {
+			c.NewName = ""
 		}
 		if c.Kind == changeContent && (c.Readable || c.Published) {
 			sha := n.sha
@@ -138,18 +200,31 @@ func (s *Service) DocumentChanges(ctx context.Context, p *Principal, docID strin
 		}
 		out = append(out, c)
 	}
-	return out, nil
+	g.Changes = out
+	return g, nil
 }
 
-// changeNodes computes the changes of a document as the caller may see them.
-func (s *Service) changeNodes(ctx context.Context, p *Principal, docID string) ([]changeNode, error) {
+// changeSet is the tree of a document as the caller may see it.
+type changeSet struct {
+	nodes []changeNode // the versions and renames of the other documents
+	held  []Holding    // where other documents hold this one's content
+	joins []ChangeJoin // where a path runs into a node that is there already
+}
+
+// changeNodes computes the tree a document is part of: every version of
+// every document joined to it by content (joined_documents), also those from
+// before they met. It is the same tree for each of them. A version with
+// content that is in the tree already is that node, not a new one: one of
+// this document when it has the content, else the earliest one elsewhere.
+func (s *Service) changeNodes(ctx context.Context, p *Principal, docID string) (*changeSet, error) {
+	set := &changeSet{}
 	spaceID, inSpace, err := s.viewableDocument(ctx, p, docID)
 	if err != nil || !inSpace { // shared as a single file: nothing about where its content lives
-		return nil, err
+		return set, err
 	}
 	var isolated bool
 	if err := s.DB.QueryRow(ctx, `SELECT isolated FROM spaces WHERE id=$1`, spaceID).Scan(&isolated); err != nil || isolated {
-		return nil, err
+		return set, err
 	}
 	readable, err := s.readableSpaceIDs(ctx, p)
 	if err != nil {
@@ -158,57 +233,46 @@ func (s *Service) changeNodes(ctx context.Context, p *Principal, docID string) (
 
 	// own: the latest version of this document per content
 	own := map[blob.SHA256]int{}
-	current := 0
-	rows, err := s.DB.Query(ctx, `SELECT sha256, version FROM document_versions WHERE document_id=$1 ORDER BY version`, docID)
+	since := map[blob.SHA256]time.Time{} // when this document first had a content
+	rows, err := s.DB.Query(ctx, `SELECT sha256, version, created_at FROM document_versions WHERE document_id=$1 ORDER BY version`, docID)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var raw []byte
 		var v int
-		if err := rows.Scan(&raw, &v); err != nil {
+		var at time.Time
+		if err := rows.Scan(&raw, &v, &at); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		own[blob.SHA256(raw)], current = v, v
+		own[blob.SHA256(raw)] = v
+		if _, ok := since[blob.SHA256(raw)]; !ok {
+			since[blob.SHA256(raw)] = at
+		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 
-	// reach: this document's content and everything made of it, in any live
-	// document outside isolated spaces. A document that holds reachable
-	// content brings in all its later versions.
 	rows, err = s.DB.Query(ctx, `
-		WITH RECURSIVE reach(sha) AS (
-			SELECT sha256 FROM document_versions WHERE document_id = $1
-			UNION
-			SELECT later.sha256 FROM reach r
-			JOIN blobs b ON b.sha256 = r.sha AND b.size > 0
-			JOIN document_versions base ON base.sha256 = r.sha
-			JOIN documents o ON o.id = base.document_id AND o.deleted_at IS NULL
-			JOIN spaces os ON os.id = o.space_id AND NOT os.isolated
-			JOIN document_versions later ON later.document_id = base.document_id AND later.version > base.version
-			WHERE (SELECT count(*) FROM (SELECT 1 FROM document_versions h WHERE h.sha256 = r.sha LIMIT $3) x) < $3
-		)
 		SELECT o.id::text, o.space_id::text, v.version, v.sha256, b.size, v.created_at,
 		       coalesce(nullif(u.display_name, ''), u.username, ''), o.space_id = ANY($2::uuid[]),
 		       EXISTS (SELECT 1 FROM version_publications vp WHERE vp.document_id = o.id AND vp.version = v.version AND vp.space_id = ANY($2::uuid[])),
 		       coalesce((SELECT cr.status FROM change_requests cr WHERE cr.document_id = o.id AND cr.version = v.version
 		                 AND cr.for_document_id = $1 AND cr.requested_by = $5::uuid ORDER BY cr.created_at DESC LIMIT 1), ''),
 		       coalesce(l.name, ''), CASE WHEN l.id IS NULL THEN '' ELSE folder_path(l.parent_id) || '/' || l.name END,
-		       coalesce(l.id::text, ''), coalesce(l.parent_id::text, '')
-		FROM reach r
-		JOIN blobs b ON b.sha256 = r.sha AND b.size > 0
-		JOIN document_versions v ON v.sha256 = r.sha
-		JOIN documents o ON o.id = v.document_id AND o.deleted_at IS NULL AND o.id <> $1
-		JOIN spaces os ON os.id = o.space_id AND NOT os.isolated
+		       coalesce(l.id::text, ''), coalesce(l.parent_id::text, ''),
+		       b.size > 0 AND (SELECT count(*) FROM (SELECT 1 FROM document_versions h WHERE h.sha256 = v.sha256 LIMIT $3) x) < $3
+		FROM joined_documents($1, $3) j
+		JOIN documents o ON o.id = j AND o.id <> $1
+		JOIN document_versions v ON v.document_id = o.id
+		JOIN blobs b ON b.sha256 = v.sha256
 		LEFT JOIN users u ON u.id = v.created_by
 		LEFT JOIN LATERAL (SELECT e.id, e.name, e.parent_id FROM entries e
 			WHERE o.space_id = ANY($2::uuid[]) AND e.document_id = o.id AND e.kind = 'link' AND e.deleted_at IS NULL
 			ORDER BY e.created_at, e.id LIMIT 1) l ON true
-		WHERE (SELECT count(*) FROM (SELECT 1 FROM document_versions h WHERE h.sha256 = r.sha LIMIT $3) x) < $3
 		ORDER BY o.created_at, o.id, v.version LIMIT $4`, docID, readable, changeHubLimit, changeRowLimit, p.userRef())
 	if err != nil {
 		return nil, err
@@ -220,7 +284,7 @@ func (s *Service) changeNodes(ctx context.Context, p *Principal, docID string) (
 		var n changeNode
 		var raw []byte
 		if err := rows.Scan(&n.docID, &n.spaceID, &n.c.Version, &raw, &n.c.Size, &n.c.CreatedAt, &n.c.Author,
-			&n.c.Readable, &n.c.Published, &n.c.Request, &n.c.Name, &n.c.Path, &n.c.LinkID, &n.c.FolderID); err != nil {
+			&n.c.Readable, &n.c.Published, &n.c.Request, &n.c.Name, &n.c.Path, &n.c.LinkID, &n.c.FolderID, &n.joins); err != nil {
 			return nil, err
 		}
 		n.sha = blob.SHA256(raw)
@@ -234,47 +298,57 @@ func (s *Service) changeNodes(ctx context.Context, p *Principal, docID string) (
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-
-	// A document's first reachable version is where it joins; what follows and
-	// is new to this document is a change, continuing from the version before.
-	first := map[blob.SHA256]ChangeOrigin{} // the earliest change with a content
-	for i := range nodes {
-		n := &nodes[i]
-		if i == 0 || nodes[i-1].docID != n.docID {
-			continue
-		}
-		if _, mine := own[n.sha]; mine {
-			continue
-		}
-		n.change = true
-		if _, ok := first[n.sha]; !ok {
-			first[n.sha] = ChangeOrigin{Key: n.c.Key, Version: n.c.Version}
-		}
-	}
-	var out []changeNode
-	for i := range nodes {
-		n := nodes[i]
-		if !n.change {
-			continue
-		}
-		prev := nodes[i-1]
-		switch v, mine := own[prev.sha]; {
-		case mine:
-			n.c.From = ChangeOrigin{Version: v}
-		case prev.change:
-			n.c.From = ChangeOrigin{Key: prev.c.Key, Version: prev.c.Version}
-		default: // it joined at a change of yet another document
-			if o, ok := first[prev.sha]; ok && o.Key != n.c.Key {
-				n.c.From = o
-			} else {
-				n.c.From = ChangeOrigin{Version: current}
-			}
-		}
-		out = append(out, n)
-	}
 	rows.Close()
 
-	// names: a rename of a joined document, after it joined
+	// Each version is a node of the tree: one that is there already (at) or a
+	// new one, continuing from the version before it in its document.
+	first := map[blob.SHA256]ChangeOrigin{} // the earliest node elsewhere with a content
+	meets := map[string]bool{}              // other document and own version
+	joined := map[ChangeJoin]bool{}
+	for i := range nodes {
+		n := &nodes[i]
+		n.change = true
+		n.at = ChangeOrigin{Key: n.c.Key, Version: n.c.Version}
+		if n.joins { // empty and widely held content joins nothing
+			if v, mine := own[n.sha]; mine {
+				n.change, n.at = false, ChangeOrigin{Version: v}
+				if k := n.docID + ":" + strconv.Itoa(v); !meets[k] {
+					meets[k] = true
+					set.held = append(set.held, Holding{Version: v, Key: n.c.Key, CreatedAt: n.c.CreatedAt, Author: n.c.Author,
+						Earlier: n.c.CreatedAt.Before(since[n.sha]), Readable: n.c.Readable, TheirVersion: n.c.Version,
+						DocumentID: n.docID, SpaceID: n.spaceID, Name: n.c.Name, Path: n.c.Path, LinkID: n.c.LinkID, FolderID: n.c.FolderID})
+				}
+			} else if o, ok := first[n.sha]; ok && o.Key != n.c.Key {
+				n.change, n.at = false, o
+			} else if !ok {
+				first[n.sha] = n.at
+			}
+		}
+		var before *ChangeOrigin // nil: the document starts here
+		if i > 0 && nodes[i-1].docID == n.docID {
+			before = &nodes[i-1].at
+		}
+		switch {
+		case n.change && before != nil:
+			n.c.From = *before
+		case !n.change && before != nil && *before != n.at:
+			if j := (ChangeJoin{From: *before, To: n.at}); !joined[j] {
+				joined[j] = true
+				set.joins = append(set.joins, j)
+			}
+		}
+	}
+	origin := map[ChangeOrigin]ChangeOrigin{} // node -> the node it continues from
+	for _, n := range nodes {
+		if n.change {
+			set.nodes = append(set.nodes, n)
+			origin[n.at] = n.c.From
+		}
+	}
+	// a path into a node along the edge the node has anyway is no second edge
+	set.joins = slices.DeleteFunc(set.joins, func(j ChangeJoin) bool { return origin[j.To] == j.From && j.To.Key != "" })
+
+	// names: the renames of the joined documents
 	byDoc := map[string][]int{}
 	var ids []string
 	for i := range nodes {
@@ -284,27 +358,29 @@ func (s *Service) changeNodes(ctx context.Context, p *Principal, docID string) (
 		byDoc[nodes[i].docID] = append(byDoc[nodes[i].docID], i)
 	}
 	if len(ids) == 0 {
-		return out, nil
+		return set, nil
 	}
-	erows, err := s.DB.Query(ctx, `SELECT e.id::text, e.document_id::text, e.at, e.new_path, coalesce(nullif(u.display_name, ''), u.username, '')
+	erows, err := s.DB.Query(ctx, `SELECT e.id::text, e.document_id::text, e.at, e.new_path, coalesce(nullif(u.display_name, ''), u.username, ''),
+		       EXISTS (SELECT 1 FROM event_publications ep WHERE ep.event_id = e.id AND ep.space_id = ANY($3::uuid[])),
+		       coalesce((SELECT cr.status FROM change_requests cr WHERE cr.event_id = e.id
+		                 AND cr.for_document_id = $4 AND cr.requested_by = $5::uuid ORDER BY cr.created_at DESC LIMIT 1), '')
 		FROM entry_events e LEFT JOIN users u ON u.id = e.actor_id
-		WHERE e.document_id = ANY($1::uuid[]) AND e.kind = 'renamed' ORDER BY e.document_id, e.at, e.id LIMIT $2`, ids, changeRowLimit)
+		WHERE e.document_id = ANY($1::uuid[]) AND e.kind = 'renamed' ORDER BY e.document_id, e.at, e.id LIMIT $2`,
+		ids, changeRowLimit, readable, docID, p.userRef())
 	if err != nil {
 		return nil, err
 	}
 	defer erows.Close()
 	renames := map[string]int{} // document and version -> renames so far
 	for erows.Next() {
-		var id, doc, newPath, author string
+		var id, doc, newPath, author, request string
 		var at time.Time
-		if err := erows.Scan(&id, &doc, &at, &newPath, &author); err != nil {
+		var published bool
+		if err := erows.Scan(&id, &doc, &at, &newPath, &author, &published, &request); err != nil {
 			return nil, err
 		}
 		idx := byDoc[doc]
-		if !at.After(nodes[idx[0]].c.CreatedAt) {
-			continue // before it joined: not this document's business
-		}
-		base := nodes[idx[0]]
+		base := nodes[idx[0]] // the version that was current then
 		for _, i := range idx {
 			if !nodes[i].c.CreatedAt.After(at) {
 				base = nodes[i]
@@ -312,41 +388,91 @@ func (s *Service) changeNodes(ctx context.Context, p *Principal, docID string) (
 		}
 		k := doc + ":" + strconv.Itoa(base.c.Version)
 		renames[k]++
-		n := changeNode{docID: doc, spaceID: base.spaceID, sha: base.sha, change: true, c: Change{
+		n := changeNode{eventID: id, docID: doc, spaceID: base.spaceID, sha: base.sha, change: true, c: Change{
 			Kind: changeName, Ref: changeRef(id, 0), Key: base.c.Key, Version: base.c.Version, Seq: renames[k],
-			CreatedAt: at, Author: author, Readable: base.c.Readable,
+			CreatedAt: at, Author: author, Readable: base.c.Readable, Published: published, Request: request,
 			DocumentID: doc, SpaceID: base.spaceID, Name: base.c.Name, Path: base.c.Path, LinkID: base.c.LinkID, FolderID: base.c.FolderID,
+			NewName: path.Base(newPath),
 		}}
-		if n.c.Readable {
-			n.c.NewName = path.Base(newPath)
-		}
-		switch v, mine := own[base.sha]; {
-		case renames[k] > 1:
+		n.c.From = base.at
+		if renames[k] > 1 {
 			n.c.From = ChangeOrigin{Key: base.c.Key, Version: base.c.Version, Seq: renames[k] - 1}
-		case base.change:
-			n.c.From = ChangeOrigin{Key: base.c.Key, Version: base.c.Version}
-		case mine:
-			n.c.From = ChangeOrigin{Version: v}
-		default:
-			if o, ok := first[base.sha]; ok && o.Key != base.c.Key {
-				n.c.From = o
-			} else {
-				n.c.From = ChangeOrigin{Version: current}
-			}
 		}
-		out = append(out, n)
+		set.nodes = append(set.nodes, n)
 	}
-	return out, erows.Err()
+	return set, erows.Err()
+}
+
+// changedElsewhereLimit bounds one question about a file list.
+const changedElsewhereLimit = 500
+
+// ChangedElsewhere says which of the given documents have something in their
+// tree, in another document, that is newer than the caller's last look at
+// it (MarkHistorySeen; before the first look: newer than the document).
+// Content the document has itself is nothing new. Only for documents in
+// spaces the caller can open.
+func (s *Service) ChangedElsewhere(ctx context.Context, p *Principal, ids []string) ([]string, error) {
+	if p == nil {
+		return nil, ErrUnauthorized
+	}
+	if len(ids) > changedElsewhereLimit {
+		return nil, errf(ErrInvalid, "too many documents at once")
+	}
+	for _, id := range ids {
+		if !looksLikeUUID(id) {
+			return nil, errf(ErrInvalid, "invalid document id")
+		}
+	}
+	out := []string{}
+	if len(ids) == 0 || p.userRef() == nil {
+		return out, nil
+	}
+	readable, err := s.readableSpaceIDs(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	// most documents share no content: asked first, by index, before the tree
+	rows, err := s.DB.Query(ctx, `
+		SELECT d.id::text FROM documents d
+		JOIN spaces s ON s.id = d.space_id AND NOT s.isolated
+		LEFT JOIN history_seen hs ON hs.document_id = d.id AND hs.user_id = $3::uuid
+		WHERE d.id = ANY($1::uuid[]) AND d.space_id = ANY($2::uuid[]) AND d.deleted_at IS NULL
+		  AND EXISTS (SELECT 1 FROM document_versions mv JOIN blobs b ON b.sha256 = mv.sha256 AND b.size > 0
+		              JOIN document_versions ov ON ov.sha256 = mv.sha256 AND ov.document_id <> d.id WHERE mv.document_id = d.id)
+		  AND EXISTS (SELECT 1 FROM joined_documents(d.id, $4) j WHERE j <> d.id AND (
+		        EXISTS (SELECT 1 FROM document_versions v WHERE v.document_id = j AND v.created_at > coalesce(hs.seen_at, d.created_at)
+		                AND NOT EXISTS (SELECT 1 FROM document_versions m WHERE m.document_id = d.id AND m.sha256 = v.sha256))
+		        OR EXISTS (SELECT 1 FROM entry_events e WHERE e.document_id = j AND e.kind = 'renamed'
+		                   AND e.at > coalesce(hs.seen_at, d.created_at))))`,
+		ids, readable, p.userRef(), changeHubLimit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// MarkHistorySeen: the caller has looked at the tree of a document.
+func (s *Service) MarkHistorySeen(ctx context.Context, p *Principal, docID string) error {
+	if _, _, err := s.viewableDocument(ctx, p, docID); err != nil {
+		return err
+	}
+	if p.userRef() == nil {
+		return nil
+	}
+	_, err := s.DB.Exec(ctx, `INSERT INTO history_seen(user_id, document_id) VALUES($1::uuid, $2)
+		ON CONFLICT (user_id, document_id) DO UPDATE SET seen_at = now()`, p.userRef(), docID)
+	return err
 }
 
 // changeByRef finds a change of a document by its reference.
 func (s *Service) changeByRef(ctx context.Context, p *Principal, docID, ref string) (*changeNode, error) {
-	nodes, err := s.changeNodes(ctx, p, docID)
+	set, err := s.changeNodes(ctx, p, docID)
 	if err != nil {
 		return nil, err
 	}
+	nodes := set.nodes
 	for i := range nodes {
-		if nodes[i].c.Ref == ref && nodes[i].c.Kind == changeContent { // a name has no content to read or ask for
+		if nodes[i].c.Ref == ref {
 			return &nodes[i], nil
 		}
 	}
@@ -358,6 +484,9 @@ func (s *Service) readableChange(ctx context.Context, p *Principal, docID, ref s
 	n, err := s.changeByRef(ctx, p, docID, ref)
 	if err != nil {
 		return nil, err
+	}
+	if n.c.Kind != changeContent { // a name has no content
+		return nil, errf(ErrNotFound, "change not found")
 	}
 	caps, err := s.changeCaps(ctx, s.DB, p, n.docID, n.spaceID, n.c.Version)
 	if err != nil {
@@ -441,6 +570,8 @@ func (s *Service) AdoptChange(ctx context.Context, p *Principal, docID, ref stri
 // EntryEvent is one event in the history of a document's places: where it was
 // put, renamed, moved, trashed and restored.
 type EntryEvent struct {
+	ID      string    `json:"id"`
+	Mine    bool      `json:"mine"` // the caller did it: a rename of theirs can be published
 	Kind    string    `json:"kind"` // placed | renamed | moved | trashed | restored | removed
 	OldPath string    `json:"old_path,omitempty"`
 	NewPath string    `json:"new_path,omitempty"`
@@ -456,16 +587,16 @@ func (s *Service) DocumentEvents(ctx context.Context, p *Principal, docID string
 	if err != nil || !inSpace {
 		return out, err
 	}
-	rows, err := s.DB.Query(ctx, `SELECT e.kind, coalesce(e.old_path, ''), coalesce(e.new_path, ''), e.at,
+	rows, err := s.DB.Query(ctx, `SELECT e.id::text, e.actor_id IS NOT NULL AND e.actor_id = $2::uuid, e.kind, coalesce(e.old_path, ''), coalesce(e.new_path, ''), e.at,
 		coalesce(nullif(u.display_name, ''), u.username, '')
-		FROM entry_events e LEFT JOIN users u ON u.id = e.actor_id WHERE e.document_id=$1 ORDER BY e.at, e.id LIMIT 2000`, docID)
+		FROM entry_events e LEFT JOIN users u ON u.id = e.actor_id WHERE e.document_id=$1 ORDER BY e.at, e.id LIMIT 2000`, docID, p.userRef())
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var e EntryEvent
-		if err := rows.Scan(&e.Kind, &e.OldPath, &e.NewPath, &e.At, &e.Actor); err != nil {
+		if err := rows.Scan(&e.ID, &e.Mine, &e.Kind, &e.OldPath, &e.NewPath, &e.At, &e.Actor); err != nil {
 			return nil, err
 		}
 		out = append(out, e)

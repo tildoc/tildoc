@@ -139,3 +139,24 @@ test('own renames and moves sit on the main line after their version', () => {
   assert.deepEqual(edge(edges, 'main'), ['0,0>0,2']);
   assert.deepEqual(edge(edges, 'branch'), []);
 });
+
+test('another file that started on its own begins at the top and runs into the node it meets', () => {
+  // the team file had a version before this upload took its second one over
+  const changes = [{ kind: 'content', key: 'd1', version: 1, from: { version: 0 } }];
+  const paths = [{ from: { key: 'd1', version: 1 }, to: { version: 1 } }];
+  const { rows, edges, lanes } = layoutHistory([{ version: 1, sha256: sha(1) }, { version: 2, sha256: sha(2) }], changes, [], paths);
+  assert.deepEqual(rows.map((r) => [r.kind, r.lane, r.row]), [['change', 1, 0], ['version', 0, 1], ['version', 0, 2]]);
+  assert.deepEqual(edges.find((e) => e.kind === 'merge'), { kind: 'merge', from: { lane: 1, row: 0 }, to: { lane: 0, row: 1 } });
+  assert.equal(edges.some((e) => e.kind === 'branch'), false);
+  assert.equal(lanes, 2);
+  assert.ok(edgePath(edges.find((e) => e.kind === 'merge'), (l) => l * 10, (r) => r * 10));
+});
+
+test('a path into a node further up is drawn as a link', () => {
+  const changes = [{ kind: 'content', key: 'd1', version: 2, from: { version: 2 } }];
+  const paths = [{ from: { key: 'd1', version: 2 }, to: { version: 1 } }];
+  const { edges } = layoutHistory([{ version: 1, sha256: sha(1) }, { version: 2, sha256: sha(2) }], changes, [], paths);
+  const link = edges.find((e) => e.kind === 'link');
+  assert.deepEqual([link.from, link.to], [{ lane: 1, row: 2 }, { lane: 0, row: 0 }]);
+  assert.ok(edgePath(link, (l) => l * 10, (r) => r * 10));
+});

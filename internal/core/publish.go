@@ -10,13 +10,13 @@ import (
 )
 
 // Publishing a change. A new version is at once the content of its document
-// for everyone with rights there. To the holders of the earlier content in
+// for everyone with rights there. To the holders of joined documents in
 // other spaces it only shows as existing, until its author publishes it to
 // their space; they can ask for that. Only the author publishes; when the
 // author is gone, the maintainer can approve a request on the command line.
 
-// HolderSpace is a space holding content a version descends from: where its
-// author can publish it to. Of a space the author can't open, only its name
+// HolderSpace is a space with a document joined to this one: where the
+// author of a version can publish it to. Of a space the author can't open, only its name
 // and owner are shown.
 type HolderSpace struct {
 	ID        string `json:"id"`
@@ -26,65 +26,80 @@ type HolderSpace struct {
 	Requests  int    `json:"requests"` // open requests from that space
 }
 
-// authoredVersion checks that the caller made a version and can still see its
-// document, and returns the document's space.
-func (s *Service) authoredVersion(ctx context.Context, p *Principal, docID string, version int) (string, error) {
-	if err := requireLoginOrKey(p); err != nil {
-		return "", err
-	}
-	spaceID, _, err := s.viewableDocument(ctx, p, docID)
-	if err != nil {
-		return "", err
-	}
-	var mine bool
-	err = s.DB.QueryRow(ctx, `SELECT created_by IS NOT DISTINCT FROM $3::uuid FROM document_versions WHERE document_id=$1 AND version=$2`,
-		docID, version, p.userRef()).Scan(&mine)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", errf(ErrNotFound, "version not found")
-	}
-	if err != nil {
-		return "", err
-	}
-	if !mine || p.userRef() == nil {
-		return "", errf(ErrForbidden, "only the author of a change can publish it")
-	}
-	return spaceID, nil
+// published names what is published: a version of a document, or a rename of
+// it (eventID set).
+type published struct {
+	docID   string
+	version int    // the version; for a rename: the one after the version that was current then
+	eventID string // "" = a version
+	spaceID string // the document's space
 }
 
-// holderSpaces: the mirror image of changeNodes. Going back from the content
-// a version was made of, through every document that held it, to the spaces
-// whose documents see this version as a change.
+func (t published) event() *string {
+	if t.eventID == "" {
+		return nil
+	}
+	return &t.eventID
+}
+
+// authored checks that the caller made a version or a rename and can still
+// see its document.
+func (s *Service) authored(ctx context.Context, p *Principal, docID string, version int, eventID string) (published, error) {
+	t := published{docID: docID, version: version, eventID: eventID}
+	if err := requireLoginOrKey(p); err != nil {
+		return t, err
+	}
+	var err error
+	if t.spaceID, _, err = s.viewableDocument(ctx, p, docID); err != nil {
+		return t, err
+	}
+	var mine bool
+	if eventID == "" {
+		err = s.DB.QueryRow(ctx, `SELECT created_by IS NOT DISTINCT FROM $3::uuid FROM document_versions WHERE document_id=$1 AND version=$2`,
+			docID, version, p.userRef()).Scan(&mine)
+	} else if !looksLikeUUID(eventID) {
+		err = pgx.ErrNoRows
+	} else {
+		err = s.DB.QueryRow(ctx, `SELECT e.actor_id IS NOT DISTINCT FROM $3::uuid,
+			1 + coalesce((SELECT max(v.version) FROM document_versions v WHERE v.document_id = e.document_id AND v.created_at <= e.at), 0)
+			FROM entry_events e WHERE e.document_id=$1 AND e.id=$2 AND e.kind='renamed'`, docID, eventID, p.userRef()).Scan(&mine, &t.version)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return t, errf(ErrNotFound, "change not found")
+	}
+	if err != nil {
+		return t, err
+	}
+	if !mine || p.userRef() == nil {
+		return t, errf(ErrForbidden, "only who made a change can publish it")
+	}
+	return t, nil
+}
+
+// holderSpaces: the spaces of the documents joined to this one (changeNodes
+// shows them the same tree), without those that have the version's content
+// already.
 func (s *Service) holderSpaces(ctx context.Context, q interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
-}, docID string, version int, spaceID string) ([]HolderSpace, error) {
+}, t published) ([]HolderSpace, error) {
 	rows, err := q.Query(ctx, `
-		WITH RECURSIVE anc(sha) AS (
-			SELECT sha256 FROM document_versions WHERE document_id = $1 AND version < $2
-			UNION
-			SELECT earlier.sha256 FROM anc r
-			JOIN blobs b ON b.sha256 = r.sha AND b.size > 0
-			JOIN document_versions base ON base.sha256 = r.sha
-			JOIN documents o ON o.id = base.document_id AND o.deleted_at IS NULL
-			JOIN spaces os ON os.id = o.space_id AND NOT os.isolated
-			JOIN document_versions earlier ON earlier.document_id = base.document_id AND earlier.version < base.version
-			WHERE (SELECT count(*) FROM (SELECT 1 FROM document_versions h WHERE h.sha256 = r.sha LIMIT $4) x) < $4
-		), holders AS (
-			SELECT DISTINCT d.space_id FROM anc r
-			JOIN blobs b ON b.sha256 = r.sha AND b.size > 0
-			JOIN document_versions v ON v.sha256 = r.sha
-			JOIN documents d ON d.id = v.document_id AND d.deleted_at IS NULL AND d.id <> $1 AND d.space_id <> $3
-			WHERE (SELECT count(*) FROM (SELECT 1 FROM document_versions h WHERE h.sha256 = r.sha LIMIT $4) x) < $4
-			  AND NOT EXISTS (SELECT 1 FROM document_versions mine WHERE mine.document_id = d.id
+		WITH holders AS (
+			SELECT DISTINCT d.space_id FROM joined_documents($1, $4) j
+			JOIN documents d ON d.id = j AND d.id <> $1 AND d.space_id <> $3
+			WHERE NOT EXISTS (SELECT 1 FROM document_versions mine WHERE mine.document_id = d.id
 			                  AND mine.sha256 = (SELECT sha256 FROM document_versions WHERE document_id = $1 AND version = $2))
 		)
 		SELECT s.id::text, s.name, coalesce(t.name, nullif(u.display_name, ''), u.username, ''),
-		       EXISTS (SELECT 1 FROM version_publications vp WHERE vp.document_id = $1 AND vp.version = $2 AND vp.space_id = s.id),
+		       CASE WHEN $5::uuid IS NULL
+		            THEN EXISTS (SELECT 1 FROM version_publications vp WHERE vp.document_id = $1 AND vp.version = $2 AND vp.space_id = s.id)
+		            ELSE EXISTS (SELECT 1 FROM event_publications ep WHERE ep.event_id = $5::uuid AND ep.space_id = s.id) END,
 		       (SELECT count(*) FROM change_requests cr JOIN documents fd ON fd.id = cr.for_document_id
-		        WHERE cr.document_id = $1 AND cr.version = $2 AND cr.status = 'open' AND fd.space_id = s.id)
+		        WHERE cr.document_id = $1 AND cr.status = 'open' AND fd.space_id = s.id
+		          AND CASE WHEN $5::uuid IS NULL THEN cr.version = $2 ELSE cr.event_id = $5::uuid END)
 		FROM holders h JOIN spaces s ON s.id = h.space_id AND NOT s.isolated
 		LEFT JOIN users u ON u.id = s.owner_user_id LEFT JOIN teams t ON t.id = s.owner_team_id
 		WHERE NOT (SELECT isolated FROM spaces WHERE id = $3)
-		ORDER BY s.name, s.id`, docID, version, spaceID, changeHubLimit)
+		ORDER BY s.name, s.id`, t.docID, t.version, t.spaceID, changeHubLimit, t.event())
 	if err != nil {
 		return nil, err
 	}
@@ -96,11 +111,21 @@ func (s *Service) holderSpaces(ctx context.Context, q interface {
 
 // ChangeHolders lists the spaces the author of a version can publish it to.
 func (s *Service) ChangeHolders(ctx context.Context, p *Principal, docID string, version int) ([]HolderSpace, error) {
-	spaceID, err := s.authoredVersion(ctx, p, docID, version)
+	return s.holders(ctx, p, docID, version, "")
+}
+
+// RenameHolders lists the spaces who renamed a document can publish its new
+// name to.
+func (s *Service) RenameHolders(ctx context.Context, p *Principal, docID, eventID string) ([]HolderSpace, error) {
+	return s.holders(ctx, p, docID, 0, eventID)
+}
+
+func (s *Service) holders(ctx context.Context, p *Principal, docID string, version int, eventID string) ([]HolderSpace, error) {
+	t, err := s.authored(ctx, p, docID, version, eventID)
 	if err != nil {
 		return nil, err
 	}
-	l, err := s.holderSpaces(ctx, s.DB, docID, version, spaceID)
+	l, err := s.holderSpaces(ctx, s.DB, t)
 	if l == nil {
 		l = []HolderSpace{}
 	}
@@ -111,7 +136,16 @@ func (s *Service) ChangeHolders(ctx context.Context, p *Principal, docID string,
 // Open requests from the spaces it is now published to are granted. Taking a
 // publication back does not undo what was taken over meanwhile.
 func (s *Service) PublishChange(ctx context.Context, p *Principal, docID string, version int, spaceIDs []string) ([]HolderSpace, error) {
-	spaceID, err := s.authoredVersion(ctx, p, docID, version)
+	return s.publish(ctx, p, docID, version, "", spaceIDs)
+}
+
+// PublishRename does the same for the new name of a rename.
+func (s *Service) PublishRename(ctx context.Context, p *Principal, docID, eventID string, spaceIDs []string) ([]HolderSpace, error) {
+	return s.publish(ctx, p, docID, 0, eventID, spaceIDs)
+}
+
+func (s *Service) publish(ctx context.Context, p *Principal, docID string, version int, eventID string, spaceIDs []string) ([]HolderSpace, error) {
+	t, err := s.authored(ctx, p, docID, version, eventID)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +153,7 @@ func (s *Service) PublishChange(ctx context.Context, p *Principal, docID string,
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM documents WHERE id=$1 FOR UPDATE`, docID); err != nil {
 			return err
 		}
-		holders, err := s.holderSpaces(ctx, tx, docID, version, spaceID)
+		holders, err := s.holderSpaces(ctx, tx, t)
 		if err != nil {
 			return err
 		}
@@ -132,14 +166,19 @@ func (s *Service) PublishChange(ctx context.Context, p *Principal, docID string,
 			want := slices.Contains(spaceIDs, h.ID)
 			switch {
 			case want && !h.Published:
-				if err := s.publishTx(ctx, tx, p, docID, version, spaceID, h.ID); err != nil {
+				if err := s.publishTx(ctx, tx, p, t, h.ID); err != nil {
 					return err
 				}
 			case !want && h.Published:
-				if _, err := tx.Exec(ctx, `DELETE FROM version_publications WHERE document_id=$1 AND version=$2 AND space_id=$3`, docID, version, h.ID); err != nil {
+				if t.eventID == "" {
+					_, err = tx.Exec(ctx, `DELETE FROM version_publications WHERE document_id=$1 AND version=$2 AND space_id=$3`, t.docID, t.version, h.ID)
+				} else {
+					_, err = tx.Exec(ctx, `DELETE FROM event_publications WHERE event_id=$1 AND space_id=$2`, t.eventID, h.ID)
+				}
+				if err != nil {
 					return err
 				}
-				if err := s.audit(ctx, tx, p, "change.unpublish", "document", docID, spaceID, map[string]any{"version": version, "to_space": h.ID}); err != nil {
+				if err := s.audit(ctx, tx, p, "change.unpublish", "document", docID, t.spaceID, t.details(h.ID)); err != nil {
 					return err
 				}
 			}
@@ -149,23 +188,37 @@ func (s *Service) PublishChange(ctx context.Context, p *Principal, docID string,
 	if err != nil {
 		return nil, err
 	}
-	return s.ChangeHolders(ctx, p, docID, version)
+	return s.holders(ctx, p, docID, version, eventID)
 }
 
-// publishTx publishes a version to a space and grants the open requests from
-// there. p nil: the maintainer.
-func (s *Service) publishTx(ctx context.Context, tx pgx.Tx, p *Principal, docID string, version int, spaceID, toSpace string) error {
+func (t published) details(toSpace string) map[string]any {
+	if t.eventID != "" {
+		return map[string]any{"rename": t.eventID, "to_space": toSpace}
+	}
+	return map[string]any{"version": t.version, "to_space": toSpace}
+}
+
+// publishTx publishes to a space and grants the open requests from there.
+// The system principal: the maintainer.
+func (s *Service) publishTx(ctx context.Context, tx pgx.Tx, p *Principal, t published, toSpace string) error {
 	by := p.userRef()
-	if _, err := tx.Exec(ctx, `INSERT INTO version_publications(document_id, version, space_id, published_by) VALUES($1,$2,$3,$4)
-		ON CONFLICT DO NOTHING`, docID, version, toSpace, by); err != nil {
+	var err error
+	if t.eventID == "" {
+		_, err = tx.Exec(ctx, `INSERT INTO version_publications(document_id, version, space_id, published_by) VALUES($1,$2,$3,$4)
+			ON CONFLICT DO NOTHING`, t.docID, t.version, toSpace, by)
+	} else {
+		_, err = tx.Exec(ctx, `INSERT INTO event_publications(event_id, space_id, published_by) VALUES($1,$2,$3)
+			ON CONFLICT DO NOTHING`, t.eventID, toSpace, by)
+	}
+	if err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE change_requests cr SET status='granted', decided_at=now(), decided_by=$4
-		FROM documents fd WHERE fd.id = cr.for_document_id AND fd.space_id = $3
-		AND cr.document_id=$1 AND cr.version=$2 AND cr.status='open'`, docID, version, toSpace, by); err != nil {
+		FROM documents fd WHERE fd.id = cr.for_document_id AND fd.space_id = $3 AND cr.document_id=$1 AND cr.status='open'
+		AND CASE WHEN $5::uuid IS NULL THEN cr.version = $2 ELSE cr.event_id = $5::uuid END`, t.docID, t.version, toSpace, by, t.event()); err != nil {
 		return err
 	}
-	return s.audit(ctx, tx, p, "change.publish", "document", docID, spaceID, map[string]any{"version": version, "to_space": toSpace})
+	return s.audit(ctx, tx, p, "change.publish", "document", t.docID, t.spaceID, t.details(toSpace))
 }
 
 // RequestChange asks the author of a change the caller only sees as existing
@@ -184,8 +237,15 @@ func (s *Service) RequestChange(ctx context.Context, p *Principal, docID, ref st
 	if n.c.Readable || n.c.Published {
 		return errf(ErrInvalid, "this change is shared with you already")
 	}
-	_, err = s.DB.Exec(ctx, `INSERT INTO change_requests(document_id, version, for_document_id, requested_by) VALUES($1,$2,$3,$4)
-		ON CONFLICT DO NOTHING`, n.docID, n.c.Version, docID, p.userRef())
+	var version *int
+	var event *string
+	if n.c.Kind == changeName {
+		event = &n.eventID
+	} else {
+		version = &n.c.Version
+	}
+	_, err = s.DB.Exec(ctx, `INSERT INTO change_requests(document_id, version, event_id, for_document_id, requested_by) VALUES($1,$2,$3,$4,$5)
+		ON CONFLICT DO NOTHING`, n.docID, version, event, docID, p.userRef())
 	return err
 }
 
@@ -197,7 +257,8 @@ type ChangeRequest struct {
 	DecidedAt *time.Time `json:"decided_at"`
 	Unseen    bool       `json:"unseen"` // outgoing: decided and not looked at yet
 	// the change
-	Version   int       `json:"version"`
+	Kind      string    `json:"kind"`    // content | name
+	Version   int       `json:"version"` // content: which version
 	ChangedAt time.Time `json:"changed_at"`
 	Author    string    `json:"author"`
 	// incoming: who asks, from which space, about which of the caller's documents
@@ -218,13 +279,15 @@ type Inbox struct {
 
 const requestSelect = `
 	SELECT cr.id::text, cr.status, cr.created_at, cr.decided_at, cr.decided_at IS NOT NULL AND cr.seen_at IS NULL,
-	       cr.version, v.created_at, coalesce(nullif(au.display_name, ''), au.username, ''),
+	       CASE WHEN cr.event_id IS NULL THEN 'content' ELSE 'name' END,
+	       coalesce(cr.version, 0), coalesce(v.created_at, ev.at), coalesce(nullif(au.display_name, ''), au.username, ''),
 	       coalesce(nullif(ru.display_name, ''), ru.username, ''), fs.name, coalesce(ft.name, nullif(fo.display_name, ''), fo.username, ''),
 	       cr.document_id::text, cr.for_document_id::text
 	FROM change_requests cr
-	JOIN document_versions v ON v.document_id = cr.document_id AND v.version = cr.version
+	LEFT JOIN document_versions v ON v.document_id = cr.document_id AND v.version = cr.version
+	LEFT JOIN entry_events ev ON ev.id = cr.event_id
 	JOIN documents fd ON fd.id = cr.for_document_id JOIN spaces fs ON fs.id = fd.space_id
-	LEFT JOIN users au ON au.id = v.created_by LEFT JOIN users ru ON ru.id = cr.requested_by
+	LEFT JOIN users au ON au.id = coalesce(v.created_by, ev.actor_id) LEFT JOIN users ru ON ru.id = cr.requested_by
 	LEFT JOIN users fo ON fo.id = fs.owner_user_id LEFT JOIN teams ft ON ft.id = fs.owner_team_id`
 
 // ChangeInbox lists the requests that concern the caller.
@@ -246,7 +309,7 @@ func (s *Service) ChangeInbox(ctx context.Context, p *Principal) (*Inbox, error)
 		for rows.Next() {
 			var r ChangeRequest
 			var changed, holding string
-			if err := rows.Scan(&r.ID, &r.Status, &r.CreatedAt, &r.DecidedAt, &r.Unseen, &r.Version, &r.ChangedAt, &r.Author,
+			if err := rows.Scan(&r.ID, &r.Status, &r.CreatedAt, &r.DecidedAt, &r.Unseen, &r.Kind, &r.Version, &r.ChangedAt, &r.Author,
 				&r.Requester, &r.Space, &r.SpaceOwner, &changed, &holding); err != nil {
 				return nil, err
 			}
@@ -260,7 +323,7 @@ func (s *Service) ChangeInbox(ctx context.Context, p *Principal) (*Inbox, error)
 		return out, rows.Err()
 	}
 	var err error
-	if in.Incoming, err = load(` WHERE v.created_by = $1::uuid AND cr.status = 'open' ORDER BY cr.created_at DESC LIMIT 200`, true); err != nil {
+	if in.Incoming, err = load(` WHERE coalesce(v.created_by, ev.actor_id) = $1::uuid AND cr.status = 'open' ORDER BY cr.created_at DESC LIMIT 200`, true); err != nil {
 		return nil, err
 	}
 	if in.Outgoing, err = load(` WHERE cr.requested_by = $1::uuid AND cr.status <> 'withdrawn' ORDER BY cr.created_at DESC LIMIT 200`, false); err != nil {
@@ -307,24 +370,38 @@ func (s *Service) DecideChangeRequest(ctx context.Context, p *Principal, id stri
 		return errf(ErrNotFound, "request not found")
 	}
 	return s.tx(ctx, func(tx pgx.Tx) error {
-		var docID, spaceID, toSpace string
-		var version int
-		err := tx.QueryRow(ctx, `SELECT cr.document_id::text, cr.version, d.space_id::text, fd.space_id::text FROM change_requests cr
-			JOIN document_versions v ON v.document_id = cr.document_id AND v.version = cr.version
-			JOIN documents d ON d.id = cr.document_id JOIN documents fd ON fd.id = cr.for_document_id
-			WHERE cr.id=$1 AND cr.status='open' AND v.created_by = $2::uuid FOR UPDATE OF cr`, id, p.userRef()).Scan(&docID, &version, &spaceID, &toSpace)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errf(ErrNotFound, "request not found")
-		}
+		t, toSpace, err := openRequestTx(ctx, tx, id, p.userRef())
 		if err != nil {
 			return err
 		}
 		if grant {
-			return s.publishTx(ctx, tx, p, docID, version, spaceID, toSpace)
+			return s.publishTx(ctx, tx, p, t, toSpace)
 		}
 		_, err = tx.Exec(ctx, `UPDATE change_requests SET status='declined', decided_at=now(), decided_by=$2 WHERE id=$1`, id, p.userRef())
 		return err
 	})
+}
+
+// openRequestTx locks an open request and says what it asks for and for which
+// space. With author only a request for a change that user made is found.
+func openRequestTx(ctx context.Context, tx pgx.Tx, id string, author *string) (published, string, error) {
+	var t published
+	var toSpace string
+	var event *string
+	err := tx.QueryRow(ctx, `SELECT cr.document_id::text, coalesce(cr.version, 0), cr.event_id::text, d.space_id::text, fd.space_id::text
+		FROM change_requests cr
+		LEFT JOIN document_versions v ON v.document_id = cr.document_id AND v.version = cr.version
+		LEFT JOIN entry_events ev ON ev.id = cr.event_id
+		JOIN documents d ON d.id = cr.document_id JOIN documents fd ON fd.id = cr.for_document_id
+		WHERE cr.id=$1 AND cr.status='open' AND ($2::uuid IS NULL OR coalesce(v.created_by, ev.actor_id) = $2::uuid)
+		FOR UPDATE OF cr`, id, author).Scan(&t.docID, &t.version, &event, &t.spaceID, &toSpace)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return t, "", errf(ErrNotFound, "no open request with this id")
+	}
+	if event != nil {
+		t.eventID = *event
+	}
+	return t, toSpace, err
 }
 
 // WithdrawChangeRequest takes the caller's own open request back.
@@ -351,17 +428,10 @@ func (s *Service) ApproveChangeRequest(ctx context.Context, id string) error {
 		return errf(ErrNotFound, "request not found")
 	}
 	return s.tx(ctx, func(tx pgx.Tx) error {
-		var docID, spaceID, toSpace string
-		var version int
-		err := tx.QueryRow(ctx, `SELECT cr.document_id::text, cr.version, d.space_id::text, fd.space_id::text FROM change_requests cr
-			JOIN documents d ON d.id = cr.document_id JOIN documents fd ON fd.id = cr.for_document_id
-			WHERE cr.id=$1 AND cr.status='open' FOR UPDATE OF cr`, id).Scan(&docID, &version, &spaceID, &toSpace)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errf(ErrNotFound, "no open request with this id")
-		}
+		t, toSpace, err := openRequestTx(ctx, tx, id, nil)
 		if err != nil {
 			return err
 		}
-		return s.publishTx(ctx, tx, SystemPrincipal, docID, version, spaceID, toSpace)
+		return s.publishTx(ctx, tx, SystemPrincipal, t, toSpace)
 	})
 }

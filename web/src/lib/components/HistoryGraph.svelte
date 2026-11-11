@@ -18,13 +18,25 @@
   import { session } from '../state.svelte.js';
 
   // viewVersion: 0 = current; viewVariant: '' = the default for that version
-  let { doc, changes = [], events = [], onusename, canWrite = false, viewVersion = $bindable(0), viewVariant = $bindable(''), onrestore, onpurge, onadopt, onrequest, onpublish } = $props();
+  let { doc, changes = [], held = [], joins = [], events = [], onusename, canWrite = false, viewVersion = $bindable(0), viewVariant = $bindable(''), onrestore, onpurge, onadopt, onrequest, onpublish, onpublishname } = $props();
   // the content of a change can be had: rights on its document, or its author shared it
   const open = (c) => c.readable || c.published;
+  // other files that hold a version's content as it is: where this file meets them
+  const heldAt = $derived.by(() => {
+    const m = new Map();
+    for (const h of held ?? []) m.set(h.version, [...(m.get(h.version) ?? []), h]);
+    return m;
+  });
+  const heldText = (h) => {
+    if (h.readable && h.name) return h.earlier ? tx('historygraph_continues_x', { name: h.name }) : tx('historygraph_same_content_as_x', { name: h.name });
+    if (h.author) return h.earlier ? tx('historygraph_continues_a_file_of_x', { author: h.author }) : tx('historygraph_same_content_as_a_file_of_x', { author: h.author });
+    return h.earlier ? tx('historygraph_continues_a_file_elsewhere') : tx('historygraph_same_content_as_a_file_elsewhere');
+  };
+  const heldTip = (h) => (h.readable ? tx('historygraph_x_version_x_since_x', { path: h.path, version: h.their_version, date: date(h.created_at) }) : tx('historygraph_this_file_is_not_shared_with_you', { date: date(h.created_at) }));
   const REQUEST = { open: tx('historygraph_asked'), declined: tx('historygraph_declined') };
 
   const ROW = 54, LANE = 16, PAD = 10, R = 5;
-  const graph = $derived(layoutHistory(doc.versions, changes, events));
+  const graph = $derived(layoutHistory(doc.versions, changes, events, joins));
   const EVENT = {
     placed: (e) => tx('historygraph_event_placed', { path: e.new_path }),
     renamed: (e) => tx('historygraph_event_renamed', { path: e.new_path }),
@@ -35,7 +47,7 @@
   };
   const eventText = (e) => EVENT[e.kind]?.(e) ?? e.kind;
   const changeTitle = (c) => {
-    if (c.kind === 'name') return c.readable ? tx('historygraph_renamed_to_x', { name: c.new_name }) : tx('historygraph_renamed_elsewhere');
+    if (c.kind === 'name') return c.new_name ? tx('historygraph_renamed_to_x', { name: c.new_name }) : tx('historygraph_renamed_elsewhere');
     return c.readable && c.name ? c.name : tx('historygraph_changed_elsewhere');
   };
   const width = $derived(PAD * 2 + (graph.lanes - 1) * LANE);
@@ -111,7 +123,10 @@
       <li class={r.kind} class:shown={isShown(r)}>
         {#if r.kind === 'event'}
           {@const e = r.data}
-          <div class="title"><span class="vname">{eventText(e)}</span></div>
+          <div class="title">
+            <span class="vname">{eventText(e)}</span>
+            <span class="acts">{#if e.mine && e.kind === 'renamed'}<button class="small ghost" onclick={() => onpublishname?.(e)} title={tx('historygraph_share_this_name')}>{tx('historygraph_share')}</button>{/if}</span>
+          </div>
           <span class="meta">{[date(e.at), e.actor ? tx('historygraph_changed_by_x', { author: e.actor }) : ''].filter(Boolean).join(' | ')}</span>
         {:else if r.kind === 'change'}
           {@const c = r.data}
@@ -121,7 +136,8 @@
             {#if c.published && !c.readable}<span class="pill">{tx('historygraph_shared_with_your_space')}</span>{:else if !open(c) && REQUEST[c.request]}<span class="pill">{REQUEST[c.request]}</span>{/if}
             <span class="acts">
               {#if c.kind === 'name'}
-                {#if c.readable && canWrite && c.new_name !== doc.name}<button class="small ghost" onclick={() => onusename?.(c)} title={tx('historygraph_give_this_file_the_same_name')}>{tx('historygraph_use_this_name')}</button>{/if}
+                {#if c.new_name && canWrite && c.new_name !== doc.name}<button class="small ghost" onclick={() => onusename?.(c)} title={tx('historygraph_give_this_file_the_same_name')}>{tx('historygraph_use_this_name')}</button>
+                {:else if !c.new_name && c.request !== 'open'}<button class="small ghost" onclick={() => onrequest?.(c)} title={tx('historygraph_ask_the_author_to_share_this')}>{tx('historygraph_ask_for_it')}</button>{/if}
               {:else if open(c)}
                 {#if canWrite}<button class="small ghost" onclick={() => onadopt?.(c)} title={tx('historygraph_take_this_change_over_as_a_new')}>{tx('historygraph_take_over')}</button>{/if}
                 {#if c.link_id}<button class="small ghost" onclick={() => goto(`/f/${c.folder_id}?sel=${c.link_id}`)} title={tx('historygraph_show_this_file_in_its_folder')} aria-label={tx('historygraph_show_this_file_in_its_folder')}><Icon name="link" size={14} /></button>{/if}
@@ -140,6 +156,11 @@
           <div class="title">
             <strong>{tx('historygraph_version_x', { version: v.version })}</strong>
             {#if relation(v)}<span class="rel">{relation(v)}</span>{/if}
+            {#each (heldAt.get(v.version) ?? []).slice(0, 2) as h (h.key)}
+              {#if h.readable && h.link_id}<button class="link rel held" title={heldTip(h)} onclick={() => goto(`/f/${h.folder_id}?sel=${h.link_id}`)}>{heldText(h)}</button>
+              {:else}<span class="rel held" title={heldTip(h)}>{heldText(h)}</span>{/if}
+            {/each}
+            {#if (heldAt.get(v.version)?.length ?? 0) > 2}<span class="rel">{tx('historygraph_and_x_more_files', { count: heldAt.get(v.version).length - 2 })}</span>{/if}
             <span class="acts">
               {#if v.version > 1 && v.created_by === session.user?.username}<button class="small ghost" onclick={() => onpublish?.(v.version)} title={tx('historygraph_choose_the_spaces_that_see_this')}>{tx('historygraph_share')}</button>{/if}
               {#if v.version !== doc.version && canWrite}<button class="small ghost" onclick={() => onrestore?.(v.version)}>{tx('historygraph_restore')}</button>{/if}

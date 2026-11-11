@@ -8,9 +8,9 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="$(mktemp -d)"
 PG=tildoc-e2e-pg
 PGPORT=55433
-HTTP=127.0.0.1:18080
-S3=127.0.0.1:19000
-SFTP=127.0.0.1:12222
+HTTP=${E2E_HTTP:-127.0.0.1:18080}
+S3=${E2E_S3:-127.0.0.1:19000}
+SFTP=${E2E_SFTP:-127.0.0.1:12222} # set E2E_SFTP (or E2E_HTTP, E2E_S3) when a port is taken
 PASS=e2e-password-1
 PID=""
 

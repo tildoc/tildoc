@@ -1,7 +1,9 @@
 package core_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -16,14 +18,14 @@ func TestChangesElsewhere(t *testing.T) {
 	f := newFixture(t)
 	a := f.put(t, f.alice, f.home.ID, "/a.txt", "base")
 	b := f.put(t, f.bob, f.bhome.ID, "/geheim.txt", "base")
-	if l := ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID)); len(l) != 0 {
+	if l := ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID)).Changes; len(l) != 0 {
 		t.Fatalf("the same content alone is no change: %+v", l)
 	}
 
 	// bob changes his file twice: alice sees that, and nothing else
 	f.put(t, f.bob, f.bhome.ID, "/geheim.txt", "bob two")
 	f.put(t, f.bob, f.bhome.ID, "/geheim.txt", "bob three")
-	l := ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID))
+	l := ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID)).Changes
 	if len(l) != 2 || l[0].Version != 2 || l[1].Version != 3 || l[0].Key != l[1].Key {
 		t.Fatalf("changes: %+v", l)
 	}
@@ -49,7 +51,7 @@ func TestChangesElsewhere(t *testing.T) {
 	_, err = f.svc.AdoptChange(f.ctx, f.alice, a.File.DocumentID, "0123456789abcdef0123456789abcdef")
 	wantKind(t, err, core.ErrNotFound)
 	// bob's document is not changed by anything alice does, and he sees none of hers
-	if lb := ck(f.svc.DocumentChanges(f.ctx, f.bob, b.File.DocumentID)); len(lb) != 0 {
+	if lb := ck(f.svc.DocumentChanges(f.ctx, f.bob, b.File.DocumentID)).Changes; len(lb) != 0 {
 		t.Fatalf("bob sees changes although nobody changed the content elsewhere: %+v", lb)
 	}
 	// nothing about documents the caller can't see
@@ -60,7 +62,7 @@ func TestChangesElsewhere(t *testing.T) {
 	work := ck(f.svc.CreateSpace(f.ctx, f.alice, "alice-work", "Work", ""))
 	w := f.put(t, f.alice, work.ID, "/entwurf.txt", "base")
 	f.put(t, f.alice, work.ID, "/entwurf.txt", "work two")
-	l = ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID))
+	l = ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID)).Changes
 	if len(l) != 3 {
 		t.Fatalf("three changes on two paths: %+v", l)
 	}
@@ -91,13 +93,14 @@ func TestChangesElsewhere(t *testing.T) {
 		t.Fatalf("what was taken over is no change any more: %v", err)
 	}
 	// what was taken over is no change any more; bob's two still are
-	if l = ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID)); len(l) != 2 || l[0].Readable || l[1].Readable {
+	if l = ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID)).Changes; len(l) != 2 || l[0].Readable || l[1].Readable {
 		t.Fatalf("after adopting: %+v", l)
 	}
-	// bob now sees that the content was changed elsewhere, twice (two documents), by alice
-	lb := ck(f.svc.DocumentChanges(f.ctx, f.bob, b.File.DocumentID))
-	if len(lb) != 2 || lb[0].Readable || lb[0].Author != "alice" || lb[0].From != (core.ChangeOrigin{Version: 1}) || lb[0].Key == lb[1].Key {
-		t.Fatalf("bob's view: %+v", lb)
+	// bob now sees that the content was changed elsewhere by alice: once, the
+	// two documents hold the same content, which is one node of the tree
+	gb := ck(f.svc.DocumentChanges(f.ctx, f.bob, b.File.DocumentID))
+	if lb := gb.Changes; len(lb) != 1 || lb[0].Readable || lb[0].Author != "alice" || lb[0].From != (core.ChangeOrigin{Version: 1}) || len(gb.Joins) != 0 {
+		t.Fatalf("bob's view: %+v", gb)
 	}
 	// purging the version it was taken from leaves the adopted version
 	f.put(t, f.alice, work.ID, "/entwurf.txt", "work three")
@@ -109,7 +112,7 @@ func TestChangesElsewhere(t *testing.T) {
 	}
 
 	// a write policy that forbids writing forbids taking over
-	l = ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID))
+	l = ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID)).Changes
 	var three core.Change
 	for _, c := range l {
 		if c.Readable {
@@ -135,7 +138,7 @@ func TestPublishAndRequestChanges(t *testing.T) {
 	f.put(t, f.bob, f.bhome.ID, "/geheim.txt", "bob two")
 	change := func() core.Change {
 		t.Helper()
-		l := ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID))
+		l := ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID)).Changes
 		if len(l) != 1 {
 			t.Fatalf("changes: %+v", l)
 		}
@@ -232,11 +235,11 @@ func TestPublishAndRequestChanges(t *testing.T) {
 
 	// an isolated space announces nothing and is shown nothing
 	f.put(t, f.bob, f.bhome.ID, "/geheim.txt", "bob three")
-	if l := ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID)); len(l) != 1 {
+	if l := ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID)).Changes; len(l) != 1 {
 		t.Fatalf("a new change: %+v", l)
 	}
 	ck(f.svc.UpdateSpaceSettings(f.ctx, f.bob, f.bhome.ID, core.SpaceSettings{Isolated: true}))
-	if l := ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID)); len(l) != 0 {
+	if l := ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID)).Changes; len(l) != 0 {
 		t.Fatalf("changes of an isolated space: %+v", l)
 	}
 	if hs = ck(f.svc.ChangeHolders(f.ctx, f.bob, b.File.DocumentID, 3)); len(hs) != 0 {
@@ -251,7 +254,7 @@ func TestEmptyFilesShareNoChanges(t *testing.T) {
 	a := f.put(t, f.alice, f.home.ID, "/a.txt", "")
 	f.put(t, f.bob, f.bhome.ID, "/b.txt", "")
 	f.put(t, f.bob, f.bhome.ID, "/b.txt", "bob wrote this")
-	if l := ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID)); len(l) != 0 {
+	if l := ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID)).Changes; len(l) != 0 {
 		t.Fatalf("empty files joined: %+v", l)
 	}
 }
@@ -266,7 +269,7 @@ func TestChangeOfAChange(t *testing.T) {
 	f.put(t, f.alice, work.ID, "/b.txt", "two")
 	f.put(t, f.alice, work.ID, "/c.txt", "two") // holds b's change
 	f.put(t, f.alice, work.ID, "/c.txt", "three")
-	l := ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID))
+	l := ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID)).Changes
 	if len(l) != 2 {
 		t.Fatalf("changes: %+v", l)
 	}
@@ -327,7 +330,7 @@ func TestRenamesElsewhere(t *testing.T) {
 	f.put(t, f.alice, work.ID, "/final.txt", "work two")
 	ck(f.svc.MoveLink(f.ctx, f.alice, w.File.LinkID, "", "final-2.txt", false))
 
-	l := ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID))
+	l := ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID)).Changes
 	names := map[string]core.Change{}
 	var closed core.Change
 	for _, c := range l {
@@ -352,12 +355,223 @@ func TestRenamesElsewhere(t *testing.T) {
 		second.Version != 2 || second.Seq != 1 || second.From != (core.ChangeOrigin{Key: second.Key, Version: 2}) {
 		t.Fatalf("readable renames: %+v %+v", first, second)
 	}
-	// a name is nothing to ask for or take over
-	wantKind(t, f.svc.RequestChange(f.ctx, f.alice, a.File.DocumentID, closed.Ref), core.ErrNotFound)
+	// a name is no content to take over
 	_, err := f.svc.AdoptChange(f.ctx, f.alice, a.File.DocumentID, first.Ref)
 	wantKind(t, err, core.ErrNotFound)
+
+	// but it can be asked for: who renamed shares the name, and nothing else
+	noErr(t, f.svc.RequestChange(f.ctx, f.alice, a.File.DocumentID, closed.Ref))
+	in := ck(f.svc.ChangeInbox(f.ctx, f.bob))
+	if len(in.Incoming) != 1 || in.Incoming[0].Kind != "name" || in.Incoming[0].Requester != "alice" {
+		t.Fatalf("bob's inbox: %+v", in)
+	}
+	var rename string
+	for _, e := range ck(f.svc.DocumentEvents(f.ctx, f.bob, b.File.DocumentID)) {
+		if e.Kind == "renamed" && e.Mine {
+			rename = e.ID
+		}
+	}
+	// both of alice's spaces hold the content; the request came from her home
+	hs := ck(f.svc.RenameHolders(f.ctx, f.bob, b.File.DocumentID, rename))
+	home := func() core.HolderSpace {
+		t.Helper()
+		for _, h := range hs {
+			if h.ID == f.home.ID {
+				return h
+			}
+		}
+		t.Fatalf("alice's home is no holder: %+v", hs)
+		return core.HolderSpace{}
+	}
+	if len(hs) != 2 || home().Published || home().Requests != 1 {
+		t.Fatalf("holders of the rename: %+v", hs)
+	}
+	_, err = f.svc.RenameHolders(f.ctx, f.alice, b.File.DocumentID, rename)
+	wantKind(t, err, core.ErrNotFound)
+	noErr(t, f.svc.DecideChangeRequest(f.ctx, f.bob, in.Incoming[0].ID, true))
+	shared := func() core.Change {
+		t.Helper()
+		for _, c := range ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID)).Changes {
+			if c.Ref == closed.Ref {
+				return c
+			}
+		}
+		t.Fatal("the rename is gone")
+		return core.Change{}
+	}
+	if c := shared(); !c.Published || c.Readable || c.NewName != "streng-geheim.txt" || c.DocumentID != "" || c.Request != "granted" {
+		t.Fatalf("a published rename: %+v", c)
+	}
+	if hs = ck(f.svc.PublishRename(f.ctx, f.bob, b.File.DocumentID, rename, nil)); home().Published {
+		t.Fatalf("taken back: %+v", hs)
+	}
+	if c := shared(); c.Published || c.NewName != "" {
+		t.Fatalf("a rename taken back: %+v", c)
+	}
 	// the holder's own file keeps its name
 	if d := ck(f.svc.GetDocument(f.ctx, f.alice, a.File.DocumentID)); d.Name != "a.txt" {
 		t.Fatalf("a rename elsewhere reached this file: %s", d.Name)
 	}
+}
+
+// A folder renamed or moved is a move of every file below it.
+func TestFolderMovesAreInTheHistoryOfItsFiles(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	x := f.put(t, f.alice, f.home.ID, "/alt/tief/x.txt", "x")
+	dir := ck(f.svc.FolderByPath(f.ctx, f.alice, f.home.ID, []string{"alt"}))
+	ck(f.svc.MoveFolder(f.ctx, f.alice, dir.ID, "", "neu"))
+	evs := ck(f.svc.DocumentEvents(f.ctx, f.alice, x.File.DocumentID))
+	if len(evs) != 2 || evs[1].Kind != "moved" || evs[1].OldPath != "/alt/tief/x.txt" || evs[1].NewPath != "/neu/tief/x.txt" || evs[1].Actor != "alice" {
+		t.Fatalf("events after a folder rename: %+v", evs)
+	}
+}
+
+// Content held very widely joins nothing; the holder is told so.
+func TestWidelyHeldContentJoinsNothing(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	a := f.put(t, f.alice, f.home.ID, "/vorlage.txt", "the template everyone has")
+	for i := 0; i < 49; i++ {
+		f.put(t, f.bob, f.bhome.ID, "/v"+strconv.Itoa(i)+".txt", "the template everyone has")
+	}
+	f.put(t, f.bob, f.bhome.ID, "/v0.txt", "filled in")
+	g := ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID))
+	if g.WidelyHeld != 50 || len(g.Changes) != 0 {
+		t.Fatalf("widely held: %d, changes %+v", g.WidelyHeld, g.Changes)
+	}
+}
+
+// The history of places travels with an exported space.
+func TestHistoryOfPlacesInABundle(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	a := f.put(t, f.alice, f.home.ID, "/a.txt", "one")
+	ck(f.svc.MoveLink(f.ctx, f.alice, a.File.LinkID, "", "b.txt", false))
+	var bundle bytes.Buffer
+	noErr(t, f.svc.ExportBundle(f.ctx, f.alice, core.ExportScope{Kind: "space", ID: f.home.ID}, &bundle, nil))
+	res := ck(f.svc.ImportBundle(f.ctx, f.alice, bytes.NewReader(bundle.Bytes()), nil, core.ImportOptions{NewSpaceName: "Kopie"}, nil))
+	file := ck(f.svc.FileByPath(f.ctx, f.alice, res.SpaceID, []string{"b.txt"}))
+	var got []string
+	for _, e := range ck(f.svc.DocumentEvents(f.ctx, f.alice, file.DocumentID)) {
+		got = append(got, e.Kind+" "+e.OldPath+">"+e.NewPath)
+	}
+	if strings.Join(got, "|") != "placed >/a.txt|renamed /a.txt>/b.txt|placed >/b.txt" {
+		t.Fatalf("events after the import: %v", got)
+	}
+}
+
+// A file downloaded from one space and uploaded to another is its own
+// document; both show where they meet, and only the earlier one is continued.
+func TestSameContentElsewhereIsShown(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	work := ck(f.svc.CreateSpace(f.ctx, f.alice, "alice-team", "Team", ""))
+	team := f.put(t, f.alice, work.ID, "/Untitled.docx", "empty")
+	f.put(t, f.alice, work.ID, "/Untitled.docx", "written")
+	mine := f.put(t, f.alice, f.home.ID, "/Untitled2.docx", "written")
+
+	// the upload shows the same tree: what the team file was before, running into its own version 1
+	g := ck(f.svc.DocumentChanges(f.ctx, f.alice, mine.File.DocumentID))
+	if len(g.Changes) != 1 || len(g.Held) != 1 || len(g.Joins) != 1 {
+		t.Fatalf("the upload meets the team file: %+v", g)
+	}
+	if c := g.Changes[0]; c.Version != 1 || c.From != (core.ChangeOrigin{}) || c.Name != "Untitled.docx" ||
+		g.Joins[0] != (core.ChangeJoin{From: core.ChangeOrigin{Key: c.Key, Version: 1}, To: core.ChangeOrigin{Version: 1}}) {
+		t.Fatalf("the earlier version of the team file: %+v %+v", c, g.Joins)
+	}
+	if h := g.Held[0]; h.Version != 1 || !h.Earlier || !h.Readable || h.TheirVersion != 2 || h.DocumentID != team.File.DocumentID ||
+		h.Name != "Untitled.docx" || h.Author != "alice" {
+		t.Fatalf("where it continues from: %+v", h)
+	}
+	g = ck(f.svc.DocumentChanges(f.ctx, f.alice, team.File.DocumentID))
+	if len(g.Held) != 1 || g.Held[0].Version != 2 || g.Held[0].Earlier || g.Held[0].DocumentID != mine.File.DocumentID {
+		t.Fatalf("the team file is held elsewhere: %+v", g)
+	}
+
+	// changed there: the team file sees the change, the upload still says what it continues
+	f.put(t, f.alice, f.home.ID, "/Untitled2.docx", "written on")
+	if g = ck(f.svc.DocumentChanges(f.ctx, f.alice, team.File.DocumentID)); len(g.Changes) != 1 || len(g.Held) != 1 {
+		t.Fatalf("change and meeting point: %+v", g)
+	}
+	if g = ck(f.svc.DocumentChanges(f.ctx, f.alice, mine.File.DocumentID)); len(g.Changes) != 1 || len(g.Held) != 1 || g.Held[0].Version != 1 {
+		t.Fatalf("after its own change: %+v", g)
+	}
+
+	// without rights there: that it exists, by whom and since when, nothing else
+	b := f.put(t, f.bob, f.bhome.ID, "/geheim.docx", "written")
+	g = ck(f.svc.DocumentChanges(f.ctx, f.bob, b.File.DocumentID))
+	if len(g.Held) != 2 {
+		t.Fatalf("bob's file meets both: %+v", g)
+	}
+	raw, _ := json.Marshal(g.Held)
+	for _, secret := range []string{team.File.DocumentID, mine.File.DocumentID, work.ID, f.home.ID, "Untitled", "their_version", "link_id"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("a holding without rights says too much (%s): %s", secret, raw)
+		}
+	}
+	// what was before the two met can be asked for and published like the rest
+	early := ck(f.svc.DocumentChanges(f.ctx, f.bob, b.File.DocumentID)).Changes
+	var first core.Change
+	for _, c := range early {
+		if c.From == (core.ChangeOrigin{}) {
+			first = c
+		}
+	}
+	if first.Ref == "" || first.Readable || first.Author != "alice" || first.Name != "" {
+		t.Fatalf("bob sees that the team file had an earlier version, and no more: %+v", early)
+	}
+	noErr(t, f.svc.RequestChange(f.ctx, f.bob, b.File.DocumentID, first.Ref))
+	hs := ck(f.svc.PublishChange(f.ctx, f.alice, team.File.DocumentID, 1, []string{f.bhome.ID}))
+	published := false
+	for _, h := range hs {
+		published = published || h.ID == f.bhome.ID && h.Published
+	}
+	if !published {
+		t.Fatalf("published to a space that joined later: %+v", hs)
+	}
+	rd, _, err := f.svc.OpenChange(f.ctx, f.bob, b.File.DocumentID, first.Ref)
+	noErr(t, err)
+	rd.Close()
+
+	// an isolated space meets nothing
+	ck(f.svc.UpdateSpaceSettings(f.ctx, f.bob, f.bhome.ID, core.SpaceSettings{Isolated: true}))
+	if g = ck(f.svc.DocumentChanges(f.ctx, f.alice, mine.File.DocumentID)); len(g.Held) != 1 {
+		t.Fatalf("an isolated space takes no part: %+v", g)
+	}
+}
+
+// A file whose tree got something new elsewhere is marked in lists until its
+// history was looked at.
+func TestChangedElsewhereIsMarkedUntilSeen(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	a := f.put(t, f.alice, f.home.ID, "/a.txt", "base")
+	other := f.put(t, f.alice, f.home.ID, "/other.txt", "something else")
+	b := f.put(t, f.bob, f.bhome.ID, "/b.txt", "base")
+	ids := []string{a.File.DocumentID, other.File.DocumentID, b.File.DocumentID}
+	if l := ck(f.svc.ChangedElsewhere(f.ctx, f.alice, ids)); len(l) != 0 {
+		t.Fatalf("the same content alone is nothing new: %v", l)
+	}
+	f.put(t, f.bob, f.bhome.ID, "/b.txt", "bob two")
+	if l := ck(f.svc.ChangedElsewhere(f.ctx, f.alice, ids)); len(l) != 1 || l[0] != a.File.DocumentID {
+		t.Fatalf("marked (and nothing about bob's document): %v", l)
+	}
+	if l := ck(f.svc.ChangedElsewhere(f.ctx, f.bob, ids)); len(l) != 0 {
+		t.Fatalf("his own change is nothing new in his file: %v", l)
+	}
+	noErr(t, f.svc.MarkHistorySeen(f.ctx, f.alice, a.File.DocumentID))
+	wantKind(t, f.svc.MarkHistorySeen(f.ctx, f.alice, b.File.DocumentID), core.ErrNotFound)
+	if l := ck(f.svc.ChangedElsewhere(f.ctx, f.alice, ids)); len(l) != 0 {
+		t.Fatalf("seen: %v", l)
+	}
+	// a rename elsewhere marks it again; taking a change over does not
+	ck(f.svc.MoveLink(f.ctx, f.bob, b.File.LinkID, "", "c.txt", false))
+	if l := ck(f.svc.ChangedElsewhere(f.ctx, f.alice, ids)); len(l) != 1 {
+		t.Fatalf("a rename elsewhere: %v", l)
+	}
+	_, err := f.svc.ChangedElsewhere(f.ctx, f.alice, []string{"not-an-id"})
+	wantKind(t, err, core.ErrInvalid)
+	_, err = f.svc.ChangedElsewhere(f.ctx, f.alice, make([]string, 501))
+	wantKind(t, err, core.ErrInvalid)
 }

@@ -23,7 +23,7 @@ name, and treat the whole bundle as untrusted input.
 | `backup` | server backups: `{id, mode: full\|differential, base_id}` |
 | `settings` | server backups: instance id, backup retention |
 | `people` | users referenced by the bundle (`id`, `username`); imports map them by username |
-| `users`, `identities`, `teams`, `team_links`, `roles`, `grants`, `share_links`, `api_keys`, `purge_log`, `audit_events`, `imports`, `access_keys`, `ssh_keys`, `version_publications`, `change_requests`, `entry_events` | server backups only (passwords, link tokens and API keys only as hashes; access key secrets stay encrypted with the master key) |
+| `users`, `identities`, `teams`, `team_links`, `roles`, `grants`, `share_links`, `api_keys`, `purge_log`, `audit_events`, `imports`, `access_keys`, `ssh_keys`, `version_publications`, `event_publications`, `change_requests`, `history_seen` | server backups only (passwords, link tokens and API keys only as hashes; access key secrets stay encrypted with the master key) |
 | `tags` | `{id, name, color, created_by, created_at}` |
 | `spaces` | `{id, slug, name, owner_user_id, owner_team_id, created_at, folders, documents}` |
 | `collections` | server backups only: `{id, name, owner_user_id, owner_team_id, tag_id, items: [{document_id, added_by, added_at}]}` |
@@ -33,7 +33,10 @@ name, and treat the whole bundle as untrusted input.
 A folder is `{id, parent_id, name, created_at, created_by}`; exactly one root
 per space (`parent_id` null, empty name). A document is `{id, created_at,
 updated_at, created_by, copied_from, copied_version, deleted_at,
-current_version, versions, links, tags}`; a copy names the document and the
+current_version, versions, links, tags, events}`; `events` is the history of
+its places, oldest first: `{id, kind: placed\|renamed\|moved\|trashed\|restored\|removed,
+old_path, new_path, at, actor_id}` (no `old_path` for `placed` and `restored`,
+no `new_path` for `trashed` and `removed`); a copy names the document and the
 version it was taken from (`copied_version` is empty once that version was
 purged); versions are `{version, sha256, created_at, created_by, source,
 meta, restored_from}`, with rising numbers, which may have gaps where a version was purged, referencing blobs;
@@ -58,6 +61,8 @@ A ZIP is always the latest version of each file. Importing a space bundle can le
 | Current files in the shown structure | yes | yes | yes |
 | All versions, places, original paths | – | yes | yes |
 | Tags | – | yes | yes |
+| History of places (renames, moves) | – | yes | yes |
+| Changes published to other spaces, requests | – | – | yes |
 | Collections | – | – | yes |
 | Extracted text, plugin variants | – | yes | yes |
 | Trash | – | – | yes |
@@ -85,7 +90,7 @@ that wraps the whole stream; the tar format inside stays the same.
 
 | Version | Change |
 |---------|--------|
-| 8 | `copied_version` on documents: a copy is one version and names the version it was taken from. `taken_from` (`{document, version}`) on versions with source `adopt` |
+| 8 | `copied_version` on documents: a copy is one version and names the version it was taken from. `taken_from` (`{document, version}`) on versions with source `adopt`. `events` on documents |
 | 3 | roles and grants instead of per-space grants; identities, share links, API keys; team members have `is_manager` |
 | 2 | `restored_from` on versions (restores are a column now, no longer `meta.restored_from`) |
 | 1 | initial format |

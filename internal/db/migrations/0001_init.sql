@@ -428,7 +428,7 @@ CREATE INDEX entries_name_tsv ON entries USING gin (to_tsvector('simple', regexp
 -- What happened to the places of a document: its names are part of its
 -- history like its versions. Written by the trigger below in the transaction
 -- that makes the change, append-only. A path is the folder path with the name.
--- Folder renames are not events of the files inside.
+-- A folder renamed or moved is a move of every file below it.
 CREATE TABLE entry_events (
     id          uuid PRIMARY KEY DEFAULT uuidv7(),
     document_id uuid NOT NULL REFERENCES documents ON DELETE CASCADE,
@@ -478,6 +478,35 @@ BEGIN
 END $$;
 CREATE TRIGGER entries_history AFTER INSERT OR UPDATE OF parent_id, name, document_id, deleted_at ON entries
     FOR EACH ROW WHEN (NEW.kind = 'link') EXECUTE FUNCTION entries_history();
+
+-- a folder renamed or moved inside its space: every live file below it moved
+-- (a move into itself is refused at commit by entries_no_cycle: until then
+-- the walk must end by itself)
+CREATE FUNCTION folders_history() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    actor uuid := nullif(current_setting('tildoc.actor', true), '')::uuid;
+    old_dir text := folder_path(OLD.parent_id) || '/' || OLD.name;
+    new_dir text := folder_path(NEW.id);
+BEGIN
+    IF current_setting('tildoc.restoring', true) = 'on' OR old_dir = new_dir THEN
+        RETURN NULL;
+    END IF;
+    INSERT INTO entry_events(document_id, kind, old_path, new_path, actor_id)
+    WITH RECURSIVE sub(id) AS (
+        SELECT NEW.id
+        UNION ALL
+        SELECT f.id FROM entries f JOIN sub ON f.parent_id = sub.id AND f.kind = 'folder'
+    ) CYCLE id SET is_cycle USING cycle_path
+    SELECT l.document_id, 'moved', old_dir || substr(p.path, length(new_dir) + 1), p.path, actor
+    FROM entries l JOIN sub ON l.parent_id = sub.id AND NOT sub.is_cycle
+    CROSS JOIN LATERAL (SELECT folder_path(l.parent_id) || '/' || l.name AS path) p
+    WHERE l.kind = 'link' AND l.deleted_at IS NULL;
+    RETURN NULL;
+END $$;
+CREATE TRIGGER folders_history AFTER UPDATE OF parent_id, name ON entries
+    FOR EACH ROW WHEN (NEW.kind = 'folder' AND NEW.parent_id IS NOT NULL AND OLD.parent_id IS NOT NULL
+                       AND (NEW.parent_id <> OLD.parent_id OR NEW.name <> OLD.name))
+    EXECUTE FUNCTION folders_history();
 
 -- A document is in the trash exactly when none of its links is live.
 CREATE FUNCTION check_document_trash() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -839,14 +868,44 @@ CREATE TRIGGER documents_event AFTER UPDATE ON documents FOR EACH ROW
           OR OLD.space_id IS DISTINCT FROM NEW.space_id)
     EXECUTE FUNCTION documents_event();
 
--- a new version: the holders of the document's earlier content see at once
--- that it was changed (the hub finds them)
+-- The documents joined to one by content, itself included: every live
+-- document outside isolated spaces that shares a blob with one of them. Empty
+-- content and content held by hub versions or more joins nothing.
+CREATE FUNCTION joined_documents(doc uuid, hub int) RETURNS SETOF uuid LANGUAGE sql STABLE AS $$
+    WITH RECURSIVE j(id) AS (
+        SELECT doc
+        UNION
+        SELECT v2.document_id FROM j
+        JOIN documents jd ON jd.id = j.id
+        JOIN spaces js ON js.id = jd.space_id AND NOT js.isolated
+        JOIN document_versions v1 ON v1.document_id = j.id
+        JOIN blobs b ON b.sha256 = v1.sha256 AND b.size > 0
+        JOIN document_versions v2 ON v2.sha256 = v1.sha256
+        JOIN documents o ON o.id = v2.document_id AND o.deleted_at IS NULL
+        JOIN spaces os ON os.id = o.space_id AND NOT os.isolated
+        WHERE (SELECT count(*) FROM (SELECT 1 FROM document_versions h WHERE h.sha256 = v1.sha256 LIMIT hub) x) < hub
+    )
+    SELECT id FROM j
+$$;
+
+-- When a user last looked at the tree of a document: what is newer elsewhere
+-- is marked in file lists.
+CREATE TABLE history_seen (
+    user_id     uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+    document_id uuid NOT NULL REFERENCES documents ON DELETE CASCADE,
+    seen_at     timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, document_id)
+);
+CREATE INDEX history_seen_document ON history_seen(document_id);
+
+-- a version: the holders of the document's content see at once that it is
+-- held elsewhere or was changed (the hub finds them)
 CREATE FUNCTION versions_event() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     PERFORM pg_notify('tildoc_events', json_build_object('t', 'change', 'id', NEW.document_id)::text);
     RETURN NULL;
 END $$;
-CREATE TRIGGER versions_event AFTER INSERT ON document_versions FOR EACH ROW WHEN (NEW.version > 1)
+CREATE TRIGGER versions_event AFTER INSERT ON document_versions FOR EACH ROW
     EXECUTE FUNCTION versions_event();
 
 CREATE FUNCTION document_tags_event() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -966,13 +1025,34 @@ END $$;
 CREATE TRIGGER version_publications_event AFTER INSERT OR DELETE ON version_publications
     FOR EACH ROW EXECUTE FUNCTION version_publications_event();
 
+-- A rename made visible to another space by who renamed: the name, nothing else.
+CREATE TABLE event_publications (
+    event_id     uuid NOT NULL REFERENCES entry_events ON DELETE CASCADE,
+    space_id     uuid NOT NULL REFERENCES spaces ON DELETE CASCADE,
+    published_by uuid REFERENCES users ON DELETE SET NULL, -- NULL: the maintainer, on the command line
+    published_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (event_id, space_id)
+);
+CREATE INDEX event_publications_space ON event_publications(space_id);
+
+CREATE FUNCTION event_publications_event() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_notify('tildoc_events', json_build_object('t', 'change', 'id', (SELECT document_id FROM entry_events
+        WHERE id = CASE WHEN TG_OP = 'DELETE' THEN OLD.event_id ELSE NEW.event_id END))::text);
+    RETURN NULL;
+END $$;
+CREATE TRIGGER event_publications_event AFTER INSERT OR DELETE ON event_publications
+    FOR EACH ROW EXECUTE FUNCTION event_publications_event();
+
 -- Someone who sees that a change exists asks its author to publish it to
 -- the space of their own document holding the earlier content (for_document).
+-- The change is a version of document_id, or a rename of it (event_id).
 -- seen_at: the requester has seen the answer.
 CREATE TABLE change_requests (
     id              uuid PRIMARY KEY DEFAULT uuidv7(),
-    document_id     uuid NOT NULL,
-    version         integer NOT NULL,
+    document_id     uuid NOT NULL REFERENCES documents ON DELETE CASCADE,
+    version         integer,
+    event_id        uuid REFERENCES entry_events ON DELETE CASCADE,
     for_document_id uuid NOT NULL REFERENCES documents ON DELETE CASCADE,
     requested_by    uuid NOT NULL REFERENCES users ON DELETE CASCADE,
     status          text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'granted', 'declined', 'withdrawn')),
@@ -981,12 +1061,15 @@ CREATE TABLE change_requests (
     decided_by      uuid REFERENCES users ON DELETE SET NULL, -- NULL once decided: the maintainer, or that user is gone
     seen_at         timestamptz,
     FOREIGN KEY (document_id, version) REFERENCES document_versions (document_id, version) ON DELETE CASCADE,
+    CHECK (num_nonnulls(version, event_id) = 1),
     CHECK (document_id <> for_document_id),
     CHECK ((status = 'open') = (decided_at IS NULL)),
     CHECK (seen_at IS NULL OR decided_at IS NOT NULL)
 );
-CREATE UNIQUE INDEX change_requests_open ON change_requests(document_id, version, for_document_id, requested_by) WHERE status = 'open';
-CREATE INDEX change_requests_version ON change_requests(document_id, version);
+CREATE UNIQUE INDEX change_requests_open ON change_requests(document_id, version, event_id, for_document_id, requested_by)
+    NULLS NOT DISTINCT WHERE status = 'open';
+CREATE INDEX change_requests_document ON change_requests(document_id, version);
+CREATE INDEX change_requests_event ON change_requests(event_id) WHERE event_id IS NOT NULL;
 CREATE INDEX change_requests_requester ON change_requests(requested_by);
 CREATE INDEX change_requests_for ON change_requests(for_document_id);
 
@@ -994,7 +1077,11 @@ CREATE INDEX change_requests_for ON change_requests(for_document_id);
 CREATE FUNCTION change_requests_event() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE author uuid;
 BEGIN
-    SELECT created_by INTO author FROM document_versions WHERE document_id = NEW.document_id AND version = NEW.version;
+    IF NEW.event_id IS NULL THEN
+        SELECT created_by INTO author FROM document_versions WHERE document_id = NEW.document_id AND version = NEW.version;
+    ELSE
+        SELECT actor_id INTO author FROM entry_events WHERE id = NEW.event_id;
+    END IF;
     PERFORM pg_notify('tildoc_events', json_build_object('t', 'requests', 'user', NEW.requested_by)::text);
     IF author IS NOT NULL THEN
         PERFORM pg_notify('tildoc_events', json_build_object('t', 'requests', 'user', author)::text);

@@ -38,10 +38,15 @@
       errorToast(e);
     }
   }
-  const asks = (r) => (r.name
-    ? tx('notifications_x_asks_for_your_change_of', { requester: r.requester, name: r.name, version: r.version, space: r.space, owner: r.space_owner })
-    : tx('notifications_x_asks_for_a_change_you_made', { requester: r.requester, version: r.version, space: r.space, owner: r.space_owner }));
-  const asked = (r) => (r.name ? tx('notifications_you_asked_x_for_a_change_of', { author: r.author, name: r.name }) : tx('notifications_you_asked_x_for_a_change', { author: r.author }));
+  const who = (r) => ({ requester: r.requester, name: r.name, version: r.version, space: r.space, owner: r.space_owner });
+  function asks(r) {
+    if (r.kind === 'name') return r.name ? tx('notifications_x_asks_for_the_new_name_of', who(r)) : tx('notifications_x_asks_for_a_new_name_you', who(r));
+    return r.name ? tx('notifications_x_asks_for_your_change_of', who(r)) : tx('notifications_x_asks_for_a_change_you_made', who(r));
+  }
+  function asked(r) {
+    if (r.kind === 'name') return r.name ? tx('notifications_you_asked_x_for_a_new_name_of', { author: r.author, name: r.name }) : tx('notifications_you_asked_x_for_a_new_name', { author: r.author });
+    return r.name ? tx('notifications_you_asked_x_for_a_change_of', { author: r.author, name: r.name }) : tx('notifications_you_asked_x_for_a_change', { author: r.author });
+  }
   const STATUS = { open: tx('notifications_waiting_for_an_answer'), granted: tx('notifications_shared_with_your_space'), declined: tx('notifications_declined') };
   const label = $derived(inbox.unread ? tx('notifications_open_x_new', { count: inbox.unread }) : tx('notifications_title'));
 </script>

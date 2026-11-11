@@ -47,19 +47,19 @@ type Manifest struct {
 	Grants      []MGrant      `json:"grants,omitempty"`
 	ShareLinks  []MShareLink  `json:"share_links,omitempty"`
 	// server backups: changes published to other spaces, and requests for that
-	Publications   []MPublication   `json:"version_publications,omitempty"`
-	ChangeRequests []MChangeRequest `json:"change_requests,omitempty"`
-	// server backups: what happened to the places of documents
-	EntryEvents []MEntryEvent `json:"entry_events,omitempty"`
-	APIKeys     []MAPIKey     `json:"api_keys,omitempty"`
-	Tags        []MTag        `json:"tags"`
-	Spaces      []MSpace      `json:"spaces"`
-	Collections []MCollection `json:"collections"`
-	Imports     []MImport     `json:"imports,omitempty"`
-	AccessKeys  []MAccessKey  `json:"access_keys,omitempty"`
-	SSHKeys     []MSSHKey     `json:"ssh_keys,omitempty"`
-	Blobs       []MBlob       `json:"blobs"`
-	Derivatives []MDerivative `json:"derivatives"`
+	Publications     []MPublication       `json:"version_publications,omitempty"`
+	ChangeRequests   []MChangeRequest     `json:"change_requests,omitempty"`
+	RenamesPublished []MRenamePublication `json:"event_publications,omitempty"`
+	HistorySeen      []MHistorySeen       `json:"history_seen,omitempty"`
+	APIKeys          []MAPIKey            `json:"api_keys,omitempty"`
+	Tags             []MTag               `json:"tags"`
+	Spaces           []MSpace             `json:"spaces"`
+	Collections      []MCollection        `json:"collections"`
+	Imports          []MImport            `json:"imports,omitempty"`
+	AccessKeys       []MAccessKey         `json:"access_keys,omitempty"`
+	SSHKeys          []MSSHKey            `json:"ssh_keys,omitempty"`
+	Blobs            []MBlob              `json:"blobs"`
+	Derivatives      []MDerivative        `json:"derivatives"`
 }
 
 // MBackup identifies a server backup.
@@ -162,13 +162,12 @@ type MRole struct {
 // MShareLink is a share link (server backups only; tokens stay hashed).
 // MEntryEvent is one event in the history of a document's places.
 type MEntryEvent struct {
-	ID         string    `json:"id"`
-	DocumentID string    `json:"document_id"`
-	Kind       string    `json:"kind"`
-	OldPath    *string   `json:"old_path"`
-	NewPath    *string   `json:"new_path"`
-	At         time.Time `json:"at"`
-	ActorID    *string   `json:"actor_id"`
+	ID      string    `json:"id"`
+	Kind    string    `json:"kind"`
+	OldPath *string   `json:"old_path"`
+	NewPath *string   `json:"new_path"`
+	At      time.Time `json:"at"`
+	ActorID *string   `json:"actor_id"`
 }
 
 // MPublication is a version published to a space.
@@ -180,11 +179,28 @@ type MPublication struct {
 	PublishedAt time.Time `json:"published_at"`
 }
 
-// MChangeRequest is a request to publish a version to the space of a document.
+// MHistorySeen is when a user last looked at the tree of a document.
+type MHistorySeen struct {
+	UserID     string    `json:"user_id"`
+	DocumentID string    `json:"document_id"`
+	SeenAt     time.Time `json:"seen_at"`
+}
+
+// MRenamePublication is the new name of a rename published to a space.
+type MRenamePublication struct {
+	EventID     string    `json:"event_id"`
+	SpaceID     string    `json:"space_id"`
+	PublishedBy *string   `json:"published_by"`
+	PublishedAt time.Time `json:"published_at"`
+}
+
+// MChangeRequest is a request to publish a version, or a rename (EventID),
+// to the space of a document.
 type MChangeRequest struct {
 	ID            string     `json:"id"`
 	DocumentID    string     `json:"document_id"`
-	Version       int        `json:"version"`
+	Version       *int       `json:"version"`
+	EventID       *string    `json:"event_id"`
 	ForDocumentID string     `json:"for_document_id"`
 	RequestedBy   string     `json:"requested_by"`
 	Status        string     `json:"status"`
@@ -285,6 +301,8 @@ type MDocument struct {
 	Links          []MLink     `json:"links"`
 	Tags           []string    `json:"tags"`
 	External       []MExternal `json:"external,omitempty"`
+	// Events: what happened to its places (entry_events), oldest first
+	Events []MEntryEvent `json:"events,omitempty"`
 }
 
 // MExternal is an application's own id for a document.
@@ -567,7 +585,27 @@ func (b *manifestBuilder) documents(where string, arg any, withTrash bool) ([]MD
 		d.External = append(d.External, e)
 	}
 	xrows.Close()
-	return docs, xrows.Err()
+	if err := xrows.Err(); err != nil {
+		return nil, err
+	}
+	erows, err := b.tx.Query(b.ctx, `SELECT document_id::text, id::text, kind, old_path, new_path, at, actor_id::text
+		FROM entry_events WHERE document_id = ANY($1::uuid[]) ORDER BY at, id`, ids)
+	if err != nil {
+		return nil, err
+	}
+	for erows.Next() {
+		var docID string
+		var e MEntryEvent
+		if err := erows.Scan(&docID, &e.ID, &e.Kind, &e.OldPath, &e.NewPath, &e.At, &e.ActorID); err != nil {
+			erows.Close()
+			return nil, err
+		}
+		b.person(e.ActorID)
+		d := &docs[idx[docID]]
+		d.Events = append(d.Events, e)
+	}
+	erows.Close()
+	return docs, erows.Err()
 }
 
 // space loads a space with folders and documents.

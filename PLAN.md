@@ -1971,8 +1971,7 @@ flowchart LR
   earlier content (trigger `versions_event`, resolved in the event hub;
   holders further down the graph see it on the next load)
 - [x] 52.7b Tests (`changes_test.go`, `history.test.js`), green 2026-11-11
-- [ ] 52.7c Open: comparing a change with the own Version before taking it
-  over; a count for widely held content instead of no join; a UI smoke step
+- [x] 52.7c Compare, the count for widely held content and a UI smoke step: see 52.F
 
 **52.C Publishing and requests**
 - [x] 52.8 `version_publications`: the author of a Version publishes it to
@@ -1998,9 +1997,7 @@ flowchart LR
 - [x] 52.12 Tests (`changes_test.go`: visibility with and without rights,
   three paths, take over, publish, request, decline, approve, isolation;
   `history.test.js`), green 2026-11-11
-- [ ] 52.12a Still missing: the
-  continuation table per adapter, the model-based identity test, concurrent
-  writes, the graph query on the 300,000 document data set, UI smoke steps
+- [x] 52.12a The tests still missing here: see 52.F
 
 **52.D Names in the change path, policies**
 - [x] 52.13 `entry_events`: placed, renamed, moved, trashed, restored,
@@ -2015,9 +2012,71 @@ flowchart LR
 - [x] 52.14 Write policy split: `spaces.plugin_write_policy` (same values).
   `pluginCaps` and the version trigger read it for plugins; people keep
   `write_policy`. Taking a change over is a write by a person
-- [ ] 52.13b Open: publishing a rename to holders without rights (today only
-  content is published); Space bundles carry no `entry_events` (server
-  backups do); folder renames are not events of the files inside
+- [x] 52.13b Publishing a rename, events in Space bundles, folder renames: see 52.F
+
+**52.G One tree for every holder, marker in the list**
+
+Goal: every Document joined by content shows the same tree: all Versions of
+all joined Documents, also those before they met. What differs per viewer is
+only which line is theirs and what they may read. A file whose tree got
+something new is marked in the file list.
+
+- [x] 52.30 SQL function `joined_documents(doc, hub)`: the Documents joined
+  by content, in both directions. `changeNodes`, `holderSpaces` and the event
+  hub all use it (three recursive queries before). A Version with content
+  that is in the tree already is that node; a Document that started on its
+  own is a path without origin (`from.version` 0), and where it reaches known
+  content it runs into that node (`joins`). Limits stay (`changeHubLimit`,
+  `changeRowLimit`)
+- [x] 52.31 Layout (`history.js`): paths without origin start at the top;
+  `joins` are drawn as edges into the node (`merge`, upwards `link`)
+- [x] 52.32 Any node of another Document can be asked for, published and
+  taken over; a Version is published to any Space with a joined Document
+- [x] 52.33 Marker in file lists: `history_seen(user_id, document_id,
+  seen_at)` (in server backups); `POST /documents/changed-elsewhere` answers
+  for up to 500 listed Documents (`historyNews.svelte.js`, asked by
+  `FileTable` on every load, so live events refresh it); the dot fades a few
+  times and stays until the History tab was opened (`POST
+  /documents/{id}/changes/seen`); no animation with `prefers-reduced-motion`
+- [x] 52.34 Tests written: core (tree, earlier Versions asked for and
+  published, marker), layout, UI smoke step
+- [ ] 52.35 Suites run and green; still to do: measure `joined_documents` and the marker query
+  on `perf_graph`
+- Decided by the owner: Versions of other Documents from before they met show
+  as existing (author, time); any node can be asked for and published; the
+  marker counts only what is new in other Documents
+- Later (owner's idea): delete a path of the tree so that it disappears for
+  everyone
+
+**52.F The open points of 52.B to 52.D**
+- [x] 52.21 A rename can be published and asked for like a Version
+  (`event_publications`; `change_requests` name a Version or a rename). Who
+  renamed shares the new name with the Spaces of holders; only the name
+- [x] 52.22 A folder renamed or moved is a `moved` event of every file below
+  it (trigger `folders_history`, one statement)
+- [x] 52.23 The history of places travels inside each Document in Space
+  bundles and server backups (`events`); an import validates it like the rest
+- [x] 52.24 Text is compared before it is taken over (the editor's diff
+  view); other content is taken over as it is
+- [x] 52.25 Content held by 50 Versions or more joins nothing; the History
+  tab says so with the count
+- [x] 52.26 Live updates reach every holder, also further down the graph
+- [x] 52.27 Tests: the continuation rule row by row, a model-based identity
+  test over 250 random acts, concurrent writes (versions without a gap, one
+  conditional write, one creator), rename publishing, folder moves, widely
+  held content, events in bundles; a UI smoke step for ask, share, compare,
+  take over
+- [x] 52.28 Graph query measured on 300,000 Documents with 450,000 Versions
+  (`.data/perf`, database `perf_graph`): 3 ms without shared content, 21 ms
+  with one holder and five changes, 166 ms for 49 holders with 240 changes
+- [x] 52.29 A Document shows where it meets others (`held` in the change
+  graph): a file downloaded and uploaded elsewhere showed nothing of the file
+  it came from, because only changes were listed. Each Version now says
+  "continues X" (the other held the content first) or "same content as X";
+  without rights only that it exists, by whom and since when. A first Version
+  notifies the holders too (`versions_event` without the Version > 1 limit)
+- Still open: the continuation rule is tested in core and by the e2e suites,
+  not adapter by adapter; publishing a move is not offered (only renames)
 
 **52.E Clean-up of what the earlier model left behind**
 - [x] 52.17 `forked_from`/`forked_version` are `copied_from`/`copied_version`

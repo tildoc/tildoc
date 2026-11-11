@@ -272,14 +272,13 @@ func (h *EventHub) flush(ctx context.Context, batch []rawEvent) {
 		}
 	}
 	if len(changed) > 0 {
-		// documents holding content of a document that got a new version: their
-		// viewers see the change at once (DocumentChanges says what they may see)
+		// the documents joined to one that got a version: their viewers see
+		// it at once (DocumentChanges says what they may see)
 		rows, err := h.svc.DB.Query(ctx, `
-			SELECT DISTINCT d.space_id::text, d.id::text FROM document_versions o
-			JOIN blobs b ON b.sha256 = o.sha256 AND b.size > 0
-			JOIN document_versions v ON v.sha256 = o.sha256 AND v.document_id <> o.document_id
-			JOIN documents d ON d.id = v.document_id AND d.deleted_at IS NULL
-			WHERE o.document_id = ANY($1::uuid[]) LIMIT 500`, changed)
+			SELECT DISTINCT d.space_id::text, d.id::text FROM unnest($1::uuid[]) c(id)
+			CROSS JOIN LATERAL joined_documents(c.id, $2) j
+			JOIN documents d ON d.id = j AND d.deleted_at IS NULL AND d.id <> c.id
+			LIMIT 2000`, changed, changeHubLimit)
 		if err == nil {
 			for rows.Next() {
 				var sid, did string

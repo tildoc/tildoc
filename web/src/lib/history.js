@@ -10,23 +10,26 @@ import { labelAnywhere } from './pluginLabels.js';
 //   the same node opens another lane;
 // - a version that continues from a variant (or from an older version, or
 //   restores one) joins back into lane 0 from that node;
-// - changes other documents made of this content branch off the version they
-//   continue from, one lane per document; what yet another document made of
-//   such a change branches off that change. Any number of paths can leave
-//   one node.
+// - the versions of other documents joined by content branch off the node
+//   they continue from, one lane per document; what yet another document made
+//   of such a node branches off it. Any number of paths can leave one node.
+//   A document that started on its own begins at the top, without a parent;
+//   where its path reaches content that is in the tree already, it runs into
+//   that node (joins).
 // Pure function: no DOM, unit-testable (node --test).
 
 export const variantLabel = (kind) => labelAnywhere(`variant.${kind}`, kind);
 
 // - what happened to the places of this document (renamed, moved, ...) sits
 //   on lane 0 after the version that was current then.
-// layoutHistory(versions, changes, events) -> { rows, edges, lanes }
+// layoutHistory(versions, changes, events, paths) -> { rows, edges, lanes }
 //   versions: API document.versions (any order)
 //   changes:  API /documents/{id}/changes (optional)
 //   events:   API /documents/{id}/events (optional)
+//   paths:    API /documents/{id}/changes .joins (optional)
 //   rows:  [{ id, kind: 'version'|'variant'|'change'|'event', lane, row, version, variant?, ... }]
-//   edges: [{ kind: 'main'|'branch'|'merge'|'restore', from: {lane,row}, to: {lane,row}, via?: lane }]
-export function layoutHistory(versions, changes = [], events = []) {
+//   edges: [{ kind: 'main'|'branch'|'merge'|'restore'|'link', from: {lane,row}, to: {lane,row}, via?: lane }]
+export function layoutHistory(versions, changes = [], events = [], paths = []) {
   const vs = [...(versions ?? [])].sort((a, b) => a.version - b.version);
   const rows = [];
   // changes by the node they continue from: ':3:0' = version 3 of this
@@ -38,10 +41,12 @@ export function layoutHistory(versions, changes = [], events = []) {
     const k = node(c.from?.key, c.from?.version, c.from?.seq);
     byOrigin.set(k, [...(byOrigin.get(k) ?? []), c]);
   }
+  const nodeRow = new Map(); // node -> row
   const addChanges = (parent, origin) => {
     for (const c of byOrigin.get(origin) ?? []) {
       const r = { id: `c-${c.key}-${c.version}${c.seq ? `-n${c.seq}` : ''}`, kind: 'change', change: c, data: c, row: rows.length, parent };
       rows.push(r);
+      nodeRow.set(node(c.key, c.version, c.seq), r);
       addChanges(r, node(c.key, c.version, c.seq));
     }
   };
@@ -52,11 +57,14 @@ export function layoutHistory(versions, changes = [], events = []) {
   const bySha = new Map(); // `${version}:${sha}` -> row of that node
   const versionRow = new Map(); // version -> row
 
-  // 1. rows: each version, then its variants depth-first along their inputs
+  // 1. rows: what other documents had before they met this one, then each
+  // version with its variants depth-first along their inputs
+  addChanges(null, node('', 0, 0));
   for (const v of vs) {
     const vr = { id: `v${v.version}`, kind: 'version', version: v.version, data: v, row: rows.length, parent: null };
     rows.push(vr);
     versionRow.set(v.version, vr);
+    nodeRow.set(node('', v.version, 0), vr);
     bySha.set(`${v.version}:${v.sha256}`, vr);
     const variants = v.variants ?? [];
     const walk = (parent, inputSha) => {
@@ -74,6 +82,13 @@ export function layoutHistory(versions, changes = [], events = []) {
   }
 
   // 2. what each version continues from (a node of an earlier version)
+  // other paths running into a node that is there already
+  const links = [];
+  for (const j of paths ?? []) {
+    const from = nodeRow.get(node(j.from?.key, j.from?.version, j.from?.seq));
+    const to = nodeRow.get(node(j.to?.key, j.to?.version, j.to?.seq));
+    if (from && to && from !== to) links.push({ from, to });
+  }
   const joins = []; // {from: rowObj, to: rowObj, kind: 'merge'|'restore'}
   for (const v of vs) {
     const to = versionRow.get(v.version);
@@ -94,8 +109,14 @@ export function layoutHistory(versions, changes = [], events = []) {
   for (const r of rows) {
     if (r.kind === 'change') {
       // the next change of the same document continues on its lane
+      let end = r.row; // its lane stays taken down to the node its path runs into
+      for (const l of links) if (l.from === r) end = Math.max(end, l.to.row - 1);
+      if (!r.parent) {
+        intervals.push({ owner: r, start: r.row, end, after: () => 0, follow: null });
+        continue;
+      }
       const same = r.parent.kind === 'change' && r.parent.change.key === r.change.key;
-      intervals.push({ owner: r, start: r.parent.row + 1, end: r.row, after: () => r.parent.lane, follow: same ? r.parent : null });
+      intervals.push({ owner: r, start: r.parent.row + 1, end, after: () => r.parent.lane, follow: same ? r.parent : null });
       continue;
     }
     if (r.kind !== 'variant') continue;
@@ -126,7 +147,8 @@ export function layoutHistory(versions, changes = [], events = []) {
   for (let i = 1; i < vs.length; i++) {
     edges.push({ kind: 'main', from: pt(versionRow.get(vs[i - 1].version)), to: pt(versionRow.get(vs[i].version)) });
   }
-  for (const r of rows) if (r.kind === 'variant' || r.kind === 'change') edges.push({ kind: 'branch', from: pt(r.parent), to: pt(r) });
+  for (const r of rows) if ((r.kind === 'variant' || r.kind === 'change') && r.parent) edges.push({ kind: 'branch', from: pt(r.parent), to: pt(r) });
+  for (const l of links) edges.push({ kind: l.to.row > l.from.row ? 'merge' : 'link', from: pt(l.from), to: pt(l.to) });
   for (const j of joins) {
     if (j.from.kind === 'variant') edges.push({ kind: 'merge', from: pt(j.from), to: pt(j.to) });
     else edges.push({ kind: 'restore', from: pt(j.from), to: pt(j.to), via: j.lane }); // lane assigned in step 3
@@ -166,6 +188,8 @@ export function edgePath(e, x, y) {
       const y1 = y(b.row - 1);
       return `M ${x(a.lane)} ${y(a.row)} L ${x(a.lane)} ${y1} ${curve(x(a.lane), y1, x(b.lane), y(b.row))}`;
     }
+    case 'link': // into a node further up
+      return `M ${x(a.lane)} ${y(a.row)} ${curve(x(a.lane), y(a.row), x(b.lane), y(b.row))}`;
     case 'restore': {
       // out of lane 0 into a side lane, down, back into lane 0
       const v = e.via, y1 = y(a.row + 1), y2 = y(b.row - 1);

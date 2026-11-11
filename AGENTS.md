@@ -109,19 +109,25 @@ When the user requests a programming task, **do not start coding immediately.**
   `copied_from` + `copied_version`. Client save patterns are matched by path
   (`reviveTx`, `retireLinkTx`, `renameByCopyTx`), never by content.
 - **Change graph** (`internal/core/changes.go`): Documents holding the same
-  Blob in any Version are joined; what others made of it is derived from
-  `document_versions`, never stored. Without rights on the other Document a
+  Blob in any Version are joined (SQL `joined_documents`, the only place
+  that walks the join) and show the same tree: all Versions of all of them,
+  derived from `document_versions`, never stored. Where two Documents meet
+  is `Holding` ("continues" when the other held the content first) and
+  `joins`. File lists mark what is new elsewhere (`ChangedElsewhere`,
+  `history_seen`). Without rights on the other Document a
   change shows only that it exists, its author and time: never a name, path,
   Space, size, hash or document id. Nothing is applied to another holder's
   Document; taking a change over (`AdoptChange`) stores where it came from.
   Changes are addressed by `changeRef`, never by the other Document's id.
   Only the author of a Version publishes it (`internal/core/publish.go`), to
-  Spaces holding earlier content; what a publication gives is computed in
+  Spaces with a joined Document; what a publication gives is computed in
   `changeCaps`. The notification centre is derived from `change_requests`.
   An isolated Space takes no part in the graph.
-- **History of places:** `entry_events` is written only by the trigger
-  `entries_history`; never insert into it from Go (a restore sets
-  `tildoc.restoring`). A transaction that changes Links calls `actAs` first.
+- **History of places:** `entry_events` is written by the triggers
+  `entries_history` and `folders_history`; Go inserts into it only what a
+  bundle or backup brings along (a restore sets `tildoc.restoring`). A
+  transaction that changes Links or Folders calls `actAs` first. Versions and
+  renames are published and asked for the same way (`publish.go`).
 - **Write policies:** people and plugins are limited separately
   (`write_policy`, `plugin_write_policy`); the rule stays in
   `write_policy_allows`.

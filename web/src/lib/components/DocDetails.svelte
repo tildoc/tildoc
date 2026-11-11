@@ -10,12 +10,15 @@
   import CollectionPicker from './CollectionPicker.svelte';
   import HistoryGraph from './HistoryGraph.svelte';
   import PublishDialog from './PublishDialog.svelte';
+  import CompareDialog from './CompareDialog.svelte';
   import PdfInfo from './PdfInfo.svelte';
   import { pdfInfo } from '../viewer/pdfinfo.svelte.js';
   import { get, post, del, patch, api } from '../api.js';
   import { toast, errorToast, session, refreshCollections } from '../state.svelte.js';
   import { size, date, shortType, statusLabel } from '../format.js';
   import { goto } from '$app/navigation';
+  import { watchLive } from '../events.svelte.js';
+  import { seenHistory } from '../historyNews.svelte.js';
 
   // viewVersion (0 = current) + viewVariant ('' = default) select what is shown
   let { doc, file, viewVersion = $bindable(0), viewVariant = $bindable(''), onchanged, compact = false } = $props();
@@ -52,6 +55,9 @@
   // what other documents made of this content; the parent reloads doc on
   // live events, which asks again
   let changes = $state([]);
+  let joins = $state([]); // paths of other files that run into a node of the tree
+  let held = $state([]); // other files with the content of one of this file's versions, unchanged
+  let widelyHeld = $state(0); // > 0: so many places hold this content that it joins nothing
   let events = $state([]); // what happened to this document's own places
   $effect(() => {
     const id = doc?.id;
@@ -59,10 +65,14 @@
     doc?.links;
     if (!id) return;
     get(`/documents/${id}/changes`)
-      .then((l) => {
-        if (doc?.id === id) changes = l;
+      .then((g) => {
+        if (doc?.id === id) ({ changes, held, joins, widely_held: widelyHeld } = g);
       })
-      .catch(() => (changes = []));
+      .catch(() => {
+        changes = [];
+        held = [];
+        joins = [];
+      });
     get(`/documents/${id}/events`)
       .then((l) => {
         if (doc?.id === id) events = l;
@@ -73,7 +83,10 @@
     doc?.id;
     untrack(() => {
       changes = [];
+      held = [];
+      joins = [];
       events = [];
+      widelyHeld = 0;
     });
   });
   // a rename elsewhere is applied by hand: this file gets the same name
@@ -89,8 +102,20 @@
     }
   }
 
+  // looking at the history: what is there now is seen (the marker in file lists goes)
+  $effect(() => {
+    changes.length;
+    if (tab === 'history' && doc?.id) untrack(() => seenHistory(doc.id));
+  });
   let publishing = $state(0); // the version whose publication is being chosen
-  const reloadChanges = () => get(`/documents/${doc.id}/changes`).then((l) => (changes = l)).catch(() => {});
+  let publishingName = $state(null); // the rename whose publication is being chosen
+  let comparing = $state(null); // the text change being compared before it is taken over
+  const reloadChanges = () => get(`/documents/${doc.id}/changes`).then((g) => ({ changes, held, joins } = g)).catch(() => {});
+  // a change published, taken back or made elsewhere arrives by itself: the
+  // document itself is unchanged then, so its reload would not ask again
+  watchLive((ev) => ev.type === 'space' && !!doc && ev.documents?.includes(doc.id), reloadChanges);
+  // text is compared first; other content is taken over as it is
+  const comparable = (c) => doc.mime?.startsWith('text/') && doc.size <= 2 << 20 && c.size <= 2 << 20;
   async function request(c) {
     try {
       await post(`/documents/${doc.id}/changes/${c.ref}/request`);
@@ -100,7 +125,12 @@
       errorToast(e);
     }
   }
-  async function adopt(c) {
+  async function adopt(c, compared = false) {
+    if (!compared && comparable(c)) {
+      comparing = c;
+      return;
+    }
+    comparing = null;
     try {
       await post(`/documents/${doc.id}/changes/${c.ref}/adopt`);
       toast(tx('docdetails_took_the_change_over_as_the_current'), 'success');
@@ -238,12 +268,21 @@
           <button class="link" onclick={() => (tab = 'history')}>{tx('docdetails_show_history')}</button>
         </p>
       {/if}
+      {#if held.length}
+        <p class="muted small summary">
+          {tx('docdetails_same_content_elsewhere', { count: held.length })}
+          <button class="link" onclick={() => (tab = 'history')}>{tx('docdetails_show_history')}</button>
+        </p>
+      {/if}
       {#if doc.copy}<p class="muted small">{tx('docdetails_this_document_is_a_copy')}</p>{/if}
     {:else if tab === 'pdf'}
       {#if pdfInfo.current}<PdfInfo info={pdfInfo.current} />{:else}<p class="muted">{tx('common_opening_document')}</p>{/if}
     {:else if tab === 'history'}
-      <HistoryGraph {doc} {changes} {events} onusename={useName} {canWrite} bind:viewVersion bind:viewVariant onrestore={restore} onpurge={purgeVersion} onadopt={adopt} onrequest={request} onpublish={(v) => (publishing = v)} />
+      <HistoryGraph {doc} {changes} {held} {joins} {events} onusename={useName} {canWrite} bind:viewVersion bind:viewVariant onrestore={restore} onpurge={purgeVersion} onadopt={adopt} onrequest={request} onpublish={(v) => (publishing = v)} onpublishname={(e) => (publishingName = e)} />
+      {#if widelyHeld}<p class="muted small">{tx('docdetails_this_content_is_held_in_x', { count: widelyHeld })}</p>{/if}
       {#if publishing}<PublishDialog {doc} version={publishing} onclose={() => (publishing = 0)} />{/if}
+      {#if publishingName}<PublishDialog {doc} event={publishingName} onclose={() => (publishingName = null)} />{/if}
+      {#if comparing}<CompareDialog {doc} name={file?.name ?? doc.name} change={comparing} onclose={() => (comparing = null)} onadopt={() => adopt(comparing, true)} />{/if}
     {:else if tab === 'links'}
       <ul class="list">
         {#each doc.links as l (l.id)}

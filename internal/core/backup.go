@@ -281,16 +281,6 @@ func (s *Service) serverManifest(ctx context.Context, b *Backup, exclude map[str
 		}); err != nil {
 			return err
 		}
-		if err := collectRows(ctx, tx, `SELECT id::text, document_id::text, kind, old_path, new_path, at, actor_id::text FROM entry_events ORDER BY id`, func(r pgx.Rows) error {
-			var x MEntryEvent
-			if err := r.Scan(&x.ID, &x.DocumentID, &x.Kind, &x.OldPath, &x.NewPath, &x.At, &x.ActorID); err != nil {
-				return err
-			}
-			m.EntryEvents = append(m.EntryEvents, x)
-			return nil
-		}); err != nil {
-			return err
-		}
 		if err := collectRows(ctx, tx, `SELECT document_id::text, version, space_id::text, published_by::text, published_at
 			FROM version_publications ORDER BY published_at, document_id, version, space_id`, func(r pgx.Rows) error {
 			var x MPublication
@@ -302,10 +292,32 @@ func (s *Service) serverManifest(ctx context.Context, b *Backup, exclude map[str
 		}); err != nil {
 			return err
 		}
-		if err := collectRows(ctx, tx, `SELECT id::text, document_id::text, version, for_document_id::text, requested_by::text, status, created_at,
+		if err := collectRows(ctx, tx, `SELECT event_id::text, space_id::text, published_by::text, published_at
+			FROM event_publications ORDER BY published_at, event_id, space_id`, func(r pgx.Rows) error {
+			var x MRenamePublication
+			if err := r.Scan(&x.EventID, &x.SpaceID, &x.PublishedBy, &x.PublishedAt); err != nil {
+				return err
+			}
+			m.RenamesPublished = append(m.RenamesPublished, x)
+			return nil
+		}); err != nil {
+			return err
+		}
+		if err := collectRows(ctx, tx, `SELECT user_id::text, document_id::text, seen_at
+			FROM history_seen ORDER BY user_id, document_id`, func(r pgx.Rows) error {
+			var x MHistorySeen
+			if err := r.Scan(&x.UserID, &x.DocumentID, &x.SeenAt); err != nil {
+				return err
+			}
+			m.HistorySeen = append(m.HistorySeen, x)
+			return nil
+		}); err != nil {
+			return err
+		}
+		if err := collectRows(ctx, tx, `SELECT id::text, document_id::text, version, event_id::text, for_document_id::text, requested_by::text, status, created_at,
 			decided_at, decided_by::text, seen_at FROM change_requests ORDER BY id`, func(r pgx.Rows) error {
 			var x MChangeRequest
-			if err := r.Scan(&x.ID, &x.DocumentID, &x.Version, &x.ForDocumentID, &x.RequestedBy, &x.Status, &x.CreatedAt,
+			if err := r.Scan(&x.ID, &x.DocumentID, &x.Version, &x.EventID, &x.ForDocumentID, &x.RequestedBy, &x.Status, &x.CreatedAt,
 				&x.DecidedAt, &x.DecidedBy, &x.SeenAt); err != nil {
 				return err
 			}
@@ -927,6 +939,12 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 					return err
 				}
 			}
+			for _, e := range d.Events {
+				if err := ex(`INSERT INTO entry_events(id, document_id, kind, old_path, new_path, at, actor_id) VALUES($1,$2,$3,$4,$5,$6,$7)`,
+					e.ID, d.ID, e.Kind, e.OldPath, e.NewPath, e.At, e.ActorID); err != nil {
+					return err
+				}
+			}
 			for _, e := range d.External {
 				if err := ex(`INSERT INTO external_refs(space_id, source, ref, document_id, created_at) VALUES($1,$2,$3,$4,$5)`,
 					sp.ID, e.Source, e.Ref, d.ID, e.CreatedAt); err != nil {
@@ -988,21 +1006,26 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 			return err
 		}
 	}
-	for _, x := range m.EntryEvents {
-		if err := ex(`INSERT INTO entry_events(id, document_id, kind, old_path, new_path, at, actor_id) VALUES($1,$2,$3,$4,$5,$6,$7)`,
-			x.ID, x.DocumentID, x.Kind, x.OldPath, x.NewPath, x.At, x.ActorID); err != nil {
-			return err
-		}
-	}
 	for _, x := range m.Publications {
 		if err := ex(`INSERT INTO version_publications(document_id, version, space_id, published_by, published_at) VALUES($1,$2,$3,$4,$5)`,
 			x.DocumentID, x.Version, x.SpaceID, x.PublishedBy, x.PublishedAt); err != nil {
 			return err
 		}
 	}
+	for _, x := range m.RenamesPublished {
+		if err := ex(`INSERT INTO event_publications(event_id, space_id, published_by, published_at) VALUES($1,$2,$3,$4)`,
+			x.EventID, x.SpaceID, x.PublishedBy, x.PublishedAt); err != nil {
+			return err
+		}
+	}
+	for _, x := range m.HistorySeen {
+		if err := ex(`INSERT INTO history_seen(user_id, document_id, seen_at) VALUES($1,$2,$3)`, x.UserID, x.DocumentID, x.SeenAt); err != nil {
+			return err
+		}
+	}
 	for _, x := range m.ChangeRequests {
-		if err := ex(`INSERT INTO change_requests(id, document_id, version, for_document_id, requested_by, status, created_at, decided_at, decided_by, seen_at)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, x.ID, x.DocumentID, x.Version, x.ForDocumentID, x.RequestedBy, x.Status, x.CreatedAt,
+		if err := ex(`INSERT INTO change_requests(id, document_id, version, event_id, for_document_id, requested_by, status, created_at, decided_at, decided_by, seen_at)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, x.ID, x.DocumentID, x.Version, x.EventID, x.ForDocumentID, x.RequestedBy, x.Status, x.CreatedAt,
 			x.DecidedAt, x.DecidedBy, x.SeenAt); err != nil {
 			return err
 		}

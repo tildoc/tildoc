@@ -6,10 +6,12 @@
   import { get, put } from '../api.js';
   import { errorToast, toast } from '../state.svelte.js';
 
-  let { doc, version, onclose, onsaved } = $props();
+  // version: a version of doc; event: a rename of it
+  let { doc, version = 0, event = null, onclose, onsaved } = $props();
+  const url = $derived(event ? `/documents/${doc.id}/events/${event.id}/publication` : `/documents/${doc.id}/versions/${version}/publication`);
   let holders = $state(null);
   $effect(() => {
-    get(`/documents/${doc.id}/versions/${version}/publication`).then((l) => (holders = l)).catch((e) => {
+    get(url).then((l) => (holders = l)).catch((e) => {
       errorToast(e);
       onclose();
     });
@@ -17,7 +19,7 @@
   async function save(e) {
     e.preventDefault();
     try {
-      await put(`/documents/${doc.id}/versions/${version}/publication`, { space_ids: holders.filter((h) => h.published).map((h) => h.id) });
+      await put(url, { space_ids: holders.filter((h) => h.published).map((h) => h.id) });
       toast(tx('publishdialog_saved_who_sees_this_change'), 'success');
       onsaved?.();
       onclose();
@@ -27,9 +29,9 @@
   }
 </script>
 
-<Modal title={tx('publishdialog_share_version_x', { version })} {onclose}>
+<Modal title={event ? tx('publishdialog_share_the_new_name') : tx('publishdialog_share_version_x', { version })} {onclose}>
   <form onsubmit={save}>
-    <p class="muted">{tx('publishdialog_this_change_is_visible_in_its')}</p>
+    <p class="muted">{event ? tx('publishdialog_people_who_hold_the_same_content') : tx('publishdialog_this_change_is_visible_in_its')}</p>
     {#if holders === null}
       <p class="muted" aria-busy="true">{tx('common_opening_document')}</p>
     {:else if holders.length === 0}
@@ -42,7 +44,7 @@
           <span><strong>{label}</strong>{#if h.requests}<small>{tx('publishdialog_requests', { count: h.requests })}</small>{/if}</span>
         </label>
       {/each}
-      <p class="muted small">{tx('publishdialog_sharing_shows_the_whole_file_as')}</p>
+      {#if !event}<p class="muted small">{tx('publishdialog_sharing_shows_the_whole_file_as')}</p>{/if}
     {/if}
     <div class="row end">
       <button type="button" onclick={onclose}>{tx('common_cancel')}</button>
