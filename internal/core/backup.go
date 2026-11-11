@@ -839,7 +839,11 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 			return err
 		}
 	}
-	var forks [][2]string
+	type fork struct {
+		doc, from string
+		version   *int
+	}
+	var forks []fork
 	for _, sp := range m.Spaces {
 		for _, f := range sp.Folders {
 			if err := ex(`INSERT INTO entries(id, space_id, kind, parent_id, name, created_at, created_by) VALUES($1,$2,'folder',$3,$4,$5,$6)`,
@@ -853,7 +857,7 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 				return err
 			}
 			if d.ForkedFrom != nil {
-				forks = append(forks, [2]string{d.ID, *d.ForkedFrom})
+				forks = append(forks, fork{d.ID, *d.ForkedFrom, d.ForkedVersion})
 			}
 			for _, v := range d.Versions {
 				h := shaOf(v.SHA256)
@@ -886,7 +890,9 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 		}
 	}
 	for _, f := range forks {
-		if err := ex(`UPDATE documents SET forked_from=$2 WHERE id=$1 AND EXISTS (SELECT 1 FROM documents WHERE id=$2)`, f[0], f[1]); err != nil {
+		if err := ex(`UPDATE documents SET forked_from=$2, forked_version=(
+				SELECT version FROM document_versions WHERE document_id=$2 AND version=$3)
+			WHERE id=$1 AND EXISTS (SELECT 1 FROM documents WHERE id=$2)`, f.doc, f.from, f.version); err != nil {
 			return err
 		}
 	}

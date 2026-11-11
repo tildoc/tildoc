@@ -168,7 +168,7 @@
           <button class="link" onclick={() => (tab = 'history')}>{tx('docdetails_show_history')}</button>
         </p>
       {/if}
-      {#if doc.forked_from}<p class="muted small">{tx('docdetails_this_document_was_split_off_from')}</p>{/if}
+      {#if doc.forked_from}<p class="muted small">{tx('docdetails_this_document_is_a_copy')}</p>{/if}
     {:else if tab === 'pdf'}
       {#if pdfInfo.current}<PdfInfo info={pdfInfo.current} />{:else}<p class="muted">{tx('common_opening_document')}</p>{/if}
     {:else if tab === 'history'}

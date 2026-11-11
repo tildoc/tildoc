@@ -1,4 +1,4 @@
-# tildoc bundle format, version 7
+# tildoc bundle format, version 8
 
 A bundle moves a space or a whole server between tildoc
 instances. It is a POSIX tar stream (PAX headers); exports use the file
@@ -17,7 +17,7 @@ name, and treat the whole bundle as untrusted input.
 
 | Field | Content |
 |-------|---------|
-| `format`, `version` | `"tildoc-bundle"`, `7` |
+| `format`, `version` | `"tildoc-bundle"`, `8` |
 | `kind` | `space` (one space), `server` (backup) |
 | `created_at`, `instance` | time and UUID of the exporting instance |
 | `backup` | server backups: `{id, mode: full\|differential, base_id}` |
@@ -32,8 +32,10 @@ name, and treat the whole bundle as untrusted input.
 
 A folder is `{id, parent_id, name, created_at, created_by}`; exactly one root
 per space (`parent_id` null, empty name). A document is `{id, created_at,
-updated_at, created_by, forked_from, deleted_at, current_version, versions,
-links, tags}`; versions are `{version, sha256, created_at, created_by, source,
+updated_at, created_by, forked_from, forked_version, deleted_at,
+current_version, versions, links, tags}`; a copy names the document and the
+version it was taken from (`forked_version` is empty once that version was
+purged); versions are `{version, sha256, created_at, created_by, source,
 meta, restored_from}`, with rising numbers, which may have gaps where a version was purged, referencing blobs;
 `source` is one of `web`, `api`, `webdav`, `sftp`, `s3`, `rename`, `copy`,
 `restore`, `editor`, `office`; `restored_from` (an earlier version number) can only be set when `source` is
@@ -80,6 +82,7 @@ that wraps the whole stream; the tar format inside stays the same.
 
 | Version | Change |
 |---------|--------|
+| 8 | `forked_version` on documents: a copy is one version and names the version it was taken from |
 | 3 | roles and grants instead of per-space grants; identities, share links, API keys; team members have `is_manager` |
 | 2 | `restored_from` on versions (restores are a column now, no longer `meta.restored_from`) |
 | 1 | initial format |

@@ -116,11 +116,10 @@ type fileInfo struct {
 }
 
 type upload struct {
-	File         fileInfo
-	NewLink      bool `json:"new_link"`
-	Deduplicated bool
-	NewVersion   bool `json:"new_version"`
-	Forked       bool
+	File        fileInfo
+	NewLink     bool `json:"new_link"`
+	NewVersion  bool `json:"new_version"`
+	NewDocument bool `json:"new_document"`
 }
 
 func TestAPIFlow(t *testing.T) {
@@ -161,12 +160,12 @@ func TestAPIFlow(t *testing.T) {
 	var u1, u2, u3 upload
 	alice.ok("PUT", "/api/v1/folders/"+root+"/files?path="+url.QueryEscape("Scans/2024/a.txt")+"&import="+imp.ID, "alpha bravo charlie", &u1)
 	alice.ok("PUT", "/api/v1/folders/"+root+"/files?path="+url.QueryEscape("Scans/b.txt")+"&import="+imp.ID, "alpha bravo charlie", &u2)
-	if !u1.NewLink || !u2.Deduplicated || u2.File.DocumentID != u1.File.DocumentID || u1.File.ImportID != imp.ID {
+	if !u1.NewLink || !u2.NewDocument || u2.File.DocumentID == u1.File.DocumentID || u1.File.ImportID != imp.ID {
 		t.Fatalf("uploads: %+v %+v", u1, u2)
 	}
 	alice.ok("PUT", "/api/v1/folders/"+root+"/files?path=Scans/b.txt", "changed", &u3)
-	if !u3.Forked || !u3.NewVersion {
-		t.Fatalf("fork via upload: %+v", u3)
+	if !u3.NewVersion || u3.NewDocument || u3.File.DocumentID != u2.File.DocumentID {
+		t.Fatalf("new version via upload: %+v", u3)
 	}
 
 	// listing + breadcrumbs

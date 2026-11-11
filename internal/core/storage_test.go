@@ -137,11 +137,11 @@ func TestCrossSpaceMoveRemapsReferenceOnly(t *testing.T) {
 	}
 	sameFiles(t, "move back", files, blobFiles(t, f))
 
-	// a document placed in two folders: moving one placement splits it
-	// (copy-on-write); both stay readable, the bytes are still stored once
+	// a document placed in two folders: one placement leaves as a copy with
+	// one version; both stay readable, the bytes are still stored once
 	two := ck(f.svc.AddLink(f.ctx, f.alice, m.DocumentID, hroot.ID, "strom-kopie.txt"))
 	mv := ck(f.svc.MoveLink(f.ctx, f.alice, two.LinkID, tdir.ID, "", false))
-	if mv.DocumentID == m.DocumentID || mv.SpaceID != ts.ID || mv.Version != 2 {
+	if mv.DocumentID == m.DocumentID || mv.SpaceID != ts.ID || mv.Version != 1 {
 		t.Fatalf("multi-link move: %+v", mv)
 	}
 	if orig := ck(f.svc.GetDocument(f.ctx, f.alice, m.DocumentID)); len(orig.Links) != 1 || orig.SpaceID != f.home.ID {
@@ -177,7 +177,7 @@ func TestStoredOnceVisibleOnlyWithAccess(t *testing.T) {
 
 	// bob uploads the identical bytes into his own space
 	rb := f.put(t, f.bob, f.bhome.ID, "/meins.txt", content)
-	if !rb.NewDocument || rb.Deduplicated || rb.File.DocumentID == ra.File.DocumentID {
+	if !rb.NewDocument || rb.File.DocumentID == ra.File.DocumentID {
 		t.Fatalf("bob's upload must look like a fresh document: %+v", rb)
 	}
 	if n := f.count(t, `SELECT count(*) FROM blobs WHERE sha256=$1`, ra.File.SHA256[:]); n != 1 {
@@ -298,7 +298,7 @@ func TestPurgeDeletesContentAtOnce(t *testing.T) {
 
 	// the same bytes again: a new document, queued for processing, no old text or variant
 	r2 := f.put(t, f.alice, f.home.ID, "/scan.pdf", "%PDF same bytes")
-	if !r2.NewBlob || r2.Deduplicated {
+	if !r2.NewBlob || !r2.NewDocument {
 		t.Fatalf("re-upload: %+v", r2)
 	}
 	d := ck(f.svc.GetDocument(f.ctx, f.alice, r2.File.DocumentID))

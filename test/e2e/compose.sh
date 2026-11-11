@@ -109,8 +109,8 @@ CONF
 step "rclone SFTP"
 "${RC[@]}" lsf "sftp:admin/Verträge" | grep -q "Mietvertrag.pdf" || fail "sftp list"
 
-step "dedup across protocols (scanned.pdf via S3 and WebDAV = one document)"
-curl -skf "$B/api/v1/search?q=scanned.pdf" -H "Authorization: Bearer $TOKEN" | grep -q '"link_count":2' || fail "expected dedup"
+step "same file via S3 and WebDAV = two documents"
+curl -skf "$B/api/v1/search?q=scanned.pdf" -H "Authorization: Bearer $TOKEN" | grep -q '"link_count":1' || fail "equal content must not join documents"
 
 step "worker OCR (scanned PDF becomes searchable)"
 for i in $(seq 1 90); do

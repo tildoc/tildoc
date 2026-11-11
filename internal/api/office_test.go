@@ -68,7 +68,7 @@ type officeDoc struct {
 func upDocx(t *testing.T, c *client, sp space, name string) string {
 	t.Helper()
 	var up upload
-	c.ok("PUT", "/api/v1/folders/"+sp.RootFolderID+"/files?path="+name, wopitest.Doc(name), &up) // the name: identical content would be deduplicated
+	c.ok("PUT", "/api/v1/folders/"+sp.RootFolderID+"/files?path="+name, wopitest.Doc(name), &up)
 	return up.File.DocumentID
 }
 

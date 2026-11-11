@@ -112,10 +112,12 @@ await step('upload files', async () => {
   if (!requests.some((u) => u.includes('/api/v1/events'))) throw new Error('no live event stream');
 });
 
-await step('dedup upload', async () => {
+await step('same content, second file', async () => {
   await page.locator('input[type=file][multiple]').setInputFiles([join(FIX, 'notes-copy.txt')]);
-  await toast('deduplicated');
-  await row('notes-copy.txt').locator('.badge').waitFor();
+  await toast('1 uploaded');
+  await row('notes-copy.txt').waitFor();
+  // a document of its own: no "appears in several places" badge
+  if (await row('notes-copy.txt').locator('.badge').count()) throw new Error('equal content joined two documents');
 });
 
 await step('peek panel renders pdf', async () => {

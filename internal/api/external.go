@@ -48,7 +48,7 @@ func (s *Server) putExternal(w http.ResponseWriter, r *http.Request) error {
 		status = 201
 	}
 	return writeJSON(w, status, uploadResult{File: res.File, NewLink: res.NewLink, NewVersion: res.NewVersion,
-		NewDocument: res.NewDocument, Deduplicated: res.Deduplicated, Forked: res.Forked})
+		NewDocument: res.NewDocument})
 }
 
 func (s *Server) getExternal(w http.ResponseWriter, r *http.Request) error {

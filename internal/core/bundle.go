@@ -21,7 +21,7 @@ import (
 // text). See docs/bundle-format.md.
 const (
 	BundleFormat  = "tildoc-bundle"
-	BundleVersion = 7
+	BundleVersion = 8
 	manifestName  = "manifest.json"
 	maxManifest   = 1 << 30
 )
@@ -239,6 +239,7 @@ type MDocument struct {
 	UpdatedAt      time.Time   `json:"updated_at"`
 	CreatedBy      *string     `json:"created_by"`
 	ForkedFrom     *string     `json:"forked_from"`
+	ForkedVersion  *int        `json:"forked_version"`
 	DeletedAt      *time.Time  `json:"deleted_at"`
 	CurrentVersion int         `json:"current_version"`
 	Versions       []MVersion  `json:"versions"`
@@ -411,7 +412,7 @@ func (b *manifestBuilder) person(id *string) {
 
 // documents loads documents matching where (with $1 as its argument).
 func (b *manifestBuilder) documents(where string, arg any, withTrash bool) ([]MDocument, error) {
-	rows, err := b.tx.Query(b.ctx, `SELECT id::text, created_at, updated_at, created_by::text, forked_from::text, deleted_at, current_version
+	rows, err := b.tx.Query(b.ctx, `SELECT id::text, created_at, updated_at, created_by::text, forked_from::text, forked_version, deleted_at, current_version
 		FROM documents d WHERE `+where+` AND (d.deleted_at IS NULL OR $2) ORDER BY d.created_at, d.id`, arg, withTrash)
 	if err != nil {
 		return nil, err
@@ -420,7 +421,7 @@ func (b *manifestBuilder) documents(where string, arg any, withTrash bool) ([]MD
 	idx := map[string]int{}
 	for rows.Next() {
 		var d MDocument
-		if err := rows.Scan(&d.ID, &d.CreatedAt, &d.UpdatedAt, &d.CreatedBy, &d.ForkedFrom, &d.DeletedAt, &d.CurrentVersion); err != nil {
+		if err := rows.Scan(&d.ID, &d.CreatedAt, &d.UpdatedAt, &d.CreatedBy, &d.ForkedFrom, &d.ForkedVersion, &d.DeletedAt, &d.CurrentVersion); err != nil {
 			rows.Close()
 			return nil, err
 		}

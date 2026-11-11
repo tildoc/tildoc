@@ -209,19 +209,22 @@ func TestS3Basic(t *testing.T) {
 		t.Fatalf("url encoding: %s", data)
 	}
 
-	// copy (same space → same document) + delete source = rename keeps identity
+	// a copy is a document of its own; copy + delete source = rename keeps identity
 	c.must("PUT", "/alice/docs/c.txt", nil, map[string]string{"X-Amz-Copy-Source": "/alice/docs/a.txt"}, 200)
 	ctx := context.Background()
 	sp, _ := env.Svc.GetSpace(ctx, p, "alice")
 	a, _ := env.Svc.FileByPath(ctx, p, sp.ID, []string{"docs", "a.txt"})
 	cc, _ := env.Svc.FileByPath(ctx, p, sp.ID, []string{"docs", "c.txt"})
-	if a.DocumentID != cc.DocumentID {
-		t.Fatal("s3 copy must link the same document")
+	if a.DocumentID == cc.DocumentID {
+		t.Fatal("s3 copy must create a document of its own")
 	}
 	c.must("DELETE", "/alice/docs/a.txt", nil, nil, 204)
 	c.must("DELETE", "/alice/docs/a.txt", nil, nil, 204) // idempotent
 	if tr, _ := env.Svc.ListTrash(ctx, p, ""); len(tr) != 0 {
 		t.Fatal("rename via copy+delete must not trash the document")
+	}
+	if cc, _ = env.Svc.FileByPath(ctx, p, sp.ID, []string{"docs", "c.txt"}); cc == nil || cc.DocumentID != a.DocumentID {
+		t.Fatalf("rename via copy+delete must keep the document: %+v", cc)
 	}
 	// metadata replace on self copy
 	c.must("PUT", "/alice/docs/c.txt", nil, map[string]string{"X-Amz-Copy-Source": "/alice/docs/c.txt",

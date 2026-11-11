@@ -36,16 +36,16 @@ type PutOptions struct {
 
 // PutResult describes what a write did.
 type PutResult struct {
-	File         *FileInfo
-	NewLink      bool // a new link was created
-	NewVersion   bool // an existing document got a new version
-	NewDocument  bool // a new document was created
-	Deduplicated bool // content already existed in this space; link to existing document
-	Forked       bool // copy-on-write fork of a multi-linked document
-	NewBlob      bool // bytes were not stored before
+	File        *FileInfo
+	NewLink     bool // a new link was created
+	NewVersion  bool // an existing document got a new version
+	NewDocument bool // a new document was created
+	NewBlob     bool // bytes were not stored before
 }
 
 // PutFile streams r into the space at path segs (last segment = file name).
+// A file at that path gets a new version; any other path gets a document of
+// its own, whatever the content: only the bytes are stored once.
 func (s *Service) PutFile(ctx context.Context, p *Principal, spaceID string, segs []string, r io.Reader, opt PutOptions) (*PutResult, error) {
 	if len(segs) == 0 {
 		return nil, errf(ErrInvalid, "file name required")
@@ -131,30 +131,18 @@ func (s *Service) PutStaged(ctx context.Context, p *Principal, spaceID string, s
 		}
 		if existing != "" {
 			linkID = existing
-			changed, forked, err := s.writeVersionTx(ctx, tx, p, existing, st.SHA256, opt.Protocol, opt.Meta)
-			res.NewVersion, res.Forked = changed, forked
+			changed, err := s.writeVersionTx(ctx, tx, p, existing, st.SHA256, opt.Protocol, opt.Meta)
+			res.NewVersion = changed
 			return err
 		}
 		if err := s.requireCap(ctx, tx, p, spaceID, CapAdd); err != nil {
 			return err
 		}
-		// serialize concurrent ingests of the same content into the same space
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, spaceID+st.SHA256.Hex()); err != nil {
-			return err
-		}
-		docID, err := findDocBySHA(ctx, tx, spaceID, st.SHA256)
+		docID, err := s.createDocTx(ctx, tx, p, spaceID, st.SHA256, opt.Protocol, opt.Meta)
 		if err != nil {
 			return err
 		}
-		if docID == "" {
-			docID, err = s.createDocTx(ctx, tx, p, spaceID, st.SHA256, opt.Protocol, opt.Meta)
-			if err != nil {
-				return err
-			}
-			res.NewDocument = true
-		} else {
-			res.Deduplicated = true
-		}
+		res.NewDocument = true
 		importID, err := s.importTx(ctx, tx, p, spaceID, opt)
 		if err != nil {
 			return err
@@ -206,18 +194,6 @@ func (s *Service) registerBlobTx(ctx context.Context, tx pgx.Tx, st *blob.Staged
 	return s.ensureStepsTx(ctx, tx, st.SHA256)
 }
 
-func findDocBySHA(ctx context.Context, tx pgx.Tx, spaceID string, sha blob.SHA256) (string, error) {
-	var id string
-	err := tx.QueryRow(ctx, `SELECT d.id::text FROM documents d
-		JOIN document_versions v ON v.document_id = d.id AND v.version = d.current_version
-		WHERE d.space_id=$1 AND v.sha256=$2 AND d.deleted_at IS NULL
-		ORDER BY d.created_at LIMIT 1 FOR UPDATE OF d`, spaceID, sha[:]).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
-	}
-	return id, err
-}
-
 func (s *Service) createDocTx(ctx context.Context, tx pgx.Tx, p *Principal, spaceID string, sha blob.SHA256, source string, meta map[string]string) (string, error) {
 	var id string
 	if meta == nil {
@@ -244,66 +220,56 @@ func createLinkTx(ctx context.Context, tx pgx.Tx, p *Principal, docID, folderID,
 }
 
 // writeVersionTx appends a version with sha to the document behind linkID.
-// If the document has more than one live link, the link is forked first
-// (copy-on-write). Returns whether anything changed and whether it forked.
-func (s *Service) writeVersionTx(ctx context.Context, tx pgx.Tx, p *Principal, linkID string, sha blob.SHA256, source string, meta map[string]string) (bool, bool, error) {
+// Every place of the document shows the new version. Returns whether
+// anything changed.
+func (s *Service) writeVersionTx(ctx context.Context, tx pgx.Tx, p *Principal, linkID string, sha blob.SHA256, source string, meta map[string]string) (bool, error) {
 	var docID string
 	if err := tx.QueryRow(ctx, `SELECT document_id::text FROM entries WHERE id=$1 AND kind='link'`, linkID).Scan(&docID); err != nil {
-		return false, false, err
+		return false, err
 	}
 	var cur []byte
-	var ver, links int
+	var ver int
 	var spaceID string
-	err := tx.QueryRow(ctx, `SELECT v.sha256, d.current_version, d.space_id::text,
-		(SELECT count(*) FROM entries WHERE document_id=d.id AND deleted_at IS NULL)
+	err := tx.QueryRow(ctx, `SELECT v.sha256, d.current_version, d.space_id::text
 		FROM documents d JOIN document_versions v ON v.document_id = d.id AND v.version = d.current_version
-		WHERE d.id=$1 FOR UPDATE OF d`, docID).Scan(&cur, &ver, &spaceID, &links)
+		WHERE d.id=$1 FOR UPDATE OF d`, docID).Scan(&cur, &ver, &spaceID)
 	if err != nil {
-		return false, false, err
+		return false, err
 	}
 	if string(cur) == string(sha[:]) {
-		return false, false, nil
+		return false, nil
 	}
 	if err := s.requireCap(ctx, tx, p, spaceID, CapWrite); err != nil {
-		return false, false, err
+		return false, err
 	}
 	if meta == nil {
 		meta = map[string]string{}
 	}
-	forked := false
-	if links > 1 {
-		newDoc, err := forkDocTx(ctx, tx, p, docID, spaceID)
-		if err != nil {
-			return false, false, err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE entries SET document_id=$2, updated_at=now() WHERE id=$1`, linkID, newDoc); err != nil {
-			return false, false, err
-		}
-		docID, forked = newDoc, true
-	}
 	if _, err := tx.Exec(ctx, `INSERT INTO document_versions(document_id, version, sha256, created_by, source, meta)
 		VALUES($1,$2,$3,$4,$5,$6)`, docID, ver+1, sha[:], p.userRef(), source, meta); err != nil {
-		return false, false, err
+		return false, err
 	}
 	_, err = tx.Exec(ctx, `UPDATE documents SET current_version=$2, updated_at=now() WHERE id=$1`, docID, ver+1)
-	return true, forked, err
+	return true, err
 }
 
-// forkDocTx copies a document including its full version history into
-// targetSpace and returns the new document id.
-func forkDocTx(ctx context.Context, tx pgx.Tx, p *Principal, docID, targetSpace string) (string, error) {
+// copyDocTx creates a document in targetSpace holding the current content of
+// docID as its one version. The copy knows where it came from; the history
+// stays with the original. Tags come along, nothing else does.
+func (s *Service) copyDocTx(ctx context.Context, tx pgx.Tx, p *Principal, docID, targetSpace string) (string, error) {
 	var id string
-	err := tx.QueryRow(ctx, `INSERT INTO documents(space_id, current_version, created_by, forked_from, created_at, updated_at)
-		SELECT $2, current_version, $3, id, created_at, updated_at FROM documents WHERE id=$1
-		RETURNING id::text`, docID, targetSpace, p.userRef()).Scan(&id)
+	err := tx.QueryRow(ctx, `INSERT INTO documents(space_id, current_version, created_by, forked_from, forked_version)
+		SELECT $2, 1, $3, id, current_version FROM documents WHERE id=$1 RETURNING id::text`, docID, targetSpace, p.userRef()).Scan(&id)
 	if err != nil {
 		return "", err
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO document_versions(document_id, version, sha256, created_at, created_by, source, meta, restored_from)
-		SELECT $2, version, sha256, created_at, created_by, source, meta, restored_from FROM document_versions WHERE document_id=$1`, docID, id); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO document_versions(document_id, version, sha256, created_by, source, meta)
+		SELECT $2, 1, sha256, $3, 'copy', meta FROM document_heads WHERE id=$1`, docID, id, p.userRef()); err != nil {
 		return "", err
 	}
-	return id, copyDocRelationsTx(ctx, tx, docID, id)
+	_, err = tx.Exec(ctx, `INSERT INTO document_tags(document_id, tag_id, added_by, added_at, source)
+		SELECT $2, tag_id, added_by, added_at, source FROM document_tags WHERE document_id=$1`, docID, id)
+	return id, err
 }
 
 // importTx returns the import batch for a write: the explicit one, or the
@@ -388,9 +354,14 @@ func (s *Service) ListImports(ctx context.Context, p *Principal, limit int) ([]I
 	return out, rows.Err()
 }
 
-// AddDocumentVersion uploads a new version to a document itself. Unlike
-// writes through a link this never forks: all links see the new version.
+// AddDocumentVersion uploads a new version to a document itself.
 func (s *Service) AddDocumentVersion(ctx context.Context, p *Principal, docID string, r io.Reader, source string) (*Document, error) {
+	return s.addDocumentVersion(ctx, p, docID, r, source, nil)
+}
+
+// addDocumentVersion: with onlyOver the version is added only while that is
+// still the document's content (ErrConflict otherwise).
+func (s *Service) addDocumentVersion(ctx context.Context, p *Principal, docID string, r io.Reader, source string, onlyOver *blob.SHA256) (*Document, error) {
 	d, err := s.GetDocument(ctx, p, docID)
 	if err != nil {
 		return nil, err
@@ -423,6 +394,9 @@ func (s *Service) AddDocumentVersion(ctx context.Context, p *Principal, docID st
 				JOIN document_versions v ON v.document_id = d.id AND v.version = d.current_version
 				WHERE d.id=$1 FOR UPDATE OF d`, docID).Scan(&cur, &ver); err != nil {
 			return err
+		}
+		if onlyOver != nil && string(cur) != string(onlyOver[:]) {
+			return errf(ErrConflict, "the document has changed")
 		}
 		if string(cur) == string(st.SHA256[:]) {
 			return nil

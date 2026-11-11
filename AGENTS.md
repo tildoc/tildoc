@@ -102,6 +102,12 @@ When the user requests a programming task, **do not start coding immediately.**
   placement: folder + name, 1..N per document), Version, Blob (internal,
   SHA-256 content), Import. Use these terms consistently in code, schema,
   API and docs.
+- **Identity:** a Document is created by an act (upload to a new path, new
+  file, copy) and gets Versions only through writes addressed to it (path or
+  id). Never look a Document up by its content to link, fork or merge it;
+  equal content shares the Blob only. A copy is one Version with
+  `forked_from` + `forked_version`. Client save patterns are matched by path
+  (`reviveTx`, `retireLinkTx`, `renameByCopyTx`), never by content.
 - **Architecture rules:** only `internal/core` accesses PostgreSQL and the blob
   store. Protocol adapters (`api`, `s3`, `dav`, `sftpd`) go through `core`
   (and `vfs` for path-based access). Processing of files only through plugins; derived data is keyed by

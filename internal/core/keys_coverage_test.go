@@ -36,7 +36,7 @@ func TestAPIKeyTokenChecks(t *testing.T) {
 			wantKind(t, err, core.ErrUnauthorized)
 		})
 	}
-	if n := f.count(t, `SELECT count(*) FROM api_keys WHERE convert_from(secret_hash, 'LATIN1') = $1`, tok); n != 0 {
+	if n := f.count(t, `SELECT count(*) FROM api_keys WHERE secret_hash = convert_to($1, 'UTF8')`, tok); n != 0 {
 		t.Fatal("secret stored in the clear")
 	}
 }

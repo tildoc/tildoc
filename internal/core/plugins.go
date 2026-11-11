@@ -596,8 +596,9 @@ func (s *Service) AddStepVersion(ctx context.Context, plugin, id string, r io.Re
 		if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 			return err
 		}
-		nd, err := s.AddDocumentVersion(ctx, p, d.id, tmp, "plugin")
-		if skip(err) {
+		// only on top of what the plugin worked on: never over a newer version
+		nd, err := s.addDocumentVersion(ctx, p, d.id, tmp, "plugin", &sha)
+		if skip(err) || errors.Is(err, ErrConflict) {
 			continue
 		}
 		if err != nil {

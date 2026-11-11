@@ -81,9 +81,9 @@ func TestHistoryVersionsAndVariants(t *testing.T) {
 	}
 }
 
-// Merging histories renumbers versions; restores keep pointing at the
-// version whose content they restored.
-func TestHistoryMergeKeepsRestores(t *testing.T) {
+// A move into another space keeps the document with its history and its
+// restores, also when that space already holds the same content.
+func TestHistorySurvivesMove(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	team := ck(f.svc.CreateTeam(f.ctx, f.alice, "T"))
@@ -94,19 +94,21 @@ func TestHistoryMergeKeepsRestores(t *testing.T) {
 	ck(f.svc.RestoreVersion(f.ctx, f.alice, x.File.DocumentID, 1)) // v3 = alpha, restored from 1
 	y := f.put(t, f.alice, ts.ID, "/y.txt", "alpha")               // same content, later
 
-	// move x into the team space: merges x's history into y's document
 	root := ck(f.svc.FolderByPath(f.ctx, f.alice, ts.ID, nil))
 	moved := ck(f.svc.MoveLink(f.ctx, f.alice, x.File.LinkID, root.ID, "", false))
-	if moved.DocumentID != y.File.DocumentID {
-		t.Fatalf("expected a merge into %s, got %s", y.File.DocumentID, moved.DocumentID)
+	if moved.DocumentID != x.File.DocumentID || moved.SpaceID != ts.ID {
+		t.Fatalf("the moved document must stay itself: %+v", moved)
 	}
-	d := ck(f.svc.GetDocument(f.ctx, f.alice, y.File.DocumentID))
-	if len(d.Versions) != 4 {
-		t.Fatalf("merged versions: %+v", d.Versions)
+	d := ck(f.svc.GetDocument(f.ctx, f.alice, x.File.DocumentID))
+	if len(d.Versions) != 3 {
+		t.Fatalf("versions after the move: %+v", d.Versions)
 	}
 	v3 := versionByNumber(t, d, 3)
 	if v3.Source != "restore" || v3.RestoredFrom == nil || *v3.RestoredFrom != 1 {
-		t.Fatalf("restore after merge: %+v", v3)
+		t.Fatalf("restore after the move: %+v", v3)
+	}
+	if o := ck(f.svc.GetDocument(f.ctx, f.alice, y.File.DocumentID)); len(o.Versions) != 1 {
+		t.Fatalf("the document already there changed: %+v", o.Versions)
 	}
 }
 

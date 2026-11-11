@@ -160,6 +160,16 @@ func TestPluginFollowsTheRules(t *testing.T) {
 	rd.Close()
 	jobs := claim(t, f, 1)
 
+	// its output never lands on top of a version it has not seen
+	seen := f.put(t, f.alice, f.home.ID, "/seen.txt", "seen by the plugin")
+	late := claim(t, f, 1)
+	f.put(t, f.alice, f.home.ID, "/seen.txt", "changed meanwhile")
+	noErr(t, f.svc.AddStepVersion(f.ctx, "fake", late[0].ID, strings.NewReader("output for the old content")))
+	if d := ck(f.svc.GetDocument(f.ctx, f.alice, seen.File.DocumentID)); d.Version != 2 || f.read(t, f.alice, f.home.ID, "/seen.txt") != "changed meanwhile" {
+		t.Fatalf("plugin output over a newer version: version %d", d.Version)
+	}
+	noErr(t, f.svc.CompleteStep(f.ctx, "fake", late[0].ID, core.StepChanges{}))
+
 	// only what it declared
 	text := "x"
 	wantKind(t, f.svc.CompleteStep(f.ctx, "fake", jobs[0].ID, core.StepChanges{Text: &text}), core.ErrForbidden)

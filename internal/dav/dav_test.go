@@ -116,13 +116,13 @@ func TestWebDAV(t *testing.T) {
 	c.want("PUT", "/alice/Docs/y.txt", "y", nil, 201)
 	c.want("MOVE", "/alice/Docs/y.txt", "", map[string]string{"Destination": ts.URL + "/dav/alice/Docs/x.txt", "Overwrite": "F"}, 412)
 
-	// COPY: same document, both visible in tildoc:links
+	// COPY: a document of its own, tildoc:links shows only its own place
 	c.want("COPY", "/alice/Docs/x.txt", "", map[string]string{"Destination": ts.URL + "/dav/alice/copy.txt"}, 201)
 	out = c.want("PROPFIND", "/alice/copy.txt", propReq, map[string]string{"Depth": "0"}, 207)
-	if !strings.Contains(out, "/alice/Docs/x.txt</path>") || !strings.Contains(out, "/alice/copy.txt</path>") {
+	if strings.Contains(out, "/alice/Docs/x.txt</path>") || !strings.Contains(out, "/alice/copy.txt</path>") {
 		t.Fatalf("links after copy: %s", out)
 	}
-	// writing the copy forks it (copy-on-write)
+	// writing the copy leaves the original alone
 	c.want("PUT", "/alice/copy.txt", "edited copy", nil, 204)
 	if b := c.want("GET", "/alice/Docs/x.txt", "", nil, 200); b != "version three" {
 		t.Fatalf("original changed by copy edit: %q", b)
@@ -137,7 +137,7 @@ func TestWebDAV(t *testing.T) {
 	c.want("DELETE", "/alice/Archive", "", nil, 204)
 	c.want("GET", "/alice/Archive/x.txt", "", nil, 404)
 	if tr, _ := svc.ListTrash(ctx, p, ""); len(tr) != 0 {
-		// x.txt in Archive was a copy (same document as Docs/x.txt), y.txt too
+		// the files in Archive were copies: documents of their own
 		for _, it := range tr {
 			if !strings.HasPrefix(it.Path, "/Archive") {
 				t.Fatalf("unexpected trash entry: %+v", it)

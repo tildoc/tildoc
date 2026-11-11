@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-
-	"github.com/tildoc/tildoc/internal/blob"
 )
 
 type linkRow struct {
@@ -148,7 +146,7 @@ func (s *Service) moveLinkTx(ctx context.Context, tx pgx.Tx, p *Principal, linkI
 			}
 			var h [32]byte
 			copy(h[:], sha)
-			if _, _, err := s.writeVersionTx(ctx, tx, p, other, h, "rename", meta); err != nil {
+			if _, err := s.writeVersionTx(ctx, tx, p, other, h, "rename", meta); err != nil {
 				return "", err
 			}
 		}
@@ -161,42 +159,11 @@ func (s *Service) moveLinkTx(ctx context.Context, tx pgx.Tx, p *Principal, linkI
 			WHERE id=$1`, linkID, dstFolderID, newName, s.Cfg.ProvenanceWindow.Seconds(), p.userRef(), p.fileProtocol())
 		return linkID, err
 	}
-	// cross-space move
+	// cross-space move: the document goes with its only place and keeps its
+	// identity and history. One of several places leaves as a copy.
 	var live int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM entries WHERE document_id=$1 AND deleted_at IS NULL`, l.DocID).Scan(&live); err != nil {
 		return "", err
-	}
-	var sha blob.SHA256
-	var raw []byte
-	if err := tx.QueryRow(ctx, `SELECT sha256 FROM document_heads WHERE id=$1`, l.DocID).Scan(&raw); err != nil {
-		return "", err
-	}
-	copy(sha[:], raw)
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, dstSpace+sha.Hex()); err != nil {
-		return "", err
-	}
-	target, err := findDocBySHA(ctx, tx, dstSpace, sha)
-	if err != nil {
-		return "", err
-	}
-	if target != "" {
-		// The destination already holds this content (one document per
-		// content and space): the link joins that document, whose history
-		// absorbs the moved document's versions.
-		if err := mergeHistoryTx(ctx, tx, target, l.DocID); err != nil {
-			return "", err
-		}
-		if err := copyDocRelationsTx(ctx, tx, l.DocID, target); err != nil {
-			return "", err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE entries SET document_id=$2, space_id=$3, parent_id=$4, name=$5, updated_at=now() WHERE id=$1`,
-			linkID, target, dstSpace, dstFolderID, newName); err != nil {
-			return "", err
-		}
-		if live == 1 {
-			_, err = tx.Exec(ctx, `DELETE FROM documents WHERE id=$1`, l.DocID)
-		}
-		return linkID, err
 	}
 	docID := l.DocID
 	if live == 1 {
@@ -214,111 +181,13 @@ func (s *Service) moveLinkTx(ctx context.Context, tx pgx.Tx, p *Principal, linkI
 			return "", err
 		}
 	} else {
-		if docID, err = forkDocTx(ctx, tx, p, l.DocID, dstSpace); err != nil {
+		if docID, err = s.copyDocTx(ctx, tx, p, l.DocID, dstSpace); err != nil {
 			return "", err
 		}
 	}
 	_, err = tx.Exec(ctx, `UPDATE entries SET document_id=$2, space_id=$3, parent_id=$4, name=$5, updated_at=now() WHERE id=$1`,
 		linkID, docID, dstSpace, dstFolderID, newName)
 	return linkID, err
-}
-
-// mergeHistoryTx merges the versions of document from into document into:
-// both histories are combined in chronological order and renumbered;
-// versions already present (same content and time) are not duplicated. Both
-// documents currently have the same content, so the newest version is that
-// content in any case. from is left unchanged.
-func mergeHistoryTx(ctx context.Context, tx pgx.Tx, into, from string) error {
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM documents WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, []string{into, from}); err != nil {
-		return err
-	}
-	type ver struct {
-		sha          []byte
-		createdAt    time.Time
-		createdBy    *string
-		source       string
-		meta         map[string]any
-		doc          string // document the version came from
-		version      int    // its number there
-		restoredFrom *int   // in that numbering
-	}
-	rows, err := tx.Query(ctx, `
-		SELECT sha256, created_at, created_by::text, source, meta, document_id::text, version, restored_from FROM (
-			SELECT sha256, created_at, created_by, source, meta, 0 AS o, version, document_id, restored_from
-			FROM document_versions WHERE document_id = $1
-			UNION ALL
-			SELECT sha256, created_at, created_by, source, meta || jsonb_build_object('merged_from', document_id::text), 1, version, document_id, restored_from
-			FROM document_versions f WHERE document_id = $2
-		) x ORDER BY created_at, o, version`, into, from)
-	if err != nil {
-		return err
-	}
-	var all []ver
-	// renumbering: (document, old version) -> new version; a version of from
-	// that into already has (same content and time) maps to into's copy
-	type key struct {
-		doc string
-		v   int
-	}
-	newNum := map[key]int{}
-	seen := map[string]int{} // sha + time of into's versions -> new number
-	for rows.Next() {
-		var v ver
-		if err := rows.Scan(&v.sha, &v.createdAt, &v.createdBy, &v.source, &v.meta, &v.doc, &v.version, &v.restoredFrom); err != nil {
-			rows.Close()
-			return err
-		}
-		id := string(v.sha) + v.createdAt.UTC().Format(time.RFC3339Nano)
-		if v.doc == from {
-			if n, dup := seen[id]; dup {
-				newNum[key{v.doc, v.version}] = n
-				continue
-			}
-		}
-		all = append(all, v)
-		newNum[key{v.doc, v.version}] = len(all)
-		if v.doc == into {
-			seen[id] = len(all)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM document_versions WHERE document_id=$1`, into); err != nil {
-		return err
-	}
-	for i, v := range all {
-		var restored *int
-		if v.restoredFrom != nil {
-			if n, ok := newNum[key{v.doc, *v.restoredFrom}]; ok && n < i+1 {
-				restored = &n
-			}
-		}
-		source := v.source
-		if source == "restore" && restored == nil {
-			source = "api" // cannot happen with consistent data; keeps the constraint
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO document_versions(document_id, version, sha256, created_at, created_by, source, meta, restored_from)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, into, i+1, v.sha, v.createdAt, v.createdBy, source, v.meta, restored); err != nil {
-			return err
-		}
-	}
-	_, err = tx.Exec(ctx, `UPDATE documents d SET current_version=$3, updated_at=now(),
-		created_at = least(d.created_at, (SELECT created_at FROM documents WHERE id=$2)) WHERE d.id=$1`, into, from, len(all))
-	return err
-}
-
-// copyDocRelationsTx gives document to the tags and collection memberships
-// of document from (used when a document is split or merged).
-func copyDocRelationsTx(ctx context.Context, tx pgx.Tx, from, to string) error {
-	if _, err := tx.Exec(ctx, `INSERT INTO document_tags(document_id, tag_id, added_by, added_at)
-		SELECT $2, tag_id, added_by, added_at FROM document_tags WHERE document_id=$1 ON CONFLICT DO NOTHING`, from, to); err != nil {
-		return err
-	}
-	_, err := tx.Exec(ctx, `INSERT INTO collection_items(collection_id, document_id, added_by, added_at)
-		SELECT collection_id, $2, added_by, added_at FROM collection_items WHERE document_id=$1 ON CONFLICT DO NOTHING`, from, to)
-	return err
 }
 
 // MoveLink moves and/or renames a file. dstFolderID "" keeps the folder,
@@ -363,10 +232,10 @@ func (s *Service) MoveLink(ctx context.Context, p *Principal, linkID, dstFolderI
 }
 
 func (s *Service) copyLinkTx(ctx context.Context, tx pgx.Tx, p *Principal, linkID, dstFolderID, newName string, overwrite bool) (string, error) {
-	var docID, srcSpace, name string
+	var docID, name string
 	var sha []byte
-	err := tx.QueryRow(ctx, `SELECT l.document_id::text, l.space_id::text, l.name, d.sha256 FROM entries l
-		JOIN document_heads d ON d.id=l.document_id WHERE l.id=$1 AND l.kind='link' AND l.deleted_at IS NULL`, linkID).Scan(&docID, &srcSpace, &name, &sha)
+	err := tx.QueryRow(ctx, `SELECT l.document_id::text, l.name, d.sha256 FROM entries l
+		JOIN document_heads d ON d.id=l.document_id WHERE l.id=$1 AND l.kind='link' AND l.deleted_at IS NULL`, linkID).Scan(&docID, &name, &sha)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", errf(ErrNotFound, "file not found")
 	}
@@ -399,19 +268,12 @@ func (s *Service) copyLinkTx(ctx context.Context, tx pgx.Tx, p *Principal, linkI
 		if err := s.requireCap(ctx, tx, p, dstSpace, CapWrite); err != nil {
 			return "", err
 		}
-		_, _, err := s.writeVersionTx(ctx, tx, p, other, h, "copy", nil)
+		_, err := s.writeVersionTx(ctx, tx, p, other, h, "copy", nil)
 		return other, err
 	}
-	target := docID
-	if dstSpace != srcSpace {
-		if target, err = findDocBySHA(ctx, tx, dstSpace, h); err != nil {
-			return "", err
-		}
-		if target == "" {
-			if target, err = forkDocTx(ctx, tx, p, docID, dstSpace); err != nil {
-				return "", err
-			}
-		}
+	target, err := s.copyDocTx(ctx, tx, p, docID, dstSpace)
+	if err != nil {
+		return "", err
 	}
 	var path string
 	if err := tx.QueryRow(ctx, `SELECT folder_path($1) || '/' || $2`, dstFolderID, newName).Scan(&path); err != nil {
@@ -420,9 +282,8 @@ func (s *Service) copyLinkTx(ctx context.Context, tx pgx.Tx, p *Principal, linkI
 	return createLinkTx(ctx, tx, p, target, dstFolderID, newName, nil, path)
 }
 
-// CopyLink copies a file. Within a space the copy is a new link to the same
-// document (no storage, shared history until one side is written:
-// copy-on-write). Across spaces the content is deduplicated by hash.
+// CopyLink copies a file: a new document with the current content as its one
+// version, which knows what it was copied from. No bytes are stored again.
 func (s *Service) CopyLink(ctx context.Context, p *Principal, linkID, dstFolderID, newName string, overwrite bool) (*FileInfo, error) {
 	src, err := s.GetFile(ctx, p, linkID)
 	if err != nil {
@@ -596,8 +457,41 @@ func (s *Service) DeleteLink(ctx context.Context, p *Principal, linkID string) e
 		if _, err := lockFolder(ctx, tx, f.FolderID); err != nil {
 			return err
 		}
+		if err := s.renameByCopyTx(ctx, tx, p, linkID); err != nil {
+			return err
+		}
 		return softDeleteLinkTx(ctx, tx, linkID)
 	})
+}
+
+// renameByCopyTx handles clients that rename with copy + delete (S3 has no
+// move): when a file protocol client deletes the only place of a document it
+// has just copied, and the copy is untouched, the copy's place takes over the
+// document, so that identity and history follow the rename. The copy goes.
+func (s *Service) renameByCopyTx(ctx context.Context, tx pgx.Tx, p *Principal, linkID string) error {
+	if !p.fileProtocol() {
+		return nil
+	}
+	var docID, copyID string
+	err := tx.QueryRow(ctx, `SELECT d.id::text, c.id::text FROM entries l
+		JOIN documents d ON d.id = l.document_id
+		JOIN documents c ON c.forked_from = d.id AND c.forked_version = d.current_version
+		WHERE l.id = $1 AND l.kind = 'link' AND l.deleted_at IS NULL
+		  AND c.space_id = d.space_id AND c.deleted_at IS NULL AND c.current_version = 1
+		  AND c.created_at > now() - make_interval(secs => $2) AND c.created_by IS NOT DISTINCT FROM $3::uuid
+		  AND (SELECT count(*) FROM entries x WHERE x.document_id = d.id AND x.deleted_at IS NULL) = 1
+		ORDER BY c.created_at DESC LIMIT 1 FOR UPDATE OF d, c`, linkID, s.Cfg.ProvenanceWindow.Seconds(), p.userRef()).Scan(&docID, &copyID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE entries SET document_id=$2, updated_at=now() WHERE document_id=$1`, copyID, docID); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `DELETE FROM documents WHERE id=$1`, copyID)
+	return err
 }
 
 // RestoreOriginal moves links back to the path they were imported at

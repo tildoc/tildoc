@@ -33,7 +33,7 @@ type ImportResult struct {
 	SpaceID       string `json:"space_id"`
 	FolderID      string `json:"folder_id"`
 	Documents     int    `json:"documents"`      // new documents
-	Merged        int    `json:"merged"`         // joined an existing document with the same content
+	Merged        int    `json:"merged"`         // already here: the same content at the same place
 	Places        int    `json:"places"`         // links created
 	BlobsNew      int    `json:"blobs_new"`      // contents stored for the first time
 	BlobsExisting int    `json:"blobs_existing"` // contents already on the server
@@ -468,6 +468,7 @@ func (s *Service) applyImport(ctx context.Context, tx pgx.Tx, p *Principal, br *
 	}
 
 	docMap := map[string]string{}
+	imported := map[string]bool{} // created here, with the version numbers of the bundle
 	for _, d := range docs {
 		if d.DeletedAt != nil {
 			continue
@@ -481,21 +482,36 @@ func (s *Service) applyImport(ctx context.Context, tx pgx.Tx, p *Principal, br *
 		if len(live) == 0 {
 			continue
 		}
-		final, merged, err := s.importDocumentTx(ctx, tx, p, spaceID, reduceDocument(d, opt), people, tagMap)
-		if err != nil {
-			return err
+		folderOf := func(l MLink) string {
+			if l.FolderID != nil {
+				return folderMap[*l.FolderID]
+			}
+			return root
 		}
-		docMap[d.ID] = final
-		if merged {
+		// importing again changes nothing: a place that already shows this
+		// content keeps its document
+		rd := reduceDocument(d, opt)
+		final := ""
+		for _, l := range live {
+			if final, err = placedDocTx(ctx, tx, folderOf(l), l.Name, shaOf(currentVersionOf(rd).SHA256)); err != nil {
+				return err
+			}
+			if final != "" {
+				break
+			}
+		}
+		if final != "" {
 			res.Merged++
 		} else {
-			res.Documents++
-		}
-		for _, l := range live {
-			folder := root
-			if l.FolderID != nil {
-				folder = folderMap[*l.FolderID]
+			if final, err = s.importDocumentTx(ctx, tx, p, spaceID, rd, people, tagMap); err != nil {
+				return err
 			}
+			res.Documents++
+			imported[d.ID] = true
+		}
+		docMap[d.ID] = final
+		for _, l := range live {
+			folder := folderOf(l)
 			created, err := s.importLinkTx(ctx, tx, p, final, folder, l, people)
 			if err != nil {
 				return err
@@ -506,10 +522,17 @@ func (s *Service) applyImport(ctx context.Context, tx pgx.Tx, p *Principal, br *
 		}
 	}
 	for _, d := range docs {
-		if d.ForkedFrom != nil && docMap[d.ID] != "" && docMap[*d.ForkedFrom] != "" {
-			if _, err := tx.Exec(ctx, `UPDATE documents SET forked_from=$2 WHERE id=$1 AND forked_from IS NULL`, docMap[d.ID], docMap[*d.ForkedFrom]); err != nil {
-				return err
-			}
+		if d.ForkedFrom == nil || !imported[d.ID] || docMap[*d.ForkedFrom] == "" {
+			continue
+		}
+		var version *int // only where the bundle's numbers hold and the version came along
+		if imported[*d.ForkedFrom] {
+			version = d.ForkedVersion
+		}
+		if _, err := tx.Exec(ctx, `UPDATE documents SET forked_from=$2, forked_version=(
+				SELECT version FROM document_versions WHERE document_id=$2 AND version=$3) WHERE id=$1`,
+			docMap[d.ID], docMap[*d.ForkedFrom], version); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -722,23 +745,25 @@ func (s *Service) importFolderTx(ctx context.Context, tx pgx.Tx, p *Principal, p
 	return s.mkdirTx(ctx, tx, p, parent, name)
 }
 
-// importDocumentTx creates a document with its history; if the space holds
-// the same current content already, the history is merged into that
-// document instead. Returns the document the places belong to.
+// placedDocTx returns the document a live link at folder/name shows, if its
+// current content is sha ("" otherwise).
+func placedDocTx(ctx context.Context, tx pgx.Tx, folder, name string, sha blob.SHA256) (string, error) {
+	var id string
+	err := tx.QueryRow(ctx, `SELECT d.id::text FROM entries l JOIN document_heads d ON d.id = l.document_id
+		WHERE l.parent_id=$1 AND l.name=$2 AND l.kind='link' AND l.deleted_at IS NULL AND d.sha256=$3`, folder, name, sha[:]).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
+// importDocumentTx creates a document with its history and returns its id.
 func (s *Service) importDocumentTx(ctx context.Context, tx pgx.Tx, p *Principal, spaceID string, d MDocument,
-	people map[string]*string, tagMap map[string]string) (string, bool, error) {
-	cur := shaOf(currentVersionOf(d).SHA256)
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, spaceID+cur.Hex()); err != nil {
-		return "", false, err
-	}
-	existing, err := findDocBySHA(ctx, tx, spaceID, cur)
-	if err != nil {
-		return "", false, err
-	}
+	people map[string]*string, tagMap map[string]string) (string, error) {
 	var id string
 	if err := tx.QueryRow(ctx, `INSERT INTO documents(space_id, current_version, created_at, updated_at, created_by)
 		VALUES($1,$2,$3,$4,$5) RETURNING id::text`, spaceID, d.CurrentVersion, d.CreatedAt, d.UpdatedAt, mapped(people, d.CreatedBy)).Scan(&id); err != nil {
-		return "", false, err
+		return "", err
 	}
 	for _, v := range d.Versions {
 		h := shaOf(v.SHA256)
@@ -747,32 +772,22 @@ func (s *Service) importDocumentTx(ctx context.Context, tx pgx.Tx, p *Principal,
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO document_versions(document_id, version, sha256, created_at, created_by, source, meta, restored_from)
 			VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, id, v.Version, h[:], v.CreatedAt, mapped(people, v.CreatedBy), v.Source, v.Meta, v.RestoredFrom); err != nil {
-			return "", false, err
+			return "", err
 		}
 	}
 	for _, t := range d.Tags {
 		if _, err := tx.Exec(ctx, `INSERT INTO document_tags(document_id, tag_id, added_by) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,
 			id, tagMap[t], p.userRef()); err != nil {
-			return "", false, err
+			return "", err
 		}
 	}
 	for _, e := range d.External {
 		if _, err := tx.Exec(ctx, `INSERT INTO external_refs(space_id, source, ref, document_id, created_at)
 			SELECT space_id, $2, $3, id, $4 FROM documents WHERE id=$1 ON CONFLICT DO NOTHING`, id, e.Source, e.Ref, e.CreatedAt); err != nil {
-			return "", false, err
+			return "", err
 		}
 	}
-	if existing == "" {
-		return id, false, nil
-	}
-	if err := mergeHistoryTx(ctx, tx, existing, id); err != nil {
-		return "", false, err
-	}
-	if err := copyDocRelationsTx(ctx, tx, id, existing); err != nil {
-		return "", false, err
-	}
-	_, err = tx.Exec(ctx, `DELETE FROM documents WHERE id=$1`, id)
-	return existing, true, err
+	return id, nil
 }
 
 // importLinkTx places a document in a folder. A place that already shows

@@ -75,10 +75,9 @@ func TestSchemaInvariants(t *testing.T) {
 	}
 }
 
-// Moving a document into a space that already holds the same content keeps
-// one document per content: the link joins the existing document, whose
-// history absorbs the moved document's versions in chronological order.
-func TestMoveIntoSpaceWithSameContentMerges(t *testing.T) {
+// A document moved into a space that already holds the same content stays a
+// document of its own: content never merges documents or their histories.
+func TestMoveIntoSpaceWithSameContentKeepsIdentity(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	work := ck(f.svc.CreateSpace(f.ctx, f.alice, "alice-work", "Work", ""))
@@ -91,56 +90,39 @@ func TestMoveIntoSpaceWithSameContentMerges(t *testing.T) {
 	files := blobFiles(t, f)
 
 	m := ck(f.svc.MoveLink(f.ctx, f.alice, b.File.LinkID, wroot.ID, "", false))
-	if m.DocumentID != a.File.DocumentID || m.LinkID != b.File.LinkID || m.LinkCount != 2 || m.Version != 4 {
-		t.Fatalf("merged move: %+v", m)
+	if m.DocumentID != b.File.DocumentID || m.LinkID != b.File.LinkID || m.SpaceID != work.ID || m.LinkCount != 1 || m.Version != 2 {
+		t.Fatalf("move: %+v", m)
 	}
-	d := ck(f.svc.GetDocument(f.ctx, f.alice, a.File.DocumentID))
-	var got []string
-	for i := len(d.Versions) - 1; i >= 0; i-- {
-		v := d.Versions[i]
-		rd, _, err := f.svc.OpenDocument(f.ctx, f.alice, d.ID, v.Version, "", false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		buf := make([]byte, 64)
-		n, _ := rd.Read(buf)
-		rd.Close()
-		got = append(got, string(buf[:n]))
+	if d := ck(f.svc.GetDocument(f.ctx, f.alice, a.File.DocumentID)); len(d.Versions) != 2 || len(d.Links) != 1 {
+		t.Fatalf("the document already there changed: %d versions, %d places", len(d.Versions), len(d.Links))
 	}
-	if strings.Join(got, "|") != "draft A|final|draft B|final" {
-		t.Fatalf("merged history: %v", got)
-	}
-	if merged := d.Versions[0].Meta["merged_from"]; merged != b.File.DocumentID {
-		t.Fatalf("merged version meta: %+v", d.Versions[0].Meta)
-	}
-	if _, err := f.svc.GetDocument(f.ctx, f.alice, b.File.DocumentID); err == nil {
-		t.Fatal("moved document must be gone after the merge")
-	}
-	if n := f.count(t, `SELECT count(*) FROM documents WHERE space_id=$1`, work.ID); n != 1 {
+	if n := f.count(t, `SELECT count(*) FROM documents WHERE space_id=$1`, work.ID); n != 2 {
 		t.Fatalf("documents in work: %d", n)
 	}
-	sameFiles(t, "merge", files, blobFiles(t, f))
+	sameFiles(t, "move", files, blobFiles(t, f))
 
-	// a document with several places: the moved place joins the existing
-	// document, the source keeps its other place and its own history
+	// one of several places leaves as a copy: the source keeps its other
+	// place and its history, the copy starts with one version
+	f.put(t, f.alice, f.home.ID, "/c.txt", "draft C")
 	c := f.put(t, f.alice, f.home.ID, "/c.txt", "final")
 	hroot := ck(f.svc.FolderByPath(f.ctx, f.alice, f.home.ID, nil))
 	ck(f.svc.AddLink(f.ctx, f.alice, c.File.DocumentID, hroot.ID, "c2.txt"))
 	mc := ck(f.svc.MoveLink(f.ctx, f.alice, c.File.LinkID, wroot.ID, "", false))
-	if mc.DocumentID != a.File.DocumentID || mc.LinkCount != 3 {
-		t.Fatalf("multi-place merge: %+v", mc)
+	if mc.DocumentID == c.File.DocumentID || mc.LinkID != c.File.LinkID || mc.LinkCount != 1 || mc.Version != 1 {
+		t.Fatalf("move of one of two places: %+v", mc)
 	}
 	src := ck(f.svc.GetDocument(f.ctx, f.alice, c.File.DocumentID))
-	if len(src.Links) != 1 || src.Links[0].Name != "c2.txt" || len(src.Versions) != 1 {
-		t.Fatalf("source after split merge: %+v", src)
+	if len(src.Links) != 1 || src.Links[0].Name != "c2.txt" || len(src.Versions) != 2 {
+		t.Fatalf("source after the move: %+v", src)
 	}
-	if v := ck(f.svc.GetDocument(f.ctx, f.alice, a.File.DocumentID)); len(v.Versions) != 5 {
-		t.Fatalf("target history: %d versions", len(v.Versions))
+	if cp := ck(f.svc.GetDocument(f.ctx, f.alice, mc.DocumentID)); cp.ForkedFrom == nil || *cp.ForkedFrom != c.File.DocumentID ||
+		cp.ForkedVersion == nil || *cp.ForkedVersion != 2 {
+		t.Fatalf("copy origin: %+v %+v", cp.ForkedFrom, cp.ForkedVersion)
 	}
 
-	// a fresh upload of the same bytes is still deduplicated afterwards
-	if r := f.put(t, f.alice, work.ID, "/again.txt", "final"); !r.Deduplicated || r.File.DocumentID != a.File.DocumentID {
-		t.Fatalf("dedup after merge: %+v", r)
+	// a fresh upload of the same bytes is a document of its own
+	if r := f.put(t, f.alice, work.ID, "/again.txt", "final"); !r.NewDocument || r.NewBlob || r.File.DocumentID == a.File.DocumentID {
+		t.Fatalf("same content again: %+v", r)
 	}
 	_ = core.ErrNotFound
 }

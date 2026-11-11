@@ -69,12 +69,10 @@ func TestTags(t *testing.T) {
 		t.Fatalf("file tags: %+v", fi.Tags)
 	}
 
-	// splitting a document (copy-on-write) keeps its tags on both halves
+	// a copy takes the tags along
 	hroot := ck(f.svc.FolderByPath(f.ctx, f.alice, f.home.ID, nil))
-	ck(f.svc.AddLink(f.ctx, f.alice, a.File.DocumentID, hroot.ID, "kopie.txt"))
-	fork := f.put(t, f.alice, f.home.ID, "/kopie.txt", "Steuerbescheid geaendert")
-	if !fork.Forked || len(fork.File.Tags) != 1 {
-		t.Fatalf("fork tags: %+v", fork.File)
+	if cp := ck(f.svc.CopyLink(f.ctx, f.alice, a.File.LinkID, hroot.ID, "kopie.txt", false)); cp.DocumentID == a.File.DocumentID || len(cp.Tags) != 1 {
+		t.Fatalf("copy tags: %+v", cp)
 	}
 
 	// vocabulary changes are for administrators

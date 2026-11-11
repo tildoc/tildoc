@@ -103,9 +103,9 @@ curl -sf "$URL" | grep -q "hello from aws" || fail "presigned GET"
 "${AWS[@]}" s3 rm s3://alice/aws/api.txt >/dev/null || fail "aws rm"
 "${AWS[@]}" s3 sync /w/src s3://alice/aws --delete >/dev/null || fail "aws sync 2"
 
-step "dedup check (duplicate.txt and hello.txt share one document)"
+step "same content, two paths (duplicate.txt and hello.txt are two documents)"
 SEARCH=$(curl -sf "http://$HTTP/api/v1/search?q=hello" -H "Authorization: Bearer $TOKEN")
-echo "$SEARCH" | grep -q '"link_count":2' || fail "expected deduplicated document with 2 links: $SEARCH"
+echo "$SEARCH" | grep -q '"link_count":2' && fail "equal content must not join documents: $SEARCH"
 
 step "aws-cli: object tagging maps to tildoc tags"
 "${AWS[@]}" s3api put-object-tagging --bucket alice --key aws/Notes/duplicate.txt \

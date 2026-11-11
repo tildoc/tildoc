@@ -316,8 +316,10 @@ CREATE TABLE imports (
 );
 CREATE INDEX imports_user ON imports(user_id, protocol, space_id, last_activity_at);
 
--- A document is the identity of content inside one space. Its content is the
--- current version; the hash lives only in document_versions.
+-- A document is the identity of a file inside one space. It is created by an
+-- act (upload, new file, copy), never found by its content: equal content in
+-- two documents shares the blob and nothing else. Its content is the current
+-- version; the hash lives only in document_versions.
 CREATE TABLE documents (
     id              uuid PRIMARY KEY DEFAULT uuidv7(),
     space_id        uuid NOT NULL REFERENCES spaces ON DELETE CASCADE,
@@ -325,7 +327,9 @@ CREATE TABLE documents (
     created_at      timestamptz NOT NULL DEFAULT now(),
     updated_at      timestamptz NOT NULL DEFAULT now(),
     created_by      uuid REFERENCES users ON DELETE SET NULL,
+    -- a copy: the document and the version it was taken from
     forked_from     uuid REFERENCES documents ON DELETE SET NULL,
+    forked_version  integer, -- NULL with forked_from set: that version was purged
     deleted_at      timestamptz, -- in the trash since (exactly when no live link exists)
     UNIQUE (id, space_id)
 );
@@ -351,10 +355,12 @@ CREATE INDEX document_versions_sha ON document_versions(sha256);
 
 ALTER TABLE documents ADD FOREIGN KEY (id, current_version)
     REFERENCES document_versions (document_id, version) DEFERRABLE INITIALLY DEFERRED;
+ALTER TABLE documents ADD FOREIGN KEY (forked_from, forked_version)
+    REFERENCES document_versions (document_id, version) ON DELETE SET NULL (forked_version);
 
 -- document_heads: documents with the content of their current version.
 CREATE VIEW document_heads AS
-    SELECT d.id, d.space_id, d.current_version, d.created_at, d.updated_at, d.created_by, d.forked_from, d.deleted_at,
+    SELECT d.id, d.space_id, d.current_version, d.created_at, d.updated_at, d.created_by, d.forked_from, d.forked_version, d.deleted_at,
            v.sha256, v.meta
     FROM documents d JOIN document_versions v ON v.document_id = d.id AND v.version = d.current_version;
 

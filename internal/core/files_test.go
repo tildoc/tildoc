@@ -82,16 +82,16 @@ func TestPutDedupVersionFork(t *testing.T) {
 		t.Fatalf("jobs: %d", n)
 	}
 
-	// same content elsewhere in the same space -> new link, same document
+	// same content elsewhere in the same space -> a document of its own, bytes stored once
 	r2 := f.put(t, f.alice, sp, "/Inbox/scan.pdf", "%PDF-1.4 invoice")
-	if !r2.Deduplicated || r2.NewDocument || r2.NewBlob || r2.File.DocumentID != r1.File.DocumentID || r2.File.LinkCount != 2 {
-		t.Fatalf("dedup: %+v", r2)
+	if !r2.NewDocument || r2.NewBlob || r2.File.DocumentID == r1.File.DocumentID || r2.File.LinkCount != 1 {
+		t.Fatalf("same content, other path: %+v", r2)
 	}
 	if *r2.File.ImportID != *r1.File.ImportID {
 		t.Fatal("expected same import batch")
 	}
 	if n := f.count(t, `SELECT count(*) FROM blob_steps WHERE plugin='fake'`); n != 1 {
-		t.Fatalf("dedup must not re-process: %d jobs", n)
+		t.Fatalf("known content must not be processed again: %d jobs", n)
 	}
 
 	// same content in another user's space -> new document, blob reused
@@ -103,22 +103,16 @@ func TestPutDedupVersionFork(t *testing.T) {
 		t.Fatalf("blobs: %d", n)
 	}
 
-	// writing through one link of a multi-linked document forks it
+	// a write to one of them is a version of that document only
 	r4 := f.put(t, f.alice, sp, "/Inbox/scan.pdf", "%PDF-1.4 invoice v2")
-	if !r4.Forked || !r4.NewVersion || r4.File.DocumentID == r1.File.DocumentID || r4.File.Version != 2 {
-		t.Fatalf("fork: %+v", r4)
+	if !r4.NewVersion || r4.NewDocument || r4.File.DocumentID != r2.File.DocumentID || r4.File.Version != 2 {
+		t.Fatalf("new version: %+v", r4)
 	}
 	if got := f.read(t, f.alice, sp, "/Taxes/2025/invoice.pdf"); got != "%PDF-1.4 invoice" {
-		t.Fatalf("other link changed: %q", got)
+		t.Fatalf("the other document changed: %q", got)
 	}
-	doc := ck(f.svc.GetDocument(f.ctx, f.alice, r4.File.DocumentID))
-	if len(doc.Versions) != 2 || doc.ForkedFrom == nil || *doc.ForkedFrom != r1.File.DocumentID {
-		t.Fatalf("fork history: %+v", doc)
-	}
-
-	// single-linked document: plain new version
 	r5 := f.put(t, f.alice, sp, "/Inbox/scan.pdf", "%PDF-1.4 invoice v3")
-	if r5.Forked || !r5.NewVersion || r5.File.DocumentID != r4.File.DocumentID || r5.File.Version != 3 {
+	if !r5.NewVersion || r5.File.DocumentID != r4.File.DocumentID || r5.File.Version != 3 {
 		t.Fatalf("version: %+v", r5)
 	}
 	// identical content -> no-op
@@ -131,11 +125,40 @@ func TestPutDedupVersionFork(t *testing.T) {
 	if d.Version != 4 || f.read(t, f.alice, sp, "/Inbox/scan.pdf") != "%PDF-1.4 invoice" {
 		t.Fatalf("restore version: %d", d.Version)
 	}
-	// document-level version is visible in all links (no fork)
+	// a second place of a document: a write through either shows in both, by
+	// id and by path, and the document stays the same
 	ck(f.svc.AddLink(f.ctx, f.alice, d.ID, ck(f.svc.FolderByPath(f.ctx, f.alice, sp, nil)).ID, "alias.pdf"))
 	ck(f.svc.AddDocumentVersion(f.ctx, f.alice, d.ID, strings.NewReader("shared v5"), "web"))
 	if f.read(t, f.alice, sp, "/alias.pdf") != "shared v5" || f.read(t, f.alice, sp, "/Inbox/scan.pdf") != "shared v5" {
 		t.Fatal("document version must apply to all links")
+	}
+	r7 := f.put(t, f.alice, sp, "/alias.pdf", "shared v6")
+	if !r7.NewVersion || r7.File.DocumentID != d.ID || r7.File.Version != 6 || r7.File.LinkCount != 2 {
+		t.Fatalf("write through a second place: %+v", r7.File)
+	}
+	if f.read(t, f.alice, sp, "/Inbox/scan.pdf") != "shared v6" {
+		t.Fatal("a write through one place must show in the other")
+	}
+
+	// a copy is a document of its own with one version; it knows its origin
+	root := ck(f.svc.FolderByPath(f.ctx, f.alice, sp, nil))
+	cp := ck(f.svc.CopyLink(f.ctx, f.alice, r7.File.LinkID, root.ID, "copy.pdf", false))
+	cd := ck(f.svc.GetDocument(f.ctx, f.alice, cp.DocumentID))
+	if cp.DocumentID == d.ID || len(cd.Versions) != 1 || cd.Versions[0].Source != "copy" ||
+		cd.ForkedFrom == nil || *cd.ForkedFrom != d.ID || cd.ForkedVersion == nil || *cd.ForkedVersion != 6 {
+		t.Fatalf("copy: %+v", cd)
+	}
+	f.put(t, f.alice, sp, "/copy.pdf", "copy changed")
+	if f.read(t, f.alice, sp, "/alias.pdf") != "shared v6" {
+		t.Fatal("a change to the copy must not reach the original")
+	}
+	// purging the version it was taken from leaves the copy and its origin
+	f.put(t, f.alice, sp, "/alias.pdf", "shared v7")
+	if err := f.svc.PurgeVersion(f.ctx, f.alice, d.ID, 6); err != nil {
+		t.Fatal(err)
+	}
+	if cd = ck(f.svc.GetDocument(f.ctx, f.alice, cp.DocumentID)); cd.ForkedFrom == nil || cd.ForkedVersion != nil {
+		t.Fatalf("copy after the purge of its source version: %+v %+v", cd.ForkedFrom, cd.ForkedVersion)
 	}
 }
 
@@ -245,7 +268,7 @@ func TestDeleteTrashRestorePurge(t *testing.T) {
 	f := newFixture(t)
 	sp := f.home.ID
 	a := f.put(t, f.alice, sp, "/docs/2024/a.txt", "AAA")
-	f.put(t, f.alice, sp, "/docs/b.txt", "AAA") // second link, same document
+	ck(f.svc.AddLink(f.ctx, f.alice, a.File.DocumentID, ck(f.svc.FolderByPath(f.ctx, f.alice, sp, []string{"docs"})).ID, "b.txt")) // second place
 	c := f.put(t, f.alice, sp, "/docs/2024/c.txt", "CCC")
 
 	// deleting one of two links keeps the document alive
@@ -315,15 +338,15 @@ func TestCrossSpaceAndCopy(t *testing.T) {
 	if m.SpaceID != work.ID || m.DocumentID != r.File.DocumentID || m.Version != 2 {
 		t.Fatalf("cross move: %+v", m)
 	}
-	// copy within space: same document
+	// copy within the space: a document of its own, one version, blob shared
 	c := ck(f.svc.CopyLink(f.ctx, f.alice, m.LinkID, wroot.ID, "copy.txt", false))
-	if c.DocumentID != m.DocumentID || c.LinkCount != 2 {
+	if c.DocumentID == m.DocumentID || c.LinkCount != 1 || c.Version != 1 || c.SHA256 != m.SHA256 {
 		t.Fatalf("copy: %+v", c)
 	}
-	// copy across spaces: new document with history, blob shared
+	// copy across spaces: the same
 	hroot := ck(f.svc.FolderByPath(f.ctx, f.alice, sp, nil))
 	x := ck(f.svc.CopyLink(f.ctx, f.alice, m.LinkID, hroot.ID, "", false))
-	if x.SpaceID != sp || x.DocumentID == m.DocumentID || x.Version != 2 {
+	if x.SpaceID != sp || x.DocumentID == m.DocumentID || x.Version != 1 || x.SHA256 != m.SHA256 {
 		t.Fatalf("cross copy: %+v", x)
 	}
 	// folder tree copy and cross-space folder move
@@ -338,7 +361,7 @@ func TestCrossSpaceAndCopy(t *testing.T) {
 	if mv.SpaceID != work.ID || f.read(t, f.alice, work.ID, "/tree/a/1.txt") != "one" {
 		t.Fatalf("cross folder move: %+v", mv)
 	}
-	// tree-copy still readable in home (forked docs)
+	// tree-copy still readable in home (documents of their own)
 	if f.read(t, f.alice, sp, "/tree-copy/b.txt") != "two" {
 		t.Fatal("copy lost after move")
 	}

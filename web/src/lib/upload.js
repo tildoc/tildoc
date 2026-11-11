@@ -60,7 +60,7 @@ export async function uploadAll(spaceId, folderId, items, onDone) {
     ui.uploads.push(u);
     return { ...f, u };
   });
-  let stats = { ok: 0, dedup: 0, versions: 0, failed: 0 };
+  let stats = { ok: 0, versions: 0, failed: 0 };
   const run = async (job) => {
     const u = ui.uploads.find((x) => x.id === job.u.id);
     u.state = 'uploading';
@@ -68,10 +68,7 @@ export async function uploadAll(spaceId, folderId, items, onDone) {
       const r = await uploadFile(folderId, job.path, job.file, importId, (p) => (u.progress = p));
       u.progress = 1;
       u.state = 'done';
-      if (r.deduplicated) {
-        u.note = 'already stored – linked';
-        stats.dedup++;
-      } else if (r.new_version) {
+      if (r.new_version) {
         u.note = 'new version';
         stats.versions++;
       }
@@ -89,7 +86,6 @@ export async function uploadAll(spaceId, folderId, items, onDone) {
   await Promise.all(workers);
   bumpTree();
   const parts = [`${stats.ok} uploaded`];
-  if (stats.dedup) parts.push(`${stats.dedup} deduplicated`);
   if (stats.versions) parts.push(`${stats.versions} new versions`);
   if (stats.failed) parts.push(`${stats.failed} failed`);
   toast(parts.join(', '), stats.failed ? 'error' : 'success');

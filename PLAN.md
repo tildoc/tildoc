@@ -1901,6 +1901,114 @@ Measured on 300,000 documents in 1,000 spaces (`.data/perf`, gitignored).
 - [x] 51.3 Index for words in file names; the link count uses its index in search and folder listings
 - [x] 51.4 Tests
 
+### Phase 52 — Change graph across documents
+
+**Goal:** content is stored once and its change paths are the centre of the
+application. Every upload is its own Document in its Space; Documents that hold
+the same Blob in any Version are joined in one graph. A change made in one
+Space never alters another Space's Document, but the holders of the earlier
+content see at once that it happened and who made it. The content of the change
+stays with its Space until it is published to chosen Spaces; holders can ask
+for that. Spaces, Team spaces and Collections stay as they are.
+
+Decided by the owner (2026-11-11): existence and author are visible at once;
+content only after publishing per Space; requests arrive in a notification
+centre.
+
+Term: "publish a change" ("release" already means lifting a plugin hold:
+`ReleaseDocument`, audit action `document.release`).
+
+```mermaid
+flowchart LR
+  S[Blob S] --> A1[A: v1, by X]
+  S --> B1[B: v1, by Y]
+  B1 --> B2[B: v2 = S', by Y]
+  B2 -. existence and author .-> X((X))
+  X -. request .-> Y((Y))
+  B2 -- published to A --> A2[A: v2 = S', adopted]
+```
+
+**52.A Identity by act (prerequisite, breaking)**
+- [x] 52.1 A new path always creates a Document; ingest no longer links to an
+  existing Document with the same content (revokes Decisions 6 and 10)
+- [x] 52.2 No copy-on-write fork: a write through any Link writes the Document
+  (revokes Decision 17); copy creates a Document with one Version and
+  `forked_from` + `forked_version`
+- [x] 52.3 Cross-space move and import no longer merge by content (revokes
+  Decision 22); `mergeHistoryTx` goes; re-import is idempotent by path
+- [x] 52.4 `AddStepVersion` only adds a Version while the job's Blob is still
+  current (race found in review)
+- [x] 52.4a Rename by copy + delete (S3 has no move): a file protocol client
+  that deletes the only place of a Document it copied within the provenance
+  window, the copy untouched, keeps the Document under the copy's place
+  (`renameByCopyTx`)
+- [x] 52.4b Tests of 52.A adapted; all six suites green (2026-11-11)
+
+**52.B Graph**
+- [ ] 52.5 Rule: a holder sees changes that descend from content their
+  Document holds in any Version. Derived from `document_versions.sha256`,
+  never stored. Empty files never join; widely held Blobs show a count and
+  expand on demand
+- [ ] 52.6 One query for the graph of a Document, computed in
+  `permissions.go` terms: full nodes where the caller can read the Document or
+  the Version was published to a Space they can read; otherwise existence only
+- [ ] 52.7 History graph UI: branches of other Documents, existence nodes,
+  compare, adopt (new Version on the same Blob, needs `write`; no merge of
+  content)
+
+**52.C Publishing and requests**
+- [ ] 52.8 `version_publications(document_id, version, space_id, published_by,
+  published_at)`: gives `view` and `download` on that one Version to those who
+  can view the holding Document in that Space. Revocable; an adopted Version
+  stays. Audited
+- [ ] 52.9 `change_requests` (requester, Version, state: open, granted,
+  declined, withdrawn) and `notifications` (per user, read state), with a
+  trigger for live updates; notification centre in the UI
+- [ ] 52.10 Search unchanged: published Versions are found only once adopted
+- [ ] 52.11 Server backup carries publications, requests and notifications;
+  Space bundles do not (they concern other Spaces). Imported history joins the
+  graph but announces nothing
+- [ ] 52.12 Tests: one case per row of the continuation rule per adapter;
+  model-based sequence test for identity; concurrent writes; visibility matrix
+  (holder with and without rights, share link, limited key, trashed, purged);
+  graph query cost on the 300,000 document data set
+
+**Breaks:** databases are recreated; identical files in one Space become
+separate Documents; bundle format version 8; Decisions 6, 10, 17, 22.
+
+**52.D Names in the change path, policies (after 52.A to 52.C)**
+- [ ] 52.13 `entry_events` (Link created, renamed, moved, trashed, restored;
+  old and new value, who, when), written in the transaction that makes the
+  change, append-only. A rename is a change like a new Version: holders see
+  that it happened, the name only once published, and apply it themselves
+- [ ] 52.14 Write policy split: one for people, one for plugins (same values,
+  rules stay in `write_policy_allows`; `pluginCaps` reads the plugin one).
+  Adopting is a write and obeys the policy of the adopting Space
+- [ ] 52.15 Space setting "isolated": its changes are announced to nobody and
+  it is shown no changes of others
+- [ ] 52.16 `tildoc request approve <id>` for the instance maintainer when the
+  author is disabled; audited with the CLI as actor
+
+**Answers of the owner (2026-11-11):**
+1. Existence shows author and time; never the file name. Accepted: whoever
+   holds the base content learns who changed a copy of it and when.
+2. Only the author publishes. With a disabled author the change stays hidden;
+   the maintainer can approve a request by its id on the command line.
+3. Isolation is a Space setting; immutability against people and against
+   plugins are separate settings.
+4. Nothing is ever applied to another holder's Document: they see a change
+   and apply it themselves. Renames are changes too.
+
+5. Inside its own Space a change is the current Version at once for everyone
+   with rights there; publishing concerns other Spaces only.
+6. The author can always publish, without a sharing permission. Accepted: a
+   Version is a whole state, so this also discloses earlier edits of others in
+   that Space.
+7. The publish list shows Space name and owner of Spaces the editor can't open.
+8. Permission changes are shown only in the Document's own Space.
+9. Order: 52.A and 52.B, then 52.C, then 52.D. Plan confirmed, breaking
+   existing behaviour accepted.
+
 ## Open Topics
 
 Collected 2026-11-08; each becomes a phase or step when picked up.
@@ -1976,6 +2084,26 @@ Collected 2026-11-08; each becomes a phase or step when picked up.
 - [ ] Admin backup list still polls (2 s) while a backup runs; move to an
   event like transfers.
 
+**Change graph (after Phase 52)**
+
+- [ ] **Merging change paths** (owner, 2026-11-11; not part of Phase 52). Any
+  number of paths can leave one node (three people working from the same
+  file); Phase 52 shows them and lets a holder adopt one whole. Merging two
+  paths into one Version comes later:
+  - A merged Version has two parents, and its content is new, so the second
+    parent can't be derived from hashes: it must be stored. Phase 52 already
+    stores where an adopted Version was taken from; a merge is the same
+    reference on a Version with new content. No git-like object store is
+    needed for this: Blobs are the objects, Versions the commits, Documents
+    the branches.
+  - The common ancestor of two paths is the node where they share a Blob,
+    which the graph knows. That is what a three-way merge needs.
+  - Scope (owner, 2026-11-11): text files only, merged three-way in the
+    editor. Binary formats (office files, PDFs, scans) are not merged; there a
+    path is adopted whole.
+  - UI idea: a merge window as an overlay like the search (Ctrl+Enter), both
+    paths side by side with the result.
+
 **Viewer and search**
 
 - [ ] In-document find skips pages whose server text lacks a term that
@@ -1993,23 +2121,23 @@ Collected 2026-11-08; each becomes a phase or step when picked up.
 | 3 | Overwrite | New version |
 | 4 | Sharing | Deferred; space-based access only |
 | 5 | S3 implementation | Own, Go stdlib |
-| 6 | Deduplication | SHA-256; known file in space → new link only |
+| 6 | Deduplication | revoked by 48 (was: known file in space → new link only). Bytes are still stored once per server |
 | 7 | Desktop protocols | WebDAV **and** SFTP |
 | 8 | Libraries | `golang.org/x/*`, `pkg/sftp`, `pgx/v5` |
 | 9 | TLS | nginx in front of HTTP adapters |
-| 10 | Duplicate in same space | One document, multiple links |
+| 10 | Duplicate in same space | revoked by 48 (was: one document, multiple links) |
 | 11 | Delete link | Only that link; document to trash with last link; all links visible |
 | 12 | Terminology | Space, Team, Folder, Document, Link (Blob internal) |
 | 13 | PDF text | poppler `pdftotext` |
 | 14 | Queue | Postgres (replaces Redis) |
 | 15 | Scope | Phases 0–6 incl. OCR |
 | 16 | Repo | git, one commit per phase; tests via Docker; no AWS SDK |
-| 17 | Write via multi-linked doc | Copy-on-write fork |
+| 17 | Write via multi-linked doc | revoked by 48: the write changes the document for all its links |
 | 18 | PDF viewer | pdf.js (`pdfjs-dist`) by default; browser viewer selectable per user |
 | 19 | UI font | Atkinson Hyperlegible Next only, self-hosted |
 | 20 | Access key secrets | 40 alphanumeric chars (no leading `-` that CLIs parse as a flag) |
 | 21 | Namespace | one `entries` table (folders + file placements), one name per folder |
-| 22 | Move into space with same content | merge into existing document, histories merged chronologically |
+| 22 | Move into space with same content | revoked by 48: the document moves and stays itself |
 | 23 | Shared processing state | accepted side channel (dedup reveals prior existence of identical bytes) |
 | 24 | Tags | central vocabulary, users create, admins rename/merge/delete; attached to documents |
 | 25 | Collections | personal or team-owned, reference documents, never grant access, read-only in WebDAV/SFTP |
@@ -2035,6 +2163,8 @@ Collected 2026-11-08; each becomes a phase or step when picked up.
 | 45 | Translations | UI first, server messages stay English for now; pull requests on i18next JSON files, compatible with Weblate |
 | 46 | REST API | everything is v1 while in development; breaking changes are a step to v2 |
 | 47 | Write policy | per space: open, append only, read only (data), frozen (everything); reversible by whoever manages the space, audited |
+| 48 | Identity | a Document is created by an act (upload to a new path, new file, copy) and continued only by a write addressed to it (path or id). Content never links, forks or merges Documents; a copy is one Version and names its origin (2026-11-11) |
+| 49 | Change graph | Documents sharing a Blob in any Version form one graph; holders see at once that and by whom a copy was changed, never the file name; content only once its author published it to their Space; nothing is applied to another holder's Document (2026-11-11) |
 
 ## Open Questions
 

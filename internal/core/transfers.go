@@ -217,14 +217,13 @@ func (s *Service) RunTransfer(ctx context.Context, id string) error {
 
 // ZipImportResult summarizes a ZIP import.
 type ZipImportResult struct {
-	Files        int `json:"files"`
-	Deduplicated int `json:"deduplicated"`
-	NewVersions  int `json:"new_versions"`
-	Folders      int `json:"folders"`
+	Files       int `json:"files"`
+	NewVersions int `json:"new_versions"`
+	Folders     int `json:"folders"`
 }
 
 // ImportZip unpacks a ZIP into a folder through the normal upload path
-// (deduplication, versions on name clashes, provenance per import batch).
+// (versions on name clashes, provenance per import batch).
 func (s *Service) ImportZip(ctx context.Context, p *Principal, folderID, file string, progress func(float64)) (*ZipImportResult, error) {
 	folder, err := s.GetFolder(ctx, p, folderID)
 	if err != nil {
@@ -280,9 +279,6 @@ func (s *Service) ImportZip(ctx context.Context, p *Principal, folderID, file st
 			return res, err
 		}
 		res.Files++
-		if r.Deduplicated {
-			res.Deduplicated++
-		}
 		if r.NewVersion {
 			res.NewVersions++
 		}

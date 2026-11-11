@@ -14,10 +14,10 @@ Arch Linux works natively.
 | Concept | Behaviour |
 |---------|-----------|
 | **Originals are sacred** | Uploaded bytes are never modified. Blobs are content-addressed (SHA-256). Derived data (text, searchable PDF) is stored separately. |
-| **Never store twice** | A file whose SHA-256 already exists in the space is not stored again; it only gets a new **Link** (folder + name) to the existing document. Across spaces the blob is shared, metadata is not. |
-| **Links** | A document can appear in several folders. Every document shows all its links (UI, WebDAV prop `tildoc:links`, S3 header `x-amz-meta-tildoc-links`). |
+| **Never store twice** | Content whose SHA-256 the server already holds is not stored or processed again. Every upload to a new path is still a **Document** of its own, with its own versions and tags: equal content never joins documents. Other documents with the same content are shown as places. |
+| **Links** | A document can be given further places in its space on purpose. Every document shows all its links (UI, WebDAV prop `tildoc:links`, S3 header `x-amz-meta-tildoc-links`); a write through any of them changes the document. |
 | **Versions** | Overwriting a file creates a new version (UI, S3 `PUT`, WebDAV `PUT`/`MOVE` over a file, SFTP posix-rename). Old versions stay downloadable/restorable. |
-| **Copy-on-write** | Writing through one link of a multi-linked document forks that link into its own document (history copied). |
+| **Copies** | A copy is a new document with the current content as its one version. It knows which document and version it was copied from; no bytes are stored again. |
 | **Provenance** | The path a file was imported at is kept forever. Files can be remapped freely and moved back with "Original location". |
 | **Trash** | Deleting a link removes only that link. A document goes to the trash with its last link and is purged after the retention period (default 30 days). Purging (also emptying the trash) deletes the content at once, incl. extracted text and OCR variants, unless another document still uses the same content; uploading it again later is processed from scratch. |
 
@@ -408,7 +408,8 @@ systemctl --user enable --now tildoc-mount.service
 ```
 
 Notes: S3 has no rename, so a rename via S3 is copy + delete. tildoc keeps
-document identity (the copy links the same document). WebDAV and SFTP rename
+document identity and history when the delete follows the copy within
+`TILDOC_PROVENANCE_WINDOW` and the copy was not changed. WebDAV and SFTP rename
 natively. `directory_markers = true` makes empty folders and `rmdir` work.
 Changes made elsewhere show up in the mount after `--dir-cache-time`.
 

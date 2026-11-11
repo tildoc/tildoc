@@ -16,24 +16,25 @@ import (
 
 // Document is the identity of a piece of content in a space.
 type Document struct {
-	ID           string        `json:"id"`
-	SpaceID      string        `json:"space_id"`
-	Version      int           `json:"version"`
-	SHA256       blob.SHA256   `json:"sha256"`
-	MD5          string        `json:"md5"`
-	Size         int64         `json:"size"`
-	MIME         string        `json:"mime"`
-	Status       string        `json:"status"`
-	ProcessError string        `json:"process_error,omitempty"`
-	Facts        []Fact        `json:"facts"`
-	Access       string        `json:"access"` // open | held | blocked (processing plugins)
-	CreatedAt    time.Time     `json:"created_at"`
-	UpdatedAt    time.Time     `json:"updated_at"`
-	DeletedAt    *time.Time    `json:"deleted_at"`
-	ForkedFrom   *string       `json:"forked_from"`
-	HasText      bool          `json:"has_text"`
-	Versions     []VersionInfo `json:"versions"`
-	Links        []LinkRef     `json:"links"`
+	ID            string        `json:"id"`
+	SpaceID       string        `json:"space_id"`
+	Version       int           `json:"version"`
+	SHA256        blob.SHA256   `json:"sha256"`
+	MD5           string        `json:"md5"`
+	Size          int64         `json:"size"`
+	MIME          string        `json:"mime"`
+	Status        string        `json:"status"`
+	ProcessError  string        `json:"process_error,omitempty"`
+	Facts         []Fact        `json:"facts"`
+	Access        string        `json:"access"` // open | held | blocked (processing plugins)
+	CreatedAt     time.Time     `json:"created_at"`
+	UpdatedAt     time.Time     `json:"updated_at"`
+	DeletedAt     *time.Time    `json:"deleted_at"`
+	ForkedFrom    *string       `json:"forked_from"`    // a copy: of this document,
+	ForkedVersion *int          `json:"forked_version"` // taken from this version
+	HasText       bool          `json:"has_text"`
+	Versions      []VersionInfo `json:"versions"`
+	Links         []LinkRef     `json:"links"`
 	// SameContent: places of other documents with identical current content
 	// (e.g. the same file uploaded to a personal and a team space; stored and
 	// processed once, but a separate document per space). Only places in
@@ -169,12 +170,12 @@ func (s *Service) GetDocument(ctx context.Context, p *Principal, id string) (*Do
 	err := s.DB.QueryRow(ctx, `
 		SELECT d.space_id::text, d.current_version, d.sha256, b.md5, b.size, b.mime,
 		       blob_status(d.sha256), blob_step_error(d.sha256),
-		       d.created_at, d.updated_at, d.deleted_at, d.forked_from::text,
+		       d.created_at, d.updated_at, d.deleted_at, d.forked_from::text, d.forked_version,
 		       t.sha256 IS NOT NULL
 		FROM document_heads d JOIN blobs b ON b.sha256=d.sha256
 		LEFT JOIN blob_texts t ON t.sha256=search_text_of(d.sha256)
 		WHERE d.id=$1`, id).Scan(&d.SpaceID, &d.Version, &sha, &md5, &d.Size, &d.MIME, &d.Status,
-		&d.ProcessError, &d.CreatedAt, &d.UpdatedAt, &d.DeletedAt, &d.ForkedFrom, &d.HasText)
+		&d.ProcessError, &d.CreatedAt, &d.UpdatedAt, &d.DeletedAt, &d.ForkedFrom, &d.ForkedVersion, &d.HasText)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errf(ErrNotFound, "document not found")
 	}
