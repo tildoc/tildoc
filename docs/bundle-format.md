@@ -39,10 +39,10 @@ old_path, new_path, at, actor_id}` (no `old_path` for `placed` and `restored`,
 no `new_path` for `trashed` and `removed`); a copy names the document and the
 version it was taken from (`copied_version` is empty once that version was
 purged); versions are `{version, sha256, created_at, created_by, source,
-meta, restored_from}`, with rising numbers, which may have gaps where a version was purged, referencing blobs;
+meta, restored_from, name}`, with rising numbers, which may have gaps where a version was purged, referencing blobs;
 `source` is one of `web`, `api`, `webdav`, `sftp`, `s3`, `rename`, `copy`,
 `restore`, `editor`, `office`, `plugin`, `drop`, `adopt`; `restored_from` (an earlier version number) can only be set when `source` is
-`restore`, and is empty if that version was purged; `taken_from`
+`restore`, and is empty if that version was purged; `name` (optional, at most 120 characters) is what its people call the version; `taken_from`
 (`{document, version}`: the version of another document whose content was
 taken over) only when `source` is `adopt`, and only for documents inside the
 bundle;

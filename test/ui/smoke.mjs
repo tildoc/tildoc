@@ -1275,6 +1275,11 @@ await step('changes elsewhere: ask, share, compare, take over', async () => {
 
   // which arrives by itself; compared first, then taken over as a new version
   await change.getByText('Shared with your space').waitFor();
+  // looked at read-only first
+  await change.getByRole('button', { name: 'Look at this version (read-only)' }).click();
+  const look = page.getByRole('dialog', { name: 'plan.txt (read-only)' });
+  await look.getByText('with a second line').waitFor();
+  await look.getByRole('button', { name: 'Close' }).click();
   await change.getByRole('button', { name: 'Take over' }).click();
   const cmp = page.getByRole('dialog');
   await cmp.locator('.diff .cm-content', { hasText: 'with a second line' }).waitFor();
@@ -1282,6 +1287,16 @@ await step('changes elsewhere: ask, share, compare, take over', async () => {
   await toast('Took the change over');
   await hist.getByText('Version 2').waitFor();
   await change.waitFor({ state: 'detached' });
+
+  // a version gets a name in place: click, type, Enter; an empty name takes it away
+  await hist.getByRole('button', { name: 'Version 2', exact: true }).click();
+  await hist.getByRole('textbox', { name: 'Name of version 2' }).fill("with mia's line");
+  await page.keyboard.press('Enter');
+  await hist.getByRole('button', { name: "with mia's line", exact: true }).waitFor();
+  await hist.getByRole('button', { name: "with mia's line", exact: true }).click();
+  await hist.getByRole('textbox', { name: 'Name of version 2' }).fill('');
+  await page.keyboard.press('Enter');
+  await hist.getByRole('button', { name: 'Version 2', exact: true }).waitFor();
 });
 
 await browser.close();

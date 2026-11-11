@@ -233,6 +233,27 @@ func (s *Server) purgeVersion(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// versionBody names a version.
+type versionBody struct {
+	Name string `json:"name"` // empty: back to its number
+}
+
+func (s *Server) renameVersion(w http.ResponseWriter, r *http.Request) error {
+	v, err := versionOf(r)
+	if err != nil {
+		return err
+	}
+	var b versionBody
+	if err := readJSON(r, &b); err != nil {
+		return err
+	}
+	d, err := s.Svc.RenameVersion(r.Context(), principal(r), r.PathValue("id"), v, b.Name)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, 200, d)
+}
+
 func (s *Server) auditEvents(w http.ResponseWriter, r *http.Request) error {
 	ev, err := s.Svc.ListAuditEvents(r.Context(), principal(r), r.URL.Query().Get("before"), queryInt(r, "limit", 100))
 	if err != nil {

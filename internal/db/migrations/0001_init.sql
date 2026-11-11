@@ -352,6 +352,8 @@ CREATE TABLE document_versions (
     created_by  uuid REFERENCES users ON DELETE SET NULL,
     source      text NOT NULL CHECK (source IN ('web', 'api', 'webdav', 'sftp', 's3', 'rename', 'copy', 'restore', 'editor', 'office', 'plugin', 'drop', 'adopt')),
     meta        jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(meta) = 'object'),
+    -- what its people call this version ("sent to the client"); NULL: its number
+    name        text CHECK (name <> '' AND length(name) <= 120),
     -- a restore re-adds the content of an earlier version of the same document
     restored_from integer CHECK (restored_from < version),
     PRIMARY KEY (document_id, version),
@@ -868,10 +870,23 @@ CREATE TRIGGER documents_event AFTER UPDATE ON documents FOR EACH ROW
           OR OLD.space_id IS DISTINCT FROM NEW.space_id)
     EXECUTE FUNCTION documents_event();
 
+-- Content held this widely joins nothing (a template, a logo): in hub spaces
+-- or more. Counted by space, so that nobody takes a tree apart by storing
+-- copies of their own; the number of versions looked at is bounded (20 times
+-- hub: more than that is widely held too).
+CREATE FUNCTION widely_held(sha bytea, hub int) RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT count(DISTINCT d.space_id) >= hub OR count(*) >= hub * 20
+    FROM (SELECT h.document_id FROM document_versions h WHERE h.sha256 = sha LIMIT hub * 20) x
+    JOIN documents d ON d.id = x.document_id
+$$;
+
 -- The documents joined to one by content, itself included: every live
 -- document outside isolated spaces that shares a blob with one of them. Empty
--- content and content held by hub versions or more joins nothing.
-CREATE FUNCTION joined_documents(doc uuid, hub int) RETURNS SETOF uuid LANGUAGE sql STABLE AS $$
+-- and widely held content joins nothing. (plpgsql: its plan is kept by the
+-- session; planning the nine joins costs ten times what running them does)
+CREATE FUNCTION joined_documents(doc uuid, hub int) RETURNS SETOF uuid LANGUAGE plpgsql STABLE AS $$
+BEGIN
+    RETURN QUERY
     WITH RECURSIVE j(id) AS (
         SELECT doc
         UNION
@@ -883,10 +898,19 @@ CREATE FUNCTION joined_documents(doc uuid, hub int) RETURNS SETOF uuid LANGUAGE 
         JOIN document_versions v2 ON v2.sha256 = v1.sha256
         JOIN documents o ON o.id = v2.document_id AND o.deleted_at IS NULL
         JOIN spaces os ON os.id = o.space_id AND NOT os.isolated
-        WHERE (SELECT count(*) FROM (SELECT 1 FROM document_versions h WHERE h.sha256 = v1.sha256 LIMIT hub) x) < hub
+        WHERE NOT widely_held(v1.sha256, hub)
     )
-    SELECT id FROM j
-$$;
+    SELECT j.id FROM j;
+END $$;
+
+-- a version got a name: the views of its document show it
+CREATE FUNCTION versions_named() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM notify_space(d.space_id, d.id, false) FROM documents d WHERE d.id = NEW.document_id;
+    RETURN NULL;
+END $$;
+CREATE TRIGGER versions_named AFTER UPDATE OF name ON document_versions FOR EACH ROW
+    WHEN (OLD.name IS DISTINCT FROM NEW.name) EXECUTE FUNCTION versions_named();
 
 -- When a user last looked at the tree of a document: what is newer elsewhere
 -- is marked in file lists.

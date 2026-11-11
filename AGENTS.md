@@ -108,6 +108,9 @@ When the user requests a programming task, **do not start coding immediately.**
   equal content shares the Blob only. A copy is one Version with
   `copied_from` + `copied_version`. Client save patterns are matched by path
   (`reviveTx`, `retireLinkTx`, `renameByCopyTx`), never by content.
+- **History:** `docs/history.md` is the reference for Versions, the tree,
+  visibility and publishing, with its invariants, known costs and blind
+  spots. Keep it in step with every change to them.
 - **Change graph** (`internal/core/changes.go`): Documents holding the same
   Blob in any Version are joined (SQL `joined_documents`, the only place
   that walks the join) and show the same tree: all Versions of all of them,
@@ -175,6 +178,8 @@ When the user requests a programming task, **do not start coding immediately.**
   importing older exports is mandatory: add version upgraders, never break it.
   `TestBackupCoversEveryColumn` fails for any new column until it is handled.
 - **Database roles:** the application runs as `tildoc_app`, never the owner.
+  A migration edited after it was applied is refused (`schema_migrations.checksum`):
+  recreate development databases after changing `0001_init.sql`.
   Only `tildoc migrate` (`TILDOC_MIGRATE_DATABASE_URL`) changes the schema and
   applies `internal/db/grants.sql`; `serve`/`worker` refuse a schema that is
   behind. No DDL at runtime. Tests run as `tildoc_app`; `Env.Owner(t)` is for

@@ -77,6 +77,9 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
 		return err
 	}
+	if _, err := conn.Exec(ctx, `ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS checksum text`); err != nil {
+		return err
+	}
 	entries, err := fs.Glob(migrationsFS, "migrations/*.sql")
 	if err != nil {
 		return err
@@ -84,16 +87,23 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	sort.Strings(entries)
 	for _, name := range entries {
 		version := strings.TrimSuffix(strings.TrimPrefix(name, "migrations/"), ".sql")
-		var exists bool
-		if err := conn.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=$1)`, version).Scan(&exists); err != nil {
-			return err
-		}
-		if exists {
-			continue
-		}
 		sqlText, err := migrationsFS.ReadFile(name)
 		if err != nil {
 			return err
+		}
+		sum := checksum(sqlText)
+		var applied *string
+		err = conn.QueryRow(ctx, `SELECT coalesce(checksum, '') FROM schema_migrations WHERE version=$1`, version).Scan(&applied)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if applied != nil {
+			if *applied != sum {
+				// an applied migration can't be applied again: the schema it left is not the one this binary expects
+				return fmt.Errorf("migration %s was changed after it was applied to this database: "+
+					"recreate the database (during development migrations are edited in place)", version)
+			}
+			continue
 		}
 		tx, err := conn.Begin(ctx)
 		if err != nil {
@@ -103,7 +113,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 			tx.Rollback(ctx)
 			return fmt.Errorf("migration %s: %w", version, err)
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES($1)`, version); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version, checksum) VALUES($1, $2)`, version, sum); err != nil {
 			tx.Rollback(ctx)
 			return err
 		}
@@ -129,28 +139,40 @@ func SetRuntimeRole(ctx context.Context, pool *pgxpool.Pool, password string) er
 	})
 }
 
+// checksum of a migration as it was applied.
+func checksum(sqlText []byte) string {
+	h := sha256.Sum256(sqlText)
+	return hex.EncodeToString(h[:])
+}
+
 // CheckSchema reports a database that `tildoc migrate` has not brought up to
-// this binary's schema. The application can't migrate it itself.
+// this binary's schema, or that was migrated with other migrations than this
+// binary's. The application can't migrate it itself.
 func CheckSchema(ctx context.Context, pool *pgxpool.Pool) error {
 	entries, err := fs.Glob(migrationsFS, "migrations/*.sql")
 	if err != nil {
 		return err
 	}
-	versions := make([]string, len(entries))
+	versions, sums := make([]string, len(entries)), make([]string, len(entries))
 	for i, name := range entries {
 		versions[i] = strings.TrimSuffix(strings.TrimPrefix(name, "migrations/"), ".sql")
+		sqlText, err := migrationsFS.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		sums[i] = checksum(sqlText)
 	}
 	var missing int
-	err = pool.QueryRow(ctx, `SELECT count(*) FROM unnest($1::text[]) v
-		WHERE v NOT IN (SELECT version FROM schema_migrations)`, versions).Scan(&missing)
+	err = pool.QueryRow(ctx, `SELECT count(*) FROM unnest($1::text[], $2::text[]) m(v, sum)
+		WHERE NOT EXISTS (SELECT 1 FROM schema_migrations s WHERE s.version = m.v AND s.checksum = m.sum)`, versions, sums).Scan(&missing)
 	var pe *pgconn.PgError
-	if errors.As(err, &pe) && pe.Code == "42P01" { // no schema_migrations yet
+	if errors.As(err, &pe) && (pe.Code == "42P01" || pe.Code == "42703") { // no schema_migrations yet, or without checksums
 		missing = len(versions)
 	} else if err != nil {
 		return err
 	}
 	if missing > 0 {
-		return errors.New("the database schema is behind this version: run `tildoc migrate`")
+		return errors.New("the database schema is not the one of this version: run `tildoc migrate`")
 	}
 	return nil
 }

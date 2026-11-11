@@ -130,6 +130,7 @@ func (s *Server) routes(mux *http.ServeMux) []string {
 	h("POST /api/v1/documents/{id}/versions", s.authed(s.addVersion))
 	h("POST /api/v1/documents/{id}/versions/{v}/restore", s.authed(s.restoreVersion))
 	h("DELETE /api/v1/documents/{id}/versions/{v}", s.authed(s.purgeVersion))
+	h("PATCH /api/v1/documents/{id}/versions/{v}", s.authed(s.renameVersion))
 	h("GET /api/v1/documents/{id}/changes", s.authed(s.documentChanges))
 	h("GET /api/v1/documents/{id}/events", s.authed(s.documentEvents))
 	h("GET /api/v1/documents/{id}/events/{event}/publication", s.authed(s.renameHolders))

@@ -24,6 +24,7 @@ type Service struct {
 	Log     *slog.Logger
 	Plugins *PluginRegistry
 	now     func() time.Time
+	nodes   nodeCache // changes.go
 }
 
 // New creates a Service.

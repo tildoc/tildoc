@@ -2040,13 +2040,41 @@ something new is marked in the file list.
   /documents/{id}/changes/seen`); no animation with `prefers-reduced-motion`
 - [x] 52.34 Tests written: core (tree, earlier Versions asked for and
   published, marker), layout, UI smoke step
-- [ ] 52.35 Suites run and green; still to do: measure `joined_documents` and the marker query
-  on `perf_graph`
+- [x] 52.35 Measured on `perf_graph` (300,000 Documents, 450,000 Versions):
+  `joined_documents` 7 ms for a Document that shares nothing, 25 ms for a
+  set of 49 with 289 Versions; the marker for 200 files of a folder that
+  share nothing 16 ms; worst case 0.8 s (49 listed files of one large set,
+  nothing new: the set is walked once per file). See `docs/history.md`
 - Decided by the owner: Versions of other Documents from before they met show
   as existing (author, time); any node can be asked for and published; the
   marker counts only what is new in other Documents
 - Later (owner's idea): delete a path of the tree so that it disappears for
   everyone
+
+**52.H Schema check, read-only view, names of Versions, the history document**
+- [x] 52.36 `schema_migrations.checksum`: `migrate` refuses a migration that
+  was edited after it was applied, `serve`/`worker` refuse such a database
+  (a rebuilt binary on an old development database failed silently before)
+- [x] 52.37 A Version of another file is looked at read-only (History tab,
+  `ChangeViewDialog`; the change content endpoint serves `inline=1`). Own
+  earlier Versions were read-only already
+- [x] 52.38 A Version can be named (`document_versions.name`, `PATCH
+  /documents/{id}/versions/{v}`, needs write): click on its title in the
+  History tab, Enter applies, an empty name takes it away. In bundles and
+  backups; in the tree elsewhere only with rights on that Document
+- [x] 52.39 The event hub asks for the joined set only for Documents that
+  share content (every upload passes there since 52.29)
+- [x] 52.40 `docs/history.md`: the model in one place, with what can be
+  optimized and the blind spots
+- [x] 52.41 From the blind spots and costs in `docs/history.md`: widely held
+  is counted by Space (`widely_held`; copies in one Space no longer cut a
+  tree); `joined_documents` keeps its plan (plpgsql, 7 ms to under 1 ms);
+  a cut tree says so (`truncated`); reading the content of a node remembers
+  the walk for 30 s, rights checked each time; the marker walks each joined
+  set once; a model test that all Documents of a set show the same contents
+- Left for the owner to decide (`docs/history.md`, blind spot 1): whether
+  Documents of people who never worked together are joined at all
+- [x] 52.42 Suites run and green
 
 **52.F The open points of 52.B to 52.D**
 - [x] 52.21 A rename can be published and asked for like a Version

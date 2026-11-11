@@ -357,7 +357,7 @@ func (s *Server) changeContent(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer f.Close()
-	ServeContent(w, r, f, ci.Name, ci.MIME, ci.MD5, ci.ModTime, Attachment)
+	ServeContent(w, r, f, ci.Name, ci.MIME, ci.MD5, ci.ModTime, s.disposition(r))
 	return nil
 }
 

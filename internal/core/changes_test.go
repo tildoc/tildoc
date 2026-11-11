@@ -2,7 +2,11 @@ package core_test
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"maps"
+	"math/rand"
 	"strconv"
 	"strings"
 	"testing"
@@ -431,14 +435,109 @@ func TestFolderMovesAreInTheHistoryOfItsFiles(t *testing.T) {
 func TestWidelyHeldContentJoinsNothing(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	a := f.put(t, f.alice, f.home.ID, "/vorlage.txt", "the template everyone has")
-	for i := 0; i < 49; i++ {
-		f.put(t, f.bob, f.bhome.ID, "/v"+strconv.Itoa(i)+".txt", "the template everyone has")
+	const tpl = "the template everyone has"
+	a := f.put(t, f.alice, f.home.ID, "/vorlage.txt", tpl)
+	// many copies in one space are one holder: nobody takes a tree apart by storing copies
+	for i := 0; i < 60; i++ {
+		f.put(t, f.bob, f.bhome.ID, "/v"+strconv.Itoa(i)+".txt", tpl)
 	}
 	f.put(t, f.bob, f.bhome.ID, "/v0.txt", "filled in")
 	g := ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID))
-	if g.WidelyHeld != 50 || len(g.Changes) != 0 {
+	if g.WidelyHeld != 0 || len(g.Changes) != 1 || len(g.Held) != 60 || g.Truncated {
+		t.Fatalf("copies in one space: widely held %d, changes %d, held %d", g.WidelyHeld, len(g.Changes), len(g.Held))
+	}
+	// held in 50 spaces: it joins nothing
+	for i := 0; i < 48; i++ {
+		sp := ck(f.svc.CreateSpace(f.ctx, f.bob, "bob-"+strconv.Itoa(i), "Bob "+strconv.Itoa(i), ""))
+		f.put(t, f.bob, sp.ID, "/vorlage.txt", tpl)
+	}
+	g = ck(f.svc.DocumentChanges(f.ctx, f.alice, a.File.DocumentID))
+	if g.WidelyHeld != 61+48 || len(g.Changes) != 0 || len(g.Held) != 0 {
 		t.Fatalf("widely held: %d, changes %+v", g.WidelyHeld, g.Changes)
+	}
+}
+
+// Every document of a joined set shows the same nodes: the contents of all
+// of them. Checked against a model after random writes.
+func TestJoinedDocumentsShowTheSameTree(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	spaces := []string{f.home.ID, ck(f.svc.CreateSpace(f.ctx, f.alice, "alice-b", "B", "")).ID, ck(f.svc.CreateSpace(f.ctx, f.alice, "alice-c", "C", "")).ID}
+	rnd := rand.New(rand.NewSource(52))
+	docs := map[string]string{}           // "space/path" -> document id
+	holds := map[string]map[string]bool{} // document id -> its contents
+	for i := 0; i < 80; i++ {
+		sp, name, content := spaces[rnd.Intn(len(spaces))], "/f"+strconv.Itoa(rnd.Intn(3))+".txt", "content "+strconv.Itoa(rnd.Intn(9))
+		id := f.put(t, f.alice, sp, name, content).File.DocumentID
+		docs[sp+name] = id
+		if holds[id] == nil {
+			holds[id] = map[string]bool{}
+		}
+		holds[id][content] = true
+	}
+	// the model: documents sharing a content are joined, and so on
+	set := map[string]string{}
+	for id := range holds {
+		set[id] = id
+	}
+	for changed := true; changed; {
+		changed = false
+		for a := range holds {
+			for b := range holds {
+				if set[a] < set[b] {
+					for c := range holds[a] {
+						if holds[b][c] {
+							set[b], changed = set[a], true
+						}
+					}
+				}
+			}
+		}
+	}
+	sha := func(content string) string {
+		h := sha256.Sum256([]byte(content))
+		return hex.EncodeToString(h[:])
+	}
+	for id := range holds {
+		want := map[string]bool{}
+		for other, cs := range holds {
+			if set[other] == set[id] {
+				for c := range cs {
+					want[sha(c)] = true
+				}
+			}
+		}
+		got := map[string]bool{}
+		for _, v := range ck(f.svc.GetDocument(f.ctx, f.alice, id)).Versions {
+			got[v.SHA256.Hex()] = true
+		}
+		g := ck(f.svc.DocumentChanges(f.ctx, f.alice, id))
+		for _, c := range g.Changes {
+			if c.Kind == "content" {
+				got[c.SHA256.Hex()] = true
+			}
+		}
+		if !maps.Equal(got, want) {
+			t.Fatalf("document %s shows %d contents, its joined set has %d", id, len(got), len(want))
+		}
+		// every node hangs on one that is there: nothing points outside the answer
+		nodes := map[core.ChangeOrigin]bool{{}: true}
+		for _, v := range ck(f.svc.GetDocument(f.ctx, f.alice, id)).Versions {
+			nodes[core.ChangeOrigin{Version: v.Version}] = true
+		}
+		for _, c := range g.Changes {
+			nodes[core.ChangeOrigin{Key: c.Key, Version: c.Version}] = true
+		}
+		for _, c := range g.Changes {
+			if !nodes[c.From] {
+				t.Fatalf("a node of %s continues from one that is not there: %+v", id, c)
+			}
+		}
+		for _, j := range g.Joins {
+			if !nodes[j.From] || !nodes[j.To] {
+				t.Fatalf("an edge of %s leaves the tree: %+v", id, j)
+			}
+		}
 	}
 }
 
@@ -536,6 +635,9 @@ func TestSameContentElsewhereIsShown(t *testing.T) {
 
 	// an isolated space meets nothing
 	ck(f.svc.UpdateSpaceSettings(f.ctx, f.bob, f.bhome.ID, core.SpaceSettings{Isolated: true}))
+	// what bob just read is closed to him at once, although the walk to it is remembered
+	_, _, err = f.svc.OpenChange(f.ctx, f.bob, b.File.DocumentID, first.Ref)
+	wantKind(t, err, core.ErrNotFound)
 	if g = ck(f.svc.DocumentChanges(f.ctx, f.alice, mine.File.DocumentID)); len(g.Held) != 1 {
 		t.Fatalf("an isolated space takes no part: %+v", g)
 	}
@@ -574,4 +676,56 @@ func TestChangedElsewhereIsMarkedUntilSeen(t *testing.T) {
 	wantKind(t, err, core.ErrInvalid)
 	_, err = f.svc.ChangedElsewhere(f.ctx, f.alice, make([]string, 501))
 	wantKind(t, err, core.ErrInvalid)
+}
+
+// A version can be given a name by who may write; it travels with the
+// document and shows elsewhere only with rights on it.
+func TestVersionsCanBeNamed(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	a := f.put(t, f.alice, f.home.ID, "/a.txt", "base")
+	f.put(t, f.alice, f.home.ID, "/a.txt", "final")
+	b := f.put(t, f.bob, f.bhome.ID, "/b.txt", "base")
+	work := ck(f.svc.CreateSpace(f.ctx, f.alice, "alice-work", "Work", ""))
+	w := f.put(t, f.alice, work.ID, "/w.txt", "base")
+
+	name := func(d *core.Document, version int) string {
+		for _, v := range d.Versions {
+			if v.Version == version {
+				return v.Name
+			}
+		}
+		return "?"
+	}
+	d := ck(f.svc.RenameVersion(f.ctx, f.alice, a.File.DocumentID, 2, "  sent to the client "))
+	if name(d, 2) != "sent to the client" || name(d, 1) != "" || d.Version != 2 {
+		t.Fatalf("named: %+v", d.Versions)
+	}
+	_, err := f.svc.RenameVersion(f.ctx, f.alice, a.File.DocumentID, 2, strings.Repeat("x", 121))
+	wantKind(t, err, core.ErrInvalid)
+	_, err = f.svc.RenameVersion(f.ctx, f.alice, a.File.DocumentID, 2, "two\nlines")
+	wantKind(t, err, core.ErrInvalid)
+	_, err = f.svc.RenameVersion(f.ctx, f.alice, a.File.DocumentID, 9, "x")
+	wantKind(t, err, core.ErrNotFound)
+	_, err = f.svc.RenameVersion(f.ctx, f.bob, a.File.DocumentID, 2, "bob was here")
+	wantKind(t, err, core.ErrNotFound)
+
+	// in the tree: with rights on the document, not without
+	for _, c := range ck(f.svc.DocumentChanges(f.ctx, f.alice, w.File.DocumentID)).Changes {
+		if c.Version == 2 && c.Label != "sent to the client" {
+			t.Fatalf("the name of a version of her own other file: %+v", c)
+		}
+	}
+	raw, _ := json.Marshal(ck(f.svc.DocumentChanges(f.ctx, f.bob, b.File.DocumentID)))
+	if strings.Contains(string(raw), "sent to the client") {
+		t.Fatalf("the name of a version without rights: %s", raw)
+	}
+
+	// an empty name takes it away; a frozen space takes no names
+	if d = ck(f.svc.RenameVersion(f.ctx, f.alice, a.File.DocumentID, 2, "")); name(d, 2) != "" {
+		t.Fatalf("name taken away: %+v", d.Versions)
+	}
+	ck(f.svc.UpdateSpaceSettings(f.ctx, f.alice, f.home.ID, core.SpaceSettings{WritePolicy: core.WriteFrozen}))
+	_, err = f.svc.RenameVersion(f.ctx, f.alice, a.File.DocumentID, 2, "x")
+	wantKind(t, err, core.ErrForbidden)
 }

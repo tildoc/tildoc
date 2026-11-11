@@ -52,6 +52,16 @@ func TestCheckSchema(t *testing.T) {
 	if err := db.CheckSchema(ctx, env.Pool); err != nil {
 		t.Fatal(err)
 	}
+	// a migration edited after it was applied: the schema is not this binary's
+	if _, err := env.Owner(t).Exec(ctx, `UPDATE schema_migrations SET checksum = 'other'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CheckSchema(ctx, env.Pool); err == nil || !strings.Contains(err.Error(), "tildoc migrate") {
+		t.Fatalf("changed migration: %v", err)
+	}
+	if err := db.Migrate(ctx, env.Owner(t)); err == nil || !strings.Contains(err.Error(), "was changed after it was applied") {
+		t.Fatalf("migrate over a changed migration: %v", err)
+	}
 	if _, err := env.Owner(t).Exec(ctx, `DELETE FROM schema_migrations`); err != nil {
 		t.Fatal(err)
 	}

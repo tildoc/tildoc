@@ -8,6 +8,7 @@ import (
 	"path"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -31,12 +32,54 @@ import (
 // after it joined is a change too (from entry_events). Its new name shows
 // only with rights on that document; the holder applies it themselves.
 
-// changeHubLimit: content held by this many versions or more joins nothing
-// (a template, a logo): it would tie unrelated documents together.
+// changeHubLimit: content held in this many spaces or more joins nothing
+// (a template, a logo): it would tie unrelated documents together. The rule
+// is SQL widely_held.
 const changeHubLimit = 50
 
-// changeRowLimit bounds the answer.
+// changeRowLimit bounds the answer (ChangeGraph.Truncated says when it did).
 const changeRowLimit = 1000
+
+// nodeTTL: how long a resolved reference is believed to be part of the
+// document's tree. Rights are checked on every use, only the walk is saved.
+const nodeTTL = 30 * time.Second
+
+// nodeCache remembers which version a changeRef of a document names. Reading
+// the content of a change comes in many requests (ranges of a PDF); each
+// would walk the whole tree for it. What it holds depends on no caller.
+type nodeCache struct {
+	mu sync.Mutex
+	m  map[string]cachedNode
+}
+
+type cachedNode struct {
+	n     changeNode
+	until time.Time
+}
+
+const nodeCacheSize = 4096
+
+func (c *nodeCache) get(key string, now time.Time) (changeNode, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.m[key]
+	if !ok || now.After(e.until) {
+		delete(c.m, key)
+		return changeNode{}, false
+	}
+	return e.n, true
+}
+
+func (c *nodeCache) put(key string, n changeNode, now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.m == nil || len(c.m) >= nodeCacheSize { // full: start over, entries are short-lived
+		c.m = map[string]cachedNode{}
+	}
+	// only what names the version: nothing a caller's rights decided
+	c.m[key] = cachedNode{until: now.Add(nodeTTL), n: changeNode{docID: n.docID, spaceID: n.spaceID, sha: n.sha,
+		c: Change{Kind: n.c.Kind, Version: n.c.Version, CreatedAt: n.c.CreatedAt}}}
+}
 
 // kinds of change
 const (
@@ -60,6 +103,7 @@ type Change struct {
 	Request   string       `json:"request,omitempty"` // the caller's latest request for it: open, granted, declined, withdrawn
 	// with Readable or Published
 	Size   int64        `json:"size,omitempty"`
+	MIME   string       `json:"mime,omitempty"`
 	SHA256 *blob.SHA256 `json:"sha256,omitempty"`
 	// with Readable
 	DocumentID string `json:"document_id,omitempty"`
@@ -68,6 +112,7 @@ type Change struct {
 	Path       string `json:"path,omitempty"`
 	LinkID     string `json:"link_id,omitempty"`
 	FolderID   string `json:"folder_id,omitempty"`
+	Label      string `json:"label,omitempty"` // the name its people gave the version
 	// Kind name, with Readable or Published
 	NewName string `json:"new_name,omitempty"`
 }
@@ -98,6 +143,8 @@ type ChangeGraph struct {
 	Held []Holding `json:"held"`
 	// Joins: a path that runs into a node that is there already.
 	Joins []ChangeJoin `json:"joins"`
+	// Truncated: the tree is larger than one answer holds; part of it is missing.
+	Truncated bool `json:"truncated"`
 	// WidelyHeld: so many versions on this server hold the document's current
 	// content that it joins nothing (0: it joins).
 	WidelyHeld int `json:"widely_held"`
@@ -168,7 +215,7 @@ func (s *Service) DocumentChanges(ctx context.Context, p *Principal, docID strin
 		return nil, err
 	}
 	nodes := set.nodes
-	g := &ChangeGraph{Held: []Holding{}, Joins: append([]ChangeJoin{}, set.joins...)}
+	g := &ChangeGraph{Held: []Holding{}, Joins: append([]ChangeJoin{}, set.joins...), Truncated: set.more}
 	for _, h := range set.held {
 		if !h.Readable {
 			h.TheirVersion, h.DocumentID, h.SpaceID, h.Name, h.Path, h.LinkID, h.FolderID = 0, "", "", "", "", "", ""
@@ -176,18 +223,16 @@ func (s *Service) DocumentChanges(ctx context.Context, p *Principal, docID strin
 		g.Held = append(g.Held, h)
 	}
 	// content held this widely joins nothing: say so instead of showing an empty graph
-	if err := s.DB.QueryRow(ctx, `SELECT count(*) FROM (SELECT 1 FROM document_versions h
-		JOIN document_heads d ON d.sha256 = h.sha256 WHERE d.id = $1 LIMIT 100000) x`, docID).Scan(&g.WidelyHeld); err != nil {
+	if err := s.DB.QueryRow(ctx, `SELECT CASE WHEN b.size > 0 AND widely_held(d.sha256, $2)
+		THEN (SELECT count(*) FROM (SELECT 1 FROM document_versions h WHERE h.sha256 = d.sha256 LIMIT 100000) x) ELSE 0 END
+		FROM document_heads d JOIN blobs b ON b.sha256 = d.sha256 WHERE d.id = $1`, docID, changeHubLimit).Scan(&g.WidelyHeld); err != nil {
 		return nil, err
-	}
-	if g.WidelyHeld < changeHubLimit {
-		g.WidelyHeld = 0
 	}
 	out := make([]Change, 0, len(nodes))
 	for _, n := range nodes {
 		c := n.c
 		if !c.Readable {
-			c.DocumentID, c.SpaceID, c.Name, c.Path, c.LinkID, c.FolderID = "", "", "", "", "", ""
+			c.DocumentID, c.SpaceID, c.Name, c.Path, c.LinkID, c.FolderID, c.Label = "", "", "", "", "", "", ""
 		}
 		if !c.Readable && !c.Published {
 			c.NewName = ""
@@ -196,7 +241,7 @@ func (s *Service) DocumentChanges(ctx context.Context, p *Principal, docID strin
 			sha := n.sha
 			c.SHA256 = &sha
 		} else {
-			c.Size = 0
+			c.Size, c.MIME = 0, ""
 		}
 		out = append(out, c)
 	}
@@ -207,6 +252,7 @@ func (s *Service) DocumentChanges(ctx context.Context, p *Principal, docID strin
 // changeSet is the tree of a document as the caller may see it.
 type changeSet struct {
 	nodes []changeNode // the versions and renames of the other documents
+	more  bool         // there are more versions than one answer holds
 	held  []Holding    // where other documents hold this one's content
 	joins []ChangeJoin // where a path runs into a node that is there already
 }
@@ -263,8 +309,8 @@ func (s *Service) changeNodes(ctx context.Context, p *Principal, docID string) (
 		       coalesce((SELECT cr.status FROM change_requests cr WHERE cr.document_id = o.id AND cr.version = v.version
 		                 AND cr.for_document_id = $1 AND cr.requested_by = $5::uuid ORDER BY cr.created_at DESC LIMIT 1), ''),
 		       coalesce(l.name, ''), CASE WHEN l.id IS NULL THEN '' ELSE folder_path(l.parent_id) || '/' || l.name END,
-		       coalesce(l.id::text, ''), coalesce(l.parent_id::text, ''),
-		       b.size > 0 AND (SELECT count(*) FROM (SELECT 1 FROM document_versions h WHERE h.sha256 = v.sha256 LIMIT $3) x) < $3
+		       coalesce(l.id::text, ''), coalesce(l.parent_id::text, ''), b.mime, coalesce(v.name, ''),
+		       b.size > 0 AND NOT widely_held(v.sha256, $3)
 		FROM joined_documents($1, $3) j
 		JOIN documents o ON o.id = j AND o.id <> $1
 		JOIN document_versions v ON v.document_id = o.id
@@ -273,7 +319,7 @@ func (s *Service) changeNodes(ctx context.Context, p *Principal, docID string) (
 		LEFT JOIN LATERAL (SELECT e.id, e.name, e.parent_id FROM entries e
 			WHERE o.space_id = ANY($2::uuid[]) AND e.document_id = o.id AND e.kind = 'link' AND e.deleted_at IS NULL
 			ORDER BY e.created_at, e.id LIMIT 1) l ON true
-		ORDER BY o.created_at, o.id, v.version LIMIT $4`, docID, readable, changeHubLimit, changeRowLimit, p.userRef())
+		ORDER BY o.created_at, o.id, v.version LIMIT $4`, docID, readable, changeHubLimit, changeRowLimit+1, p.userRef())
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +330,7 @@ func (s *Service) changeNodes(ctx context.Context, p *Principal, docID string) (
 		var n changeNode
 		var raw []byte
 		if err := rows.Scan(&n.docID, &n.spaceID, &n.c.Version, &raw, &n.c.Size, &n.c.CreatedAt, &n.c.Author,
-			&n.c.Readable, &n.c.Published, &n.c.Request, &n.c.Name, &n.c.Path, &n.c.LinkID, &n.c.FolderID, &n.joins); err != nil {
+			&n.c.Readable, &n.c.Published, &n.c.Request, &n.c.Name, &n.c.Path, &n.c.LinkID, &n.c.FolderID, &n.c.MIME, &n.c.Label, &n.joins); err != nil {
 			return nil, err
 		}
 		n.sha = blob.SHA256(raw)
@@ -299,6 +345,9 @@ func (s *Service) changeNodes(ctx context.Context, p *Principal, docID string) (
 		return nil, err
 	}
 	rows.Close()
+	if len(nodes) > changeRowLimit {
+		nodes, set.more = nodes[:changeRowLimit], true
+	}
 
 	// Each version is a node of the tree: one that is there already (at) or a
 	// new one, continuing from the version before it in its document.
@@ -431,24 +480,48 @@ func (s *Service) ChangedElsewhere(ctx context.Context, p *Principal, ids []stri
 	if err != nil {
 		return nil, err
 	}
-	// most documents share no content: asked first, by index, before the tree
+	// most documents share no content: asked first, by index, before any tree
 	rows, err := s.DB.Query(ctx, `
 		SELECT d.id::text FROM documents d
 		JOIN spaces s ON s.id = d.space_id AND NOT s.isolated
-		LEFT JOIN history_seen hs ON hs.document_id = d.id AND hs.user_id = $3::uuid
 		WHERE d.id = ANY($1::uuid[]) AND d.space_id = ANY($2::uuid[]) AND d.deleted_at IS NULL
 		  AND EXISTS (SELECT 1 FROM document_versions mv JOIN blobs b ON b.sha256 = mv.sha256 AND b.size > 0
 		              JOIN document_versions ov ON ov.sha256 = mv.sha256 AND ov.document_id <> d.id WHERE mv.document_id = d.id)
-		  AND EXISTS (SELECT 1 FROM joined_documents(d.id, $4) j WHERE j <> d.id AND (
-		        EXISTS (SELECT 1 FROM document_versions v WHERE v.document_id = j AND v.created_at > coalesce(hs.seen_at, d.created_at)
-		                AND NOT EXISTS (SELECT 1 FROM document_versions m WHERE m.document_id = d.id AND m.sha256 = v.sha256))
-		        OR EXISTS (SELECT 1 FROM entry_events e WHERE e.document_id = j AND e.kind = 'renamed'
-		                   AND e.at > coalesce(hs.seen_at, d.created_at))))`,
-		ids, readable, p.userRef(), changeHubLimit)
+		ORDER BY d.id`, ids, readable)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	left, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	// Joined documents have the same set: it is walked once and answers for
+	// all of them that are listed.
+	for len(left) > 0 {
+		var set, news []string
+		err := s.DB.QueryRow(ctx, `
+			WITH j AS MATERIALIZED (SELECT j AS id FROM joined_documents($1, $4) j)
+			SELECT ARRAY(SELECT id::text FROM j), ARRAY(
+				SELECT d.id::text FROM documents d
+				LEFT JOIN history_seen hs ON hs.document_id = d.id AND hs.user_id = $3::uuid
+				WHERE d.id = ANY($2::uuid[]) AND d.id IN (SELECT id FROM j) AND (
+				    EXISTS (SELECT 1 FROM j JOIN document_versions v ON v.document_id = j.id
+				            WHERE j.id <> d.id AND v.created_at > coalesce(hs.seen_at, d.created_at)
+				              AND NOT EXISTS (SELECT 1 FROM document_versions m WHERE m.document_id = d.id AND m.sha256 = v.sha256))
+				    OR EXISTS (SELECT 1 FROM j JOIN entry_events e ON e.document_id = j.id
+				               WHERE j.id <> d.id AND e.kind = 'renamed' AND e.at > coalesce(hs.seen_at, d.created_at))))`,
+			left[0], left, p.userRef(), changeHubLimit).Scan(&set, &news)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, news...)
+		in := map[string]bool{left[0]: true}
+		for _, id := range set {
+			in[id] = true
+		}
+		left = slices.DeleteFunc(left, func(id string) bool { return in[id] })
+	}
+	return out, nil
 }
 
 // MarkHistorySeen: the caller has looked at the tree of a document.
@@ -479,9 +552,40 @@ func (s *Service) changeByRef(ctx context.Context, p *Principal, docID, ref stri
 	return nil, errf(ErrNotFound, "change not found")
 }
 
-// readableChange finds a change whose content the caller may read as a file.
-func (s *Service) readableChange(ctx context.Context, p *Principal, docID, ref string) (*changeNode, error) {
+// nodeByRef is changeByRef for reading: the walk through the tree is saved
+// for nodeTTL. What the caller may do with the node is checked by the caller,
+// every time; that they can open the space of their document, here.
+func (s *Service) nodeByRef(ctx context.Context, p *Principal, docID, ref string) (*changeNode, error) {
+	key := docID + ":" + ref
+	if n, ok := s.nodes.get(key, time.Now()); ok {
+		spaceID, inSpace, err := s.viewableDocument(ctx, p, docID)
+		if err != nil {
+			return nil, err
+		}
+		var isolated bool
+		if err := s.DB.QueryRow(ctx, `SELECT isolated FROM spaces WHERE id=$1`, spaceID).Scan(&isolated); err != nil {
+			return nil, err
+		}
+		if !inSpace || isolated {
+			return nil, errf(ErrNotFound, "change not found")
+		}
+		return &n, nil
+	}
 	n, err := s.changeByRef(ctx, p, docID, ref)
+	if err != nil {
+		return nil, err
+	}
+	s.nodes.put(key, *n, time.Now())
+	return n, nil
+}
+
+// readableChange finds a change whose content the caller may read as a file.
+func (s *Service) readableChange(ctx context.Context, p *Principal, docID, ref string, reading bool) (*changeNode, error) {
+	find := s.changeByRef // a write looks at the tree as it is now
+	if reading {
+		find = s.nodeByRef
+	}
+	n, err := find(ctx, p, docID, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -504,7 +608,7 @@ func (s *Service) readableChange(ctx context.Context, p *Principal, docID, ref s
 // OpenChange opens the content of a change. It is delivered under the name
 // of the caller's own document: the other document's name is not theirs to see.
 func (s *Service) OpenChange(ctx context.Context, p *Principal, docID, ref string) (blob.File, *ContentInfo, error) {
-	n, err := s.readableChange(ctx, p, docID, ref)
+	n, err := s.readableChange(ctx, p, docID, ref, true)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -520,7 +624,7 @@ func (s *Service) OpenChange(ctx context.Context, p *Principal, docID, ref strin
 // document. The other document stays as it is. The caller needs write here
 // and must be able to read the change as a file.
 func (s *Service) AdoptChange(ctx context.Context, p *Principal, docID, ref string) (*Document, error) {
-	n, err := s.readableChange(ctx, p, docID, ref)
+	n, err := s.readableChange(ctx, p, docID, ref, false)
 	if err != nil {
 		return nil, err
 	}

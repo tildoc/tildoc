@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -223,6 +224,7 @@ func validateManifest(m *Manifest, server bool) error {
 			for i, v := range d.Versions {
 				// numbers rise but may have gaps: single versions can be purged
 				if v.Version < 1 || (i > 0 && v.Version <= d.Versions[i-1].Version) || !blobs[v.SHA256] || !versionSources[v.Source] ||
+					(v.Name != nil && (*v.Name == "" || utf8.RuneCountInString(*v.Name) > versionNameMax)) ||
 					(v.RestoredFrom != nil && (v.Source != "restore" || *v.RestoredFrom < 1 || *v.RestoredFrom >= v.Version)) ||
 					(v.TakenFrom != nil && (v.Source != "adopt" || !looksLikeUUID(v.TakenFrom.Document) || v.TakenFrom.Document == d.ID || v.TakenFrom.Version < 1)) {
 					return bad("version %d of document %s", v.Version, d.ID)
@@ -799,8 +801,8 @@ func (s *Service) importDocumentTx(ctx context.Context, tx pgx.Tx, p *Principal,
 		if v.Meta == nil {
 			v.Meta = map[string]any{}
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO document_versions(document_id, version, sha256, created_at, created_by, source, meta, restored_from)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, id, v.Version, h[:], v.CreatedAt, mapped(people, v.CreatedBy), v.Source, v.Meta, v.RestoredFrom); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO document_versions(document_id, version, sha256, created_at, created_by, source, meta, restored_from, name)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, id, v.Version, h[:], v.CreatedAt, mapped(people, v.CreatedBy), v.Source, v.Meta, v.RestoredFrom, v.Name); err != nil {
 			return "", err
 		}
 	}

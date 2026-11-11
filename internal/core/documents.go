@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -70,6 +72,7 @@ type Variant struct {
 // VersionInfo describes one version with its own variant tree.
 type VersionInfo struct {
 	Version   int               `json:"version"`
+	Name      string            `json:"name,omitempty"` // given by its people (RenameVersion)
 	SHA256    blob.SHA256       `json:"sha256"`
 	Size      int64             `json:"size"`
 	MIME      string            `json:"mime"`
@@ -195,7 +198,7 @@ func (s *Service) GetDocument(ctx context.Context, p *Principal, id string) (*Do
 	d.MD5 = hex.EncodeToString(md5)
 
 	rows, err := s.DB.Query(ctx, `SELECT v.version, v.sha256, b.size, b.mime, v.created_at, coalesce(u.username,''), v.source, v.meta,
-		v.restored_from
+		v.restored_from, coalesce(v.name, '')
 		FROM document_versions v JOIN blobs b ON b.sha256=v.sha256 LEFT JOIN users u ON u.id=v.created_by
 		WHERE v.document_id=$1 ORDER BY v.version`, id)
 	if err != nil {
@@ -205,7 +208,7 @@ func (s *Service) GetDocument(ctx context.Context, p *Principal, id string) (*Do
 	for rows.Next() {
 		var v VersionInfo
 		var vs []byte
-		if err := rows.Scan(&v.Version, &vs, &v.Size, &v.MIME, &v.CreatedAt, &v.CreatedBy, &v.Source, &v.Meta, &v.RestoredFrom); err != nil {
+		if err := rows.Scan(&v.Version, &vs, &v.Size, &v.MIME, &v.CreatedAt, &v.CreatedBy, &v.Source, &v.Meta, &v.RestoredFrom, &v.Name); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -518,4 +521,38 @@ func (s *Service) ReprocessAll(ctx context.Context, p *Principal, statuses []str
 		return nil
 	})
 	return n, err
+}
+
+// versionNameMax bounds the name of a version (the schema holds the same).
+const versionNameMax = 120
+
+// RenameVersion gives a version a name of its own, or takes it away (empty).
+// Its content, number and place in the history stay as they are.
+func (s *Service) RenameVersion(ctx context.Context, p *Principal, docID string, version int, name string) (*Document, error) {
+	if !looksLikeUUID(docID) {
+		return nil, errf(ErrNotFound, "document not found")
+	}
+	name = strings.TrimSpace(name)
+	if utf8.RuneCountInString(name) > versionNameMax || !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) {
+		return nil, errf(ErrInvalid, "a version name has at most %d characters, in one line", versionNameMax)
+	}
+	var spaceID string
+	err := s.DB.QueryRow(ctx, `SELECT space_id::text FROM documents WHERE id=$1`, docID).Scan(&spaceID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errf(ErrNotFound, "document not found")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := s.requireDocCap(ctx, s.DB, p, docID, spaceID, CapWrite); err != nil {
+		return nil, err
+	}
+	tag, err := s.DB.Exec(ctx, `UPDATE document_versions SET name = nullif($3, '') WHERE document_id=$1 AND version=$2`, docID, version, name)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, errf(ErrNotFound, "version not found")
+	}
+	return s.GetDocument(ctx, p, docID)
 }

@@ -19,6 +19,7 @@
   import { goto } from '$app/navigation';
   import { watchLive } from '../events.svelte.js';
   import { seenHistory } from '../historyNews.svelte.js';
+  import ChangeViewDialog from './ChangeViewDialog.svelte';
 
   // viewVersion (0 = current) + viewVariant ('' = default) select what is shown
   let { doc, file, viewVersion = $bindable(0), viewVariant = $bindable(''), onchanged, compact = false } = $props();
@@ -56,6 +57,7 @@
   // live events, which asks again
   let changes = $state([]);
   let joins = $state([]); // paths of other files that run into a node of the tree
+  let truncated = $state(false); // the tree is larger than one answer holds
   let held = $state([]); // other files with the content of one of this file's versions, unchanged
   let widelyHeld = $state(0); // > 0: so many places hold this content that it joins nothing
   let events = $state([]); // what happened to this document's own places
@@ -66,7 +68,7 @@
     if (!id) return;
     get(`/documents/${id}/changes`)
       .then((g) => {
-        if (doc?.id === id) ({ changes, held, joins, widely_held: widelyHeld } = g);
+        if (doc?.id === id) ({ changes, held, joins, truncated, widely_held: widelyHeld } = g);
       })
       .catch(() => {
         changes = [];
@@ -110,7 +112,7 @@
   let publishing = $state(0); // the version whose publication is being chosen
   let publishingName = $state(null); // the rename whose publication is being chosen
   let comparing = $state(null); // the text change being compared before it is taken over
-  const reloadChanges = () => get(`/documents/${doc.id}/changes`).then((g) => ({ changes, held, joins } = g)).catch(() => {});
+  const reloadChanges = () => get(`/documents/${doc.id}/changes`).then((g) => ({ changes, held, joins, truncated } = g)).catch(() => {});
   // a change published, taken back or made elsewhere arrives by itself: the
   // document itself is unchanged then, so its reload would not ask again
   watchLive((ev) => ev.type === 'space' && !!doc && ev.documents?.includes(doc.id), reloadChanges);
@@ -205,6 +207,16 @@
     }
   }
 
+  async function renameVersion(v, name) {
+    try {
+      await patch(`/documents/${doc.id}/versions/${v}`, { name });
+      onchanged?.();
+    } catch (e) {
+      errorToast(e);
+    }
+  }
+  let viewing = $state(null); // the version of another file that is looked at, read-only
+
   const placeCount = $derived(doc.links.length + (doc.same_content?.length ?? 0));
   const tabs = $derived([
     ['details', tx('common_details')],
@@ -278,7 +290,9 @@
     {:else if tab === 'pdf'}
       {#if pdfInfo.current}<PdfInfo info={pdfInfo.current} />{:else}<p class="muted">{tx('common_opening_document')}</p>{/if}
     {:else if tab === 'history'}
-      <HistoryGraph {doc} {changes} {held} {joins} {events} onusename={useName} {canWrite} bind:viewVersion bind:viewVariant onrestore={restore} onpurge={purgeVersion} onadopt={adopt} onrequest={request} onpublish={(v) => (publishing = v)} onpublishname={(e) => (publishingName = e)} />
+      <HistoryGraph {doc} {changes} {held} {joins} {events} onusename={useName} {canWrite} bind:viewVersion bind:viewVariant onrestore={restore} onpurge={purgeVersion} onadopt={adopt} onrequest={request} onpublish={(v) => (publishing = v)} onpublishname={(e) => (publishingName = e)} onview={(c) => (viewing = c)} onrename={renameVersion} />
+      {#if viewing}<ChangeViewDialog {doc} name={file?.name ?? doc.name} change={viewing} onclose={() => (viewing = null)} />{/if}
+      {#if truncated}<p class="muted small">{tx('docdetails_the_history_is_larger_than_shown')}</p>{/if}
       {#if widelyHeld}<p class="muted small">{tx('docdetails_this_content_is_held_in_x', { count: widelyHeld })}</p>{/if}
       {#if publishing}<PublishDialog {doc} version={publishing} onclose={() => (publishing = 0)} />{/if}
       {#if publishingName}<PublishDialog {doc} event={publishingName} onclose={() => (publishingName = null)} />{/if}

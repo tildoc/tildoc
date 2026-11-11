@@ -275,7 +275,12 @@ func (h *EventHub) flush(ctx context.Context, batch []rawEvent) {
 		// the documents joined to one that got a version: their viewers see
 		// it at once (DocumentChanges says what they may see)
 		rows, err := h.svc.DB.Query(ctx, `
-			SELECT DISTINCT d.space_id::text, d.id::text FROM unnest($1::uuid[]) c(id)
+			SELECT DISTINCT d.space_id::text, d.id::text
+			FROM (SELECT c.id FROM unnest($1::uuid[]) c(id)
+			      -- most documents share no content (every upload comes by here): asked first, by index
+			      WHERE EXISTS (SELECT 1 FROM document_versions mv JOIN document_versions ov
+			                    ON ov.sha256 = mv.sha256 AND ov.document_id <> mv.document_id WHERE mv.document_id = c.id)
+			      OFFSET 0) c
 			CROSS JOIN LATERAL joined_documents(c.id, $2) j
 			JOIN documents d ON d.id = j AND d.deleted_at IS NULL AND d.id <> c.id
 			LIMIT 2000`, changed, changeHubLimit)

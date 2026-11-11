@@ -18,7 +18,7 @@
   import { session } from '../state.svelte.js';
 
   // viewVersion: 0 = current; viewVariant: '' = the default for that version
-  let { doc, changes = [], held = [], joins = [], events = [], onusename, canWrite = false, viewVersion = $bindable(0), viewVariant = $bindable(''), onrestore, onpurge, onadopt, onrequest, onpublish, onpublishname } = $props();
+  let { doc, changes = [], held = [], joins = [], events = [], onusename, canWrite = false, viewVersion = $bindable(0), viewVariant = $bindable(''), onrestore, onpurge, onadopt, onrequest, onpublish, onpublishname, onview, onrename } = $props();
   // the content of a change can be had: rights on its document, or its author shared it
   const open = (c) => c.readable || c.published;
   // other files that hold a version's content as it is: where this file meets them
@@ -33,6 +33,28 @@
     return h.earlier ? tx('historygraph_continues_a_file_elsewhere') : tx('historygraph_same_content_as_a_file_elsewhere');
   };
   const heldTip = (h) => (h.readable ? tx('historygraph_x_version_x_since_x', { path: h.path, version: h.their_version, date: date(h.created_at) }) : tx('historygraph_this_file_is_not_shared_with_you', { date: date(h.created_at) }));
+  // a version's name is edited in place: click, type, Enter
+  let naming = $state(0); // the version whose name is being typed
+  let nameDraft = $state('');
+  function startNaming(v) {
+    naming = v.version;
+    nameDraft = v.name ?? '';
+  }
+  function nameKey(e, v) {
+    e.stopPropagation(); // the viewer's keys are not meant
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (nameDraft.trim() !== (v.name ?? '')) onrename?.(v.version, nameDraft.trim());
+      naming = 0;
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      naming = 0;
+    }
+  }
+  const focusNow = (el) => {
+    el.focus();
+    el.select();
+  };
   const REQUEST = { open: tx('historygraph_asked'), declined: tx('historygraph_declined') };
 
   const ROW = 54, LANE = 16, PAD = 10, R = 5;
@@ -48,7 +70,8 @@
   const eventText = (e) => EVENT[e.kind]?.(e) ?? e.kind;
   const changeTitle = (c) => {
     if (c.kind === 'name') return c.new_name ? tx('historygraph_renamed_to_x', { name: c.new_name }) : tx('historygraph_renamed_elsewhere');
-    return c.readable && c.name ? c.name : tx('historygraph_changed_elsewhere');
+    if (c.readable && c.name) return c.label ? tx('historygraph_x_named_x', { name: c.name, label: c.label }) : c.name;
+    return tx('historygraph_changed_elsewhere');
   };
   const width = $derived(PAD * 2 + (graph.lanes - 1) * LANE);
   const x = (lane) => PAD + lane * LANE;
@@ -139,6 +162,7 @@
                 {#if c.new_name && canWrite && c.new_name !== doc.name}<button class="small ghost" onclick={() => onusename?.(c)} title={tx('historygraph_give_this_file_the_same_name')}>{tx('historygraph_use_this_name')}</button>
                 {:else if !c.new_name && c.request !== 'open'}<button class="small ghost" onclick={() => onrequest?.(c)} title={tx('historygraph_ask_the_author_to_share_this')}>{tx('historygraph_ask_for_it')}</button>{/if}
               {:else if open(c)}
+                <button class="small ghost" onclick={() => onview?.(c)} title={tx('historygraph_look_at_this_version_read_only')} aria-label={tx('historygraph_look_at_this_version_read_only')}><Icon name="open" size={14} /></button>
                 {#if canWrite}<button class="small ghost" onclick={() => onadopt?.(c)} title={tx('historygraph_take_this_change_over_as_a_new')}>{tx('historygraph_take_over')}</button>{/if}
                 {#if c.link_id}<button class="small ghost" onclick={() => goto(`/f/${c.folder_id}?sel=${c.link_id}`)} title={tx('historygraph_show_this_file_in_its_folder')} aria-label={tx('historygraph_show_this_file_in_its_folder')}><Icon name="link" size={14} /></button>{/if}
                 <a class="btn small ghost" href={`/api/v1/documents/${doc.id}/changes/${c.ref}/content`} download title={tx('historygraph_download_this_change')} aria-label={tx('historygraph_download_this_change')}><Icon name="download" size={14} /></a>
@@ -154,7 +178,15 @@
         {#if r.kind === 'version'}
           {@const v = r.data}
           <div class="title">
-            <strong>{tx('historygraph_version_x', { version: v.version })}</strong>
+            {#if naming === v.version}
+              <input class="vinput" maxlength="120" bind:value={nameDraft} use:focusNow onkeydown={(e) => nameKey(e, v)} onblur={() => (naming = 0)}
+                placeholder={tx('historygraph_version_x', { version: v.version })} aria-label={tx('historygraph_name_of_version_x', { version: v.version })} />
+            {:else if canWrite}
+              <button class="vtitle" onclick={() => startNaming(v)} title={tx('historygraph_click_to_name_this_version')}><strong>{v.name || tx('historygraph_version_x', { version: v.version })}</strong></button>
+            {:else}
+              <strong>{v.name || tx('historygraph_version_x', { version: v.version })}</strong>
+            {/if}
+            {#if v.name && naming !== v.version}<span class="rel">{tx('historygraph_version_x', { version: v.version })}</span>{/if}
             {#if relation(v)}<span class="rel">{relation(v)}</span>{/if}
             {#each (heldAt.get(v.version) ?? []).slice(0, 2) as h (h.key)}
               {#if h.readable && h.link_id}<button class="link rel held" title={heldTip(h)} onclick={() => goto(`/f/${h.folder_id}?sel=${h.link_id}`)}>{heldText(h)}</button>
@@ -219,6 +251,10 @@
   .title { display: flex; align-items: center; gap: 6px; min-width: 0; height: 22px; }
   .title strong, .vname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .vname { font-weight: 600; color: var(--ink-2); }
+  .vtitle { all: unset; cursor: text; pointer-events: auto; position: relative; z-index: 1; min-width: 0; display: inline-flex; border-radius: 3px; }
+  .vtitle:hover strong { text-decoration: underline dotted; }
+  .vtitle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .vinput { pointer-events: auto; position: relative; z-index: 1; height: 22px; min-height: 0; padding: 0 4px; font: inherit; font-weight: 600; width: min(100%, 220px); }
   .acts { margin-left: auto; display: inline-flex; gap: 2px; flex: none; }
   .acts .btn, .acts button { min-height: 24px; padding: 0 6px; }
   .meta { color: var(--ink-2); font-size: var(--t-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 4px; }
