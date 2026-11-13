@@ -1,7 +1,7 @@
 <script>
   import { untrack } from 'svelte';
   import { pluginText } from '../pluginLabels.js';
-  import { askConfirm } from '#lib/dialogs.svelte.js';
+  import { askConfirm, askText } from '#lib/dialogs.svelte.js';
   import { tx } from '#lib/i18n/index.js';
   // Details, versions, links and extracted text of one document. Shared by the
   // peek panel and the viewer's info drawer.
@@ -55,10 +55,9 @@
 
   // what other documents made of this content; the parent reloads doc on
   // live events, which asks again
-  let changes = $state([]);
-  let joins = $state([]); // paths of other files that run into a node of the tree
+  let nodes = $state([]); // the tree of contents this file is part of
+  let renames = $state([]); // new names of the files joined to it
   let truncated = $state(false); // the tree is larger than one answer holds
-  let held = $state([]); // other files with the content of one of this file's versions, unchanged
   let widelyHeld = $state(0); // > 0: so many places hold this content that it joins nothing
   let events = $state([]); // what happened to this document's own places
   $effect(() => {
@@ -68,12 +67,11 @@
     if (!id) return;
     get(`/documents/${id}/changes`)
       .then((g) => {
-        if (doc?.id === id) ({ changes, held, joins, truncated, widely_held: widelyHeld } = g);
+        if (doc?.id === id) ({ nodes, renames, truncated, widely_held: widelyHeld } = g);
       })
       .catch(() => {
-        changes = [];
-        held = [];
-        joins = [];
+        nodes = [];
+        renames = [];
       });
     get(`/documents/${id}/events`)
       .then((l) => {
@@ -84,9 +82,8 @@
   $effect(() => {
     doc?.id;
     untrack(() => {
-      changes = [];
-      held = [];
-      joins = [];
+      nodes = [];
+      renames = [];
       events = [];
       widelyHeld = 0;
     });
@@ -104,15 +101,41 @@
     }
   }
 
+  // a place is renamed where it is listed: also the place of another file with the same content
+  async function renamePlace(l) {
+    const old = l.path.slice(l.path.lastIndexOf('/') + 1);
+    const name = await askText({ title: tx('docdetails_rename_this_place'), label: tx('docdetails_new_name_of_x', { name: old }), value: old, confirm: tx('common_rename') });
+    if (!name || name === old) return;
+    try {
+      await patch(`/files/${l.id}`, { name });
+      toast(tx('docdetails_renamed_to_x', { name }), 'success');
+      onchanged?.();
+    } catch (e) {
+      errorToast(e);
+    }
+  }
+  const RENAME_REQUEST = { open: tx('historygraph_asked'), declined: tx('historygraph_declined') };
+  const EVENT = {
+    placed: (e) => tx('historygraph_event_placed', { path: e.new_path }),
+    renamed: (e) => tx('historygraph_event_renamed', { path: e.new_path }),
+    moved: (e) => tx('historygraph_event_moved', { path: e.new_path }),
+    trashed: (e) => tx('historygraph_event_trashed', { path: e.old_path }),
+    restored: (e) => tx('historygraph_event_restored', { path: e.new_path }),
+    removed: (e) => tx('historygraph_event_removed', { path: e.old_path })
+  };
+  const eventText = (e) => EVENT[e.kind]?.(e) ?? e.kind;
+  // the first placing is the upload itself
+  const placeEvents = $derived(events.filter((e, i) => !(i === 0 && e.kind === 'placed')));
+
   // looking at the history: what is there now is seen (the marker in file lists goes)
   $effect(() => {
-    changes.length;
+    nodes.length;
     if (tab === 'history' && doc?.id) untrack(() => seenHistory(doc.id));
   });
   let publishing = $state(0); // the version whose publication is being chosen
   let publishingName = $state(null); // the rename whose publication is being chosen
   let comparing = $state(null); // the text change being compared before it is taken over
-  const reloadChanges = () => get(`/documents/${doc.id}/changes`).then((g) => ({ changes, held, joins, truncated } = g)).catch(() => {});
+  const reloadChanges = () => get(`/documents/${doc.id}/changes`).then((g) => ({ nodes, renames, truncated } = g)).catch(() => {});
   // a change published, taken back or made elsewhere arrives by itself: the
   // document itself is unchanged then, so its reload would not ask again
   watchLive((ev) => ev.type === 'space' && !!doc && ev.documents?.includes(doc.id), reloadChanges);
@@ -156,7 +179,7 @@
     }
   });
 
-  const spaceSlug = (id) => session.spaces.find((s) => s.id === id)?.slug ?? '';
+  const spaceName = (id) => session.spaces.find((s) => s.id === id)?.name ?? '';
   const canWrite = $derived(!!session.spaces.find((s) => s.id === doc.space_id)?.caps?.includes('write'));
   const canTag = $derived(!!session.spaces.find((s) => s.id === doc.space_id)?.caps?.includes('tag'));
 
@@ -274,45 +297,75 @@
           <button class="link" onclick={() => (tab = 'history')}>{tx('docdetails_show_history')}</button>
         </p>
       {/if}
-      {#if changes.length}
-        <p class="muted small summary">
-          {tx('docdetails_changes_elsewhere', { count: changes.length })}
-          <button class="link" onclick={() => (tab = 'history')}>{tx('docdetails_show_history')}</button>
-        </p>
-      {/if}
-      {#if held.length}
-        <p class="muted small summary">
-          {tx('docdetails_same_content_elsewhere', { count: held.length })}
-          <button class="link" onclick={() => (tab = 'history')}>{tx('docdetails_show_history')}</button>
-        </p>
-      {/if}
       {#if doc.copy}<p class="muted small">{tx('docdetails_this_document_is_a_copy')}</p>{/if}
     {:else if tab === 'pdf'}
       {#if pdfInfo.current}<PdfInfo info={pdfInfo.current} />{:else}<p class="muted">{tx('common_opening_document')}</p>{/if}
     {:else if tab === 'history'}
-      <HistoryGraph {doc} {changes} {held} {joins} {events} onusename={useName} {canWrite} bind:viewVersion bind:viewVariant onrestore={restore} onpurge={purgeVersion} onadopt={adopt} onrequest={request} onpublish={(v) => (publishing = v)} onpublishname={(e) => (publishingName = e)} onview={(c) => (viewing = c)} onrename={renameVersion} />
+      <HistoryGraph {doc} {nodes} {canWrite} bind:viewVersion bind:viewVariant onrestore={restore} onpurge={purgeVersion} onadopt={adopt} onrequest={request} onpublish={(v) => (publishing = v)} onview={(c) => (viewing = c)} onrename={renameVersion} />
       {#if viewing}<ChangeViewDialog {doc} name={file?.name ?? doc.name} change={viewing} onclose={() => (viewing = null)} />{/if}
       {#if truncated}<p class="muted small">{tx('docdetails_the_history_is_larger_than_shown')}</p>{/if}
       {#if widelyHeld}<p class="muted small">{tx('docdetails_this_content_is_held_in_x', { count: widelyHeld })}</p>{/if}
       {#if publishing}<PublishDialog {doc} version={publishing} onclose={() => (publishing = 0)} />{/if}
-      {#if publishingName}<PublishDialog {doc} event={publishingName} onclose={() => (publishingName = null)} />{/if}
       {#if comparing}<CompareDialog {doc} name={file?.name ?? doc.name} change={comparing} onclose={() => (comparing = null)} onadopt={() => adopt(comparing, true)} />{/if}
     {:else if tab === 'links'}
-      <ul class="list">
+      {#snippet place(l, spaceId, note)}
+        <li>
+          <button class="place" onclick={() => goto(`/f/${l.folder_id}?sel=${l.id}`)} title={tx('docdetails_show_in_its_folder')}>
+            <span class="pname"><Icon name="file" size={15} /><strong>{l.path.slice(l.path.lastIndexOf('/') + 1)}</strong>{#if l.id === file?.link_id}<span class="pill">{tx('docdetails_place_shown_here')}</span>{/if}</span>
+            <span class="pwhere"><span class="pspace">{spaceName(spaceId)}</span>{l.path.slice(0, l.path.lastIndexOf('/') + 1)}</span>
+            {#if note}<span class="pnote">{note}</span>{/if}
+          </button>
+          {#if session.spaces.find((s) => s.id === spaceId)?.caps?.includes('write')}
+            <button class="small ghost" onclick={() => renamePlace(l)} title={tx('docdetails_rename_this_place')}>{tx('common_rename')}</button>
+          {/if}
+        </li>
+      {/snippet}
+      <h4 class="phead">{tx('docdetails_places_of_this_document', { count: doc.links.length })}</h4>
+      <ul class="places">
         {#each doc.links as l (l.id)}
-          <li>
-            <button class="link path" onclick={() => goto(`/f/${l.folder_id}?sel=${l.id}`)}>{spaceSlug(doc.space_id)}{l.path}</button>
-            {#if l.original_path !== l.path}<span class="muted small">{tx('docdetails_imported_as_x', { original_path: l.original_path })}</span>{/if}
-          </li>
-        {/each}
-        {#each doc.same_content ?? [] as l (l.id)}
-          <li>
-            <button class="link path" onclick={() => goto(`/f/${l.folder_id}?sel=${l.id}`)}>{spaceSlug(l.space_id)}{l.path}</button>
-            <span class="muted small">{tx('docdetails_same_content_own_versions_and_tags')}</span>
-          </li>
+          {@render place(l, doc.space_id, l.original_path !== l.path ? tx('docdetails_imported_as_x', { original_path: l.original_path }) : '')}
         {/each}
       </ul>
-      <p class="muted small">{tx('docdetails_identical_content_is_stored_only_once')}</p>
+      {#if doc.same_content?.length}
+        <h4 class="phead">{tx('docdetails_places_of_same_content', { count: doc.same_content.length })}</h4>
+        <ul class="places">
+          {#each doc.same_content as l (l.id)}
+            {@render place(l, l.space_id, '')}
+          {/each}
+        </ul>
+        <p class="muted small">{tx('docdetails_identical_content_is_stored_only_once')}</p>
+      {/if}
+      {#if renames.length}
+        <h4 class="phead">{tx('docdetails_names_elsewhere', { count: renames.length })}</h4>
+        <ul class="places">
+          {#each renames as c (c.ref)}
+            <li>
+              <span class="place still">
+                <span class="pname"><strong>{c.new_name ? tx('historygraph_renamed_to_x', { name: c.new_name }) : tx('historygraph_renamed_elsewhere')}</strong>
+                  {#if c.published && !c.readable}<span class="pill">{tx('historygraph_shared_with_your_space')}</span>{:else if !c.new_name && RENAME_REQUEST[c.request]}<span class="pill">{RENAME_REQUEST[c.request]}</span>{/if}</span>
+                <span class="pwhere flat">{[c.author ? tx('historygraph_changed_by_x', { author: c.author }) : tx('historygraph_author_unknown'), date(c.created_at), c.readable ? c.path : ''].filter(Boolean).join(' | ')}</span>
+              </span>
+              {#if c.new_name && canWrite && c.new_name !== doc.name}<button class="small ghost" onclick={() => useName(c)} title={tx('historygraph_give_this_file_the_same_name')}>{tx('historygraph_use_this_name')}</button>
+              {:else if !c.new_name && c.request !== 'open'}<button class="small ghost" onclick={() => request(c)} title={tx('historygraph_ask_the_author_to_share_this')}>{tx('historygraph_ask_for_it')}</button>{/if}
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      {#if placeEvents.length}
+        <h4 class="phead">{tx('docdetails_what_happened_to_its_places')}</h4>
+        <ul class="places">
+          {#each placeEvents as e (e.id)}
+            <li>
+              <span class="place still">
+                <span class="pname"><strong>{eventText(e)}</strong></span>
+                <span class="pwhere flat">{[e.actor ? tx('historygraph_changed_by_x', { author: e.actor }) : tx('historygraph_author_unknown'), date(e.at)].join(' | ')}</span>
+              </span>
+              {#if e.mine && e.kind === 'renamed'}<button class="small ghost" onclick={() => (publishingName = e)} title={tx('historygraph_share_this_name')}>{tx('historygraph_share')}</button>{/if}
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      {#if publishingName}<PublishDialog {doc} event={publishingName} onclose={() => (publishingName = null)} />{/if}
     {:else if tab === 'text'}
       {#if doc.has_text}
         <pre class="text">{text ?? 'Loading…'}</pre>
@@ -348,8 +401,20 @@
   .path { overflow-wrap: anywhere; }
   .actions { margin-bottom: 10px; }
   .summary { margin: 0 0 10px; }
-  .list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; }
-  .list li { display: flex; flex-direction: column; gap: 4px; padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
-  .list li:last-child { border-bottom: 0; }
+  .phead { margin: 14px 0 6px; font-size: var(--t-sm); font-weight: 600; color: var(--ink-2); }
+  .phead:first-of-type { margin-top: 0; }
+  .places { list-style: none; padding: 0; margin: 0 0 8px; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--surface); overflow: hidden; }
+  .places li { display: flex; align-items: center; gap: 6px; padding-right: 6px; }
+  .places li + li { border-top: 1px solid var(--line-soft); }
+  .place { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; padding: 8px 10px; cursor: pointer; }
+  .place.still { cursor: default; }
+  .place.still:hover { background: none; }
+  .pwhere.flat { padding-left: 0; }
+  .place:hover { background: var(--surface-2); }
+  .place:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .pname { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .pname strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pwhere, .pnote { color: var(--ink-2); font-size: var(--t-sm); overflow-wrap: anywhere; padding-left: 21px; }
+  .pspace { color: var(--ink); font-weight: 600; margin-right: 6px; }
   .text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--t-sm); line-height: 1.6; margin: 0; }
 </style>

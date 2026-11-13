@@ -111,16 +111,22 @@ When the user requests a programming task, **do not start coding immediately.**
 - **History:** `docs/history.md` is the reference for Versions, the tree,
   visibility and publishing, with its invariants, known costs and blind
   spots. Keep it in step with every change to them.
-- **Change graph** (`internal/core/changes.go`): Documents holding the same
+- **History tree** (`internal/core/changes.go`): Documents holding the same
   Blob in any Version are joined (SQL `joined_documents`, the only place
-  that walks the join) and show the same tree: all Versions of all of them,
-  derived from `document_versions`, never stored. Where two Documents meet
-  is `Holding` ("continues" when the other held the content first) and
-  `joins`. File lists mark what is new elsewhere (`ChangedElsewhere`,
-  `history_seen`). Without rights on the other Document a
-  change shows only that it exists, its author and time: never a name, path,
-  Space, size, hash or document id. Nothing is applied to another holder's
-  Document; taking a change over (`AdoptChange`) stores where it came from.
+  that walks the join). Their history is one tree of contents, derived from
+  `document_versions`, never stored (`buildTree`): a content new to the tree
+  makes a node below the content that Document had before; a Version whose
+  content is in the tree already makes no node, the Document moves there
+  (upload of a download, restore, take-over). A Document is on the node of
+  its current Version. The tree is the same from every Document of the set;
+  never let its shape depend on the caller or the asked Document. A node's
+  name is the newest `document_versions.name` on it (`named_at`). File lists
+  mark what is new elsewhere (`ChangedElsewhere`, `history_seen`). Without
+  rights on the other Document a node shows only that it exists, its author,
+  time and content hash: never a name, path, Space, size or document id.
+  Never add a way to fetch or claim content by hash. Nothing is applied to
+  another Document; taking a node over (`AdoptChange`) stores where it came
+  from.
   Changes are addressed by `changeRef`, never by the other Document's id.
   Only the author of a Version publishes it (`internal/core/publish.go`), to
   Spaces with a joined Document; what a publication gives is computed in
@@ -227,9 +233,9 @@ When the user requests a programming task, **do not start coding immediately.**
   `no-store`. Revisited views load with `cachedData` + `revalidate`
   (`api.js`). Navigate to the viewer with `openView` (`nav.js`).
 - **History graph:** layout is the pure function `web/src/lib/history.js`
-  (unit tests: `cd web && npm test`); restores are stored
-  (`document_versions.restored_from`), continuations are derived from
-  content hashes, never stored.
+  (unit tests: `cd web && npm test`), from the nodes of the tree only; one
+  row type for every node. Renames and what happened to places are in the
+  Places tab.
 - **UI text:** never hard-code it. `tx('key', {vars})` from `#lib/i18n/index.js`,
   new text goes into `locales/en-us.json`, then `npm run i18n:template`.
   Files are i18next JSON v4 (Weblate-compatible). Whole sentences only: no

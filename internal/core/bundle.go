@@ -321,6 +321,7 @@ type MVersion struct {
 	Source    string         `json:"source"`
 	Meta      map[string]any `json:"meta"`
 	Name      *string        `json:"name,omitempty"` // given by its people
+	NamedAt   *time.Time     `json:"named_at,omitempty"`
 	// RestoredFrom is set exactly for source "restore": the earlier version
 	// whose content was restored.
 	RestoredFrom *int `json:"restored_from,omitempty"`
@@ -507,7 +508,7 @@ func (b *manifestBuilder) documents(where string, arg any, withTrash bool) ([]MD
 		ids[i] = d.ID
 	}
 	vrows, err := b.tx.Query(b.ctx, `SELECT document_id::text, version, sha256, created_at, created_by::text, source, meta, restored_from,
-		taken_from_document::text, taken_from_version, name
+		taken_from_document::text, taken_from_version, name, named_at
 		FROM document_versions WHERE document_id = ANY($1::uuid[]) ORDER BY document_id, version`, ids)
 	if err != nil {
 		return nil, err
@@ -518,7 +519,7 @@ func (b *manifestBuilder) documents(where string, arg any, withTrash bool) ([]MD
 		var sha []byte
 		var fromDoc *string
 		var fromVersion *int
-		if err := vrows.Scan(&docID, &v.Version, &sha, &v.CreatedAt, &v.CreatedBy, &v.Source, &v.Meta, &v.RestoredFrom, &fromDoc, &fromVersion, &v.Name); err != nil {
+		if err := vrows.Scan(&docID, &v.Version, &sha, &v.CreatedAt, &v.CreatedBy, &v.Source, &v.Meta, &v.RestoredFrom, &fromDoc, &fromVersion, &v.Name, &v.NamedAt); err != nil {
 			vrows.Close()
 			return nil, err
 		}

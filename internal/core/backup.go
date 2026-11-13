@@ -919,8 +919,8 @@ func (s *Service) applyRestore(ctx context.Context, tx pgx.Tx, br *bundleReader)
 				if v.Meta == nil {
 					v.Meta = map[string]any{}
 				}
-				if err := ex(`INSERT INTO document_versions(document_id, version, sha256, created_at, created_by, source, meta, restored_from, name)
-					VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, d.ID, v.Version, h[:], v.CreatedAt, v.CreatedBy, v.Source, v.Meta, v.RestoredFrom, v.Name); err != nil {
+				if err := ex(`INSERT INTO document_versions(document_id, version, sha256, created_at, created_by, source, meta, restored_from, name, named_at)
+					VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9, CASE WHEN $9::text IS NOT NULL THEN coalesce($10::timestamptz, $4) END)`, d.ID, v.Version, h[:], v.CreatedAt, v.CreatedBy, v.Source, v.Meta, v.RestoredFrom, v.Name, v.NamedAt); err != nil {
 					return err
 				}
 				if v.TakenFrom != nil {

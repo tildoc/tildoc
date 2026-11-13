@@ -138,6 +138,14 @@ type ContentPlace struct {
 
 // sameContentPlaces lists live places of other documents whose current
 // content equals sha, restricted to the spaces p can read.
+// sameContent: the places e of other documents h with the current content
+// q.sha of document q.id, in the spaces $3. Empty content is nobody's place.
+const sameContent = `document_heads h JOIN entries e ON e.document_id = h.id AND e.kind = 'link' AND e.deleted_at IS NULL
+	JOIN blobs hb ON hb.sha256 = h.sha256 AND hb.size > 0
+	WHERE h.sha256 = q.sha AND h.id <> q.id AND h.deleted_at IS NULL AND h.space_id = ANY($3::uuid[])`
+
+const sameContentCount = `SELECT count(*) FROM ` + sameContent
+
 func (s *Service) sameContentPlaces(ctx context.Context, p *Principal, docID string, sha blob.SHA256) ([]ContentPlace, error) {
 	out := []ContentPlace{}
 	spaces, err := s.readableSpaceIDs(ctx, p)
@@ -147,9 +155,8 @@ func (s *Service) sameContentPlaces(ctx context.Context, p *Principal, docID str
 	rows, err := s.DB.Query(ctx, `
 		SELECT e.id::text, e.parent_id::text, e.name, folder_path(e.parent_id) || '/' || e.name, e.original_path, e.import_id::text,
 		       e.created_at, e.space_id::text, e.document_id::text
-		FROM document_heads h JOIN entries e ON e.document_id = h.id AND e.kind = 'link' AND e.deleted_at IS NULL
-		WHERE h.sha256 = $1 AND h.id <> $2 AND h.deleted_at IS NULL AND h.space_id = ANY($3::uuid[])
-		ORDER BY e.created_at`, sha[:], docID, spaces)
+		FROM (SELECT $1::uuid AS id, $2::bytea AS sha) q, `+sameContent+`
+		ORDER BY e.created_at`, docID, sha[:], spaces)
 	if err != nil {
 		return nil, err
 	}
@@ -547,7 +554,7 @@ func (s *Service) RenameVersion(ctx context.Context, p *Principal, docID string,
 	if err := s.requireDocCap(ctx, s.DB, p, docID, spaceID, CapWrite); err != nil {
 		return nil, err
 	}
-	tag, err := s.DB.Exec(ctx, `UPDATE document_versions SET name = nullif($3, '') WHERE document_id=$1 AND version=$2`, docID, version, name)
+	tag, err := s.DB.Exec(ctx, `UPDATE document_versions SET name = nullif($3, ''), named_at = CASE WHEN $3 = '' THEN NULL ELSE now() END WHERE document_id=$1 AND version=$2`, docID, version, name)
 	if err != nil {
 		return nil, err
 	}

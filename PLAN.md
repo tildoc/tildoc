@@ -2144,6 +2144,148 @@ separate Documents; bundle format version 8; Decisions 6, 10, 17, 22.
 9. Order: 52.A and 52.B, then 52.C, then 52.D. Plan confirmed, breaking
    existing behaviour accepted.
 
+### Phase 53 — One node model for the history
+
+**Goal:** the history is described once and rendered once. Today it has three
+shapes (`VersionInfo` for own Versions, `Change` for Versions elsewhere,
+`Holding` for equal content) with three renderers; each shows different
+metadata, and a Version that is folded into a node loses what it carried.
+Found on the running instance: Version 2 of `Untitled.txt` (named "adding
+Hello World") has the content of Version 1 of `Untitled2.txt` in another
+Space; in the history of `Untitled2.txt` it is folded into the own Version 1
+and its name is gone.
+
+**Model (as in git: Blob = tree, Version = commit, Document = branch)**
+
+- A **node** is one content at one point of the tree. Every Version of every
+  joined Document belongs to exactly one node; a Version whose content is in
+  the tree already is a further **holder** of that node (rule as today), and
+  keeps everything it carries.
+- A node has the same fields whoever holds it: short hash, holders, edges.
+  A **holder** is one Version: author, time, source, name of the Version,
+  own or elsewhere, and with rights the file, path and Space.
+- One function decides what a caller sees of a holder (`holderView`); nothing
+  else removes fields.
+
+```mermaid
+flowchart LR
+  subgraph today
+    V[VersionInfo] --> R1[version row]
+    C[Change] --> R2[change row]
+    H[Holding] --> R3[note in a version row]
+  end
+  subgraph Phase 53
+    N[Node with holders] --> R[one row]
+  end
+```
+
+**Decided by the owner (2026-11-12):** author and hash (short, full on a
+click) are always shown; the name of a Version like a file name, with rights
+or after its publication; one term "Places" (count in lists, count in the tab
+title, the places in the tab).
+
+**Steps**
+
+- [x] 53.1 `internal/core/changes.go`: own Versions and Versions elsewhere are
+  nodes of one type (`Change`; `ChangeGraph.Own`, `.Changes`); `Holding` is
+  replaced by `Holder` on the node. `Change.view` is the only place that
+  applies visibility. `joins` stays: edges besides `from`.
+- [x] 53.2 Name of a Version on every node and holder; a node without a name
+  shows the one a holder gave. `versions_named` reaches joined Documents.
+- [x] 53.3 SHA-256 on every content node; UI shows 8 characters, the full
+  hash on a click.
+- [x] 53.4 `HistoryGraph.svelte`: one meta line (hash, author, date, size,
+  source) and one holder list for all Version rows; "author unknown".
+- [x] 53.5 Details tab: the two notes about other files are removed.
+- [x] 53.6 `FileInfo.place_count` (`countPlaces`, same query as the Places
+  tab); column and badge "Places"; Places tab redesigned. Empty content is
+  nobody's place.
+- [x] 53.7 Column chooser: box and name on one line.
+- [x] 53.8 Tests: invariant in `TestJoinedDocumentsShowTheSameTree`, name and
+  visibility in `TestSameContentElsewhereIsShown`, UI smoke (hash, author,
+  chooser, Places column).
+- [x] 53.9 `docs/history.md`, `AGENTS.md`, API description.
+- [ ] Test run by the owner; database of the running stack recreated
+  (`0001_init.sql` changed).
+
+**Breaking**
+
+- `GET /api/v1/documents/{id}/changes`: `held` is gone, `own` is new, nodes
+  carry `holders`; `sha256` is always there. File lists: `place_count`.
+- `0001_init.sql` changed (trigger function): recreate development databases.
+
+**Open**
+
+- The layout (`web/src/lib/history.js`) still takes own Versions from the
+  Document and the others from the tree; only the row is shared.
+- `place_count` is not set for files shared singly (equals `link_count`).
+
+### Phase 54 — The history is one tree of contents; files are positions in it
+
+**Why (owner, 2026-11-12):** the same history looks different from each file
+(own Versions on a straight line, the others as side paths); a name given to
+a Version stays with one file; taking a Version over is drawn as a new step
+at the end of the own line. Cause: the tree is built per file, from its
+Versions, and the others are fitted around them.
+
+**Model**
+
+- A **node** is one content (SHA-256) in a joined set. It is made by the
+  first Version that brought this content into the set; its parent is the
+  content that Document had before (none: a root). Every node has at most one
+  parent: a real tree, no merge edges, no cycles.
+- A **Version** whose content is in the tree already makes no node and no
+  edge: its file **moves** to that node. That holds for an upload of a
+  downloaded file, a restore, a take-over and typing the same content again.
+- A **file** is a position in the tree (like a branch name in git): the node
+  of its current Version. Its earlier Versions say which nodes it was on.
+- The next change of a file continues from the node it is on. If that node
+  has a child already, a branch starts there.
+- The tree and its layout are the same for every file of the set. A file's
+  view only marks where it is, where it was, and what the caller may open.
+- The **name** belongs to the node: the newest name any of its Versions got
+  (`document_versions.named_at`, new), as far as the caller may see names.
+- Derived from `document_versions` as today, nothing new is stored but
+  `named_at`.
+
+The owner's case (`HelloWorld1.txt` in the team Space, downloaded and uploaded
+as `HelloWorld2.txt`, both took the empty content over):
+
+```mermaid
+flowchart TD
+    E["e3b0c442 (empty) · admin<br/>HelloWorld1.txt and HelloWorld2.txt are here"] --> H["ca51ce1f · admin · 'NoHi' (named last)"]
+```
+
+**Owner (2026-11-12):** an old version opens without creating one (as the
+preview does); a downloaded file that is uploaded again is the same content
+whatever its name; names are unified in the Places tab; later: mark a file as
+the continuation of an existing version by hand.
+
+**Steps**
+
+- [x] 54.1 `buildTree`: nodes by content, parent by first appearance, files
+  as positions; `joins`, `own`, `holders` are gone. API: `nodes`, `renames`.
+- [x] 54.2 `named_at` (schema, bundle, backup); node name = newest visible.
+- [x] 54.3 `history.js`: layout from the tree only; `treeOf` for a file
+  without a loaded tree.
+- [x] 54.4 `HistoryGraph.svelte`: one row per node, "this file is here",
+  other files that are there, "Make current" for restore and take-over.
+- [x] 54.5 Asking, publishing, opening, taking over address `ref` of a node.
+- [x] 54.6 Places tab: rename a place there; renames elsewhere and what
+  happened to the own places moved here from the tree.
+- [x] 54.7 Tests rewritten (Go, layout, UI smoke); `docs/history.md`,
+  `AGENTS.md`.
+- [ ] Test run by the owner; database of the running stack recreated.
+
+**Next (not built)**
+
+- [ ] Mark a file as the continuation of a Version by hand, for files changed
+  outside. Needs a stored parent (`documents.continues_document/_version`),
+  `joined_documents` following it, bundle and backup, rights (read on the
+  target), and a picker in the UI.
+- [ ] A Version with the content of a variant is not drawn below the variant.
+- [ ] The source of a Version shows only on nodes the file was on.
+
 ## Open Topics
 
 Collected 2026-11-08; each becomes a phase or step when picked up.

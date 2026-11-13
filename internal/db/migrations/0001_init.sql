@@ -354,6 +354,9 @@ CREATE TABLE document_versions (
     meta        jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(meta) = 'object'),
     -- what its people call this version ("sent to the client"); NULL: its number
     name        text CHECK (name <> '' AND length(name) <= 120),
+    -- when it got that name: in the tree the newest name of a content counts
+    named_at    timestamptz,
+    CHECK ((name IS NULL) = (named_at IS NULL)),
     -- a restore re-adds the content of an earlier version of the same document
     restored_from integer CHECK (restored_from < version),
     PRIMARY KEY (document_id, version),
@@ -907,6 +910,8 @@ END $$;
 CREATE FUNCTION versions_named() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     PERFORM notify_space(d.space_id, d.id, false) FROM documents d WHERE d.id = NEW.document_id;
+    -- the name is shown in the tree of every joined document
+    PERFORM pg_notify('tildoc_events', json_build_object('t', 'change', 'id', NEW.document_id)::text);
     RETURN NULL;
 END $$;
 CREATE TRIGGER versions_named AFTER UPDATE OF name ON document_versions FOR EACH ROW

@@ -1,162 +1,91 @@
-// node --test: layout of the history graph (lib/history.js)
+// node --test: layout of the history tree (lib/history.js)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutHistory, edgePath } from './history.js';
+import { layoutHistory, treeOf, edgePath, nodeSelection, nodeVariant } from './history.js';
 import { pluginLabels } from './pluginLabels.js';
 
 pluginLabels.all = { p: { 'en-us': { 'variant.searchable_pdf': 'tildoc OCR', 'variant.image_only_pdf': 'Image only' } } };
 
 const sha = (n) => n.toString(16).padStart(64, '0');
-const lanesOf = (rows) => Object.fromEntries(rows.map((r) => [r.id, [r.row, r.lane]]));
-const edge = (edges, kind) => edges.filter((e) => e.kind === kind).map((e) => `${e.from.lane},${e.from.row}>${e.to.lane},${e.to.row}${e.via !== undefined ? '/' + e.via : ''}`);
+const node = (n, parent, versions = []) => ({ id: sha(n), parent: parent ? sha(parent) : '', versions, files: [] });
+const place = (rows) => rows.map((r) => `${r.kind === 'variant' ? r.variant : parseInt(r.node.id, 16)}@${r.row},${r.lane}`);
+const edge = (edges, kind) => edges.filter((e) => e.kind === kind).map((e) => `${e.from.lane},${e.from.row}>${e.to.lane},${e.to.row}`);
 
-test('plain versions stay on one line', () => {
-  const { rows, edges, lanes } = layoutHistory([{ version: 2, sha256: sha(2) }, { version: 1, sha256: sha(1) }]);
-  assert.deepEqual(lanesOf(rows), { v1: [0, 0], v2: [1, 0] });
-  assert.deepEqual(edge(edges, 'main'), ['0,0>0,1']);
+test('contents made one after the other stay on one line', () => {
+  const { rows, edges, lanes } = layoutHistory([node(1, 0, [1]), node(2, 1, [2]), node(3, 2, [3])]);
+  assert.deepEqual(place(rows), ['1@0,0', '2@1,0', '3@2,0']);
+  assert.deepEqual(edge(edges, 'main'), ['0,0>0,1', '0,1>0,2']);
   assert.equal(lanes, 1);
 });
 
-test('variants branch off once, then continue on their lane (like a git branch)', () => {
-  const { rows, edges } = layoutHistory([
+test('a second child of a node branches off, the first continues the lane', () => {
+  // 1 -> 2 -> 4, and 3 made from 1 later
+  const { rows, edges, lanes } = layoutHistory([node(1), node(2, 1), node(3, 1), node(4, 2)]);
+  assert.deepEqual(place(rows), ['1@0,0', '2@1,0', '4@2,0', '3@3,1']);
+  assert.deepEqual(edge(edges, 'branch'), ['0,0>1,3']);
+  assert.equal(lanes, 2);
+});
+
+test('the tree is the same whichever file looks at it', () => {
+  const shape = (g) => g.rows.map((r) => `${r.node.id}@${r.row},${r.lane}`);
+  const a = layoutHistory([node(1, 0, [1]), node(2, 1, [2]), node(3, 1)], [{ version: 1, sha256: sha(1) }, { version: 2, sha256: sha(2) }]);
+  const b = layoutHistory([node(1, 0), node(2, 1, [1]), node(3, 1, [2, 3])], [{ version: 1, sha256: sha(2) }, { version: 3, sha256: sha(3) }]);
+  assert.deepEqual(shape(a), shape(b));
+  // only what the file itself was on differs
+  assert.deepEqual(a.rows.map((r) => r.version), [1, 2, 0]);
+  assert.deepEqual(b.rows.map((r) => r.version), [0, 1, 3]);
+});
+
+test('a file that started on its own begins a lane at the top', () => {
+  const { rows, lanes } = layoutHistory([node(1), node(2, 1), node(5), node(6, 5)]);
+  assert.deepEqual(place(rows), ['1@0,0', '2@1,0', '5@2,0', '6@3,0']);
+  assert.equal(lanes, 1); // the first tree has ended: its lane is free again
+});
+
+test('variants hang below the node of the version they were derived from', () => {
+  const { rows, edges } = layoutHistory([node(1, 0, [1]), node(2, 1, [2])], [
     { version: 1, sha256: sha(1), variants: [
       { kind: 'searchable_pdf', sha256: sha(12), input: sha(11) },
       { kind: 'image_only_pdf', sha256: sha(11), input: sha(1) }
-    ] }
-  ]);
-  assert.deepEqual(lanesOf(rows), { v1: [0, 0], 'v1-image_only_pdf': [1, 1], 'v1-searchable_pdf': [2, 1] });
-  assert.deepEqual(edge(edges, 'branch'), ['0,0>1,1', '1,1>1,2']); // diagonal once, then straight
-});
-
-test('continuation from a variant and a restore join back into the main line', () => {
-  const { rows, edges, lanes } = layoutHistory([
-    { version: 1, sha256: sha(1), variants: [
-      { kind: 'image_only_pdf', sha256: sha(11), input: sha(1) },
-      { kind: 'searchable_pdf', sha256: sha(12), input: sha(11) }
     ] },
-    { version: 2, sha256: sha(2) },
-    { version: 3, sha256: sha(12), continued_from: { version: 1, variant: 'searchable_pdf' } },
-    { version: 4, sha256: sha(2), restored_from: 2 }
+    { version: 2, sha256: sha(2) }
   ]);
-  assert.deepEqual(lanesOf(rows), { v1: [0, 0], 'v1-image_only_pdf': [1, 1], 'v1-searchable_pdf': [2, 1], v2: [3, 0], v3: [4, 0], v4: [5, 0] });
-  assert.deepEqual(edge(edges, 'merge'), ['1,2>0,4']);
-  // the restore uses lane 1 again once the variant branch has joined back
-  assert.deepEqual(edge(edges, 'restore'), ['0,3>0,5/1']);
-  assert.equal(lanes, 2);
+  assert.deepEqual(place(rows), ['1@0,0', 'image_only_pdf@1,1', 'searchable_pdf@2,1', '2@3,0']);
+  assert.deepEqual(edge(edges, 'branch'), ['0,0>1,1']);
+  assert.deepEqual(edge(edges, 'main'), ['1,1>1,2', '0,0>0,3']);
+  assert.equal(nodeVariant(rows[1]), 'image_only_pdf');
+  assert.deepEqual(nodeSelection({ version: 2 }, rows[1]), { viewVersion: 1, viewVariant: 'image_only_pdf' });
+  assert.deepEqual(nodeSelection({ version: 2 }, rows[3]), { viewVersion: 0, viewVariant: 'original' });
 });
 
-test('two variants of the same node get two lanes', () => {
-  const { rows } = layoutHistory([
-    { version: 1, sha256: sha(1), variants: [
-      { kind: 'image_only_pdf', sha256: sha(11), input: sha(1) },
-      { kind: 'searchable_pdf', sha256: sha(12), input: sha(1) }
-    ] }
-  ]);
-  assert.deepEqual(lanesOf(rows), { v1: [0, 0], 'v1-image_only_pdf': [1, 1], 'v1-searchable_pdf': [2, 2] });
-});
-
-test('a lane held by a later continuation is not reused meanwhile', () => {
-  const { rows } = layoutHistory([
-    { version: 1, sha256: sha(1), variants: [{ kind: 'searchable_pdf', sha256: sha(12), input: sha(1) }] },
-    { version: 2, sha256: sha(2), variants: [{ kind: 'searchable_pdf', sha256: sha(22), input: sha(2) }] },
-    { version: 3, sha256: sha(12), continued_from: { version: 1, variant: 'searchable_pdf' } }
-  ]);
-  const l = lanesOf(rows);
-  assert.equal(l['v1-searchable_pdf'][1], 1);
-  assert.equal(l['v2-searchable_pdf'][1], 2); // lane 1 is busy until version 3
-});
-
-test('edge paths are valid SVG path data', () => {
-  const { edges } = layoutHistory([
-    { version: 1, sha256: sha(1), variants: [{ kind: 'searchable_pdf', sha256: sha(12), input: sha(1) }] },
-    { version: 2, sha256: sha(2) },
-    { version: 3, sha256: sha(12), continued_from: { version: 1, variant: 'searchable_pdf' } }
-  ]);
-  for (const e of edges) assert.match(edgePath(e, (l) => 10 + l * 16, (r) => 20 + r * 48), /^M [\d.]+ [\d.]+( (L|C) [\d., ]+)+$/);
-});
-
-test('changes of other documents branch off the version they continue from', () => {
-  // d1 changed version 1 twice, d2 changed it once: three paths leave version 1
-  const { rows, edges, lanes } = layoutHistory(
-    [{ version: 1, sha256: sha(1) }, { version: 2, sha256: sha(2) }],
-    [
-      { key: 'd1', version: 2, from: { version: 1 } },
-      { key: 'd1', version: 3, from: { key: 'd1', version: 2 } },
-      { key: 'd2', version: 2, from: { version: 1 } }
-    ]
-  );
-  assert.deepEqual(lanesOf(rows), { v1: [0, 0], 'c-d1-2': [1, 1], 'c-d1-3': [2, 1], 'c-d2-2': [3, 2], v2: [4, 0] });
-  assert.deepEqual(edge(edges, 'branch'), ['0,0>1,1', '1,1>1,2', '0,0>2,3']);
-  assert.deepEqual(edge(edges, 'main'), ['0,0>0,4']);
+test('two branches off one node take two lanes while both run', () => {
+  const { rows, lanes } = layoutHistory([node(1), node(2, 1), node(3, 1), node(4, 1), node(5, 3)]);
+  assert.deepEqual(place(rows), ['1@0,0', '2@1,0', '3@2,1', '5@3,1', '4@4,2']);
   assert.equal(lanes, 3);
 });
 
-test('a change of a change branches off that change', () => {
-  const { rows, edges } = layoutHistory(
-    [{ version: 1, sha256: sha(1) }],
-    [
-      { key: 'd1', version: 2, from: { version: 1 } },
-      { key: 'd2', version: 2, from: { key: 'd1', version: 2 } }
-    ]
-  );
-  assert.deepEqual(lanesOf(rows), { v1: [0, 0], 'c-d1-2': [1, 1], 'c-d2-2': [2, 2] });
-  assert.deepEqual(edge(edges, 'branch'), ['0,0>1,1', '1,1>2,2']);
+test('a single file: equal content is a move, not a node', () => {
+  // v1 A, v2 B, v3 A again (restored), v4 C: C is made from A, beside B
+  const nodes = treeOf([
+    { version: 1, sha256: sha(1), created_by: 'ada' }, { version: 2, sha256: sha(2), name: 'second' },
+    { version: 3, sha256: sha(1) }, { version: 4, sha256: sha(3) }
+  ], 4);
+  assert.deepEqual(nodes.map((n) => [parseInt(n.id, 16), n.parent ? parseInt(n.parent, 16) : 0, n.versions, n.current]),
+    [[1, 0, [1, 3], false], [2, 1, [2], false], [3, 1, [4], true]]);
+  assert.equal(nodes[1].name, 'second');
+  assert.equal(nodes[0].author, 'ada');
+  const { rows } = layoutHistory(nodes, []);
+  assert.deepEqual(place(rows), ['1@0,0', '2@1,0', '3@2,1']);
 });
 
-test('changes sit below the variants of their version', () => {
-  const { rows } = layoutHistory(
-    [{ version: 1, sha256: sha(1), variants: [{ kind: 'searchable_pdf', sha256: sha(11), input: sha(1) }] }],
-    [{ key: 'd1', version: 2, from: { version: 1 } }]
-  );
-  assert.deepEqual(rows.map((r) => r.id), ['v1', 'v1-searchable_pdf', 'c-d1-2']);
+test('a node whose parent is not in the answer is drawn as a root', () => {
+  const { rows, edges } = layoutHistory([node(2, 1), node(3, 2)]);
+  assert.deepEqual(place(rows), ['2@0,0', '3@1,0']);
+  assert.equal(edges.length, 1);
 });
 
-test('renames of another document are nodes of their own', () => {
-  const { rows, edges } = layoutHistory(
-    [{ version: 1, sha256: sha(1) }],
-    [
-      { kind: 'content', key: 'd1', version: 2, from: { version: 1 } },
-      { kind: 'name', key: 'd1', version: 2, seq: 1, from: { key: 'd1', version: 2 } },
-      { kind: 'name', key: 'd1', version: 2, seq: 2, from: { key: 'd1', version: 2, seq: 1 } },
-      { kind: 'name', key: 'd2', version: 1, seq: 1, from: { version: 1 } }
-    ]
-  );
-  assert.deepEqual(lanesOf(rows), { v1: [0, 0], 'c-d1-2': [1, 1], 'c-d1-2-n1': [2, 1], 'c-d1-2-n2': [3, 1], 'c-d2-1-n1': [4, 2] });
-  assert.deepEqual(edge(edges, 'branch'), ['0,0>1,1', '1,1>1,2', '1,2>1,3', '0,0>2,4']);
-});
-
-test('own renames and moves sit on the main line after their version', () => {
-  const { rows, edges } = layoutHistory(
-    [{ version: 1, sha256: sha(1), created_at: '2026-01-01T10:00:00Z' }, { version: 2, sha256: sha(2), created_at: '2026-01-03T10:00:00Z' }],
-    [],
-    [
-      { kind: 'placed', at: '2026-01-01T10:00:00Z' },
-      { kind: 'renamed', at: '2026-01-02T10:00:00Z' },
-      { kind: 'moved', at: '2026-01-04T10:00:00Z' }
-    ]
-  );
-  assert.deepEqual(rows.map((r) => [r.id, r.kind, r.lane]), [['v1', 'version', 0], ['e0', 'event', 0], ['v2', 'version', 0], ['e1', 'event', 0]]);
-  assert.deepEqual(edge(edges, 'main'), ['0,0>0,2']);
-  assert.deepEqual(edge(edges, 'branch'), []);
-});
-
-test('another file that started on its own begins at the top and runs into the node it meets', () => {
-  // the team file had a version before this upload took its second one over
-  const changes = [{ kind: 'content', key: 'd1', version: 1, from: { version: 0 } }];
-  const paths = [{ from: { key: 'd1', version: 1 }, to: { version: 1 } }];
-  const { rows, edges, lanes } = layoutHistory([{ version: 1, sha256: sha(1) }, { version: 2, sha256: sha(2) }], changes, [], paths);
-  assert.deepEqual(rows.map((r) => [r.kind, r.lane, r.row]), [['change', 1, 0], ['version', 0, 1], ['version', 0, 2]]);
-  assert.deepEqual(edges.find((e) => e.kind === 'merge'), { kind: 'merge', from: { lane: 1, row: 0 }, to: { lane: 0, row: 1 } });
-  assert.equal(edges.some((e) => e.kind === 'branch'), false);
-  assert.equal(lanes, 2);
-  assert.ok(edgePath(edges.find((e) => e.kind === 'merge'), (l) => l * 10, (r) => r * 10));
-});
-
-test('a path into a node further up is drawn as a link', () => {
-  const changes = [{ kind: 'content', key: 'd1', version: 2, from: { version: 2 } }];
-  const paths = [{ from: { key: 'd1', version: 2 }, to: { version: 1 } }];
-  const { edges } = layoutHistory([{ version: 1, sha256: sha(1) }, { version: 2, sha256: sha(2) }], changes, [], paths);
-  const link = edges.find((e) => e.kind === 'link');
-  assert.deepEqual([link.from, link.to], [{ lane: 1, row: 2 }, { lane: 0, row: 0 }]);
-  assert.ok(edgePath(link, (l) => l * 10, (r) => r * 10));
+test('edge paths', () => {
+  const x = (l) => l * 10, y = (r) => r * 100;
+  assert.equal(edgePath({ kind: 'main', from: { lane: 0, row: 0 }, to: { lane: 0, row: 2 } }, x, y), 'M 0 0 L 0 200');
+  assert.equal(edgePath({ kind: 'branch', from: { lane: 0, row: 0 }, to: { lane: 1, row: 3 } }, x, y), 'M 0 0 C 0 50, 10 50, 10 100 L 10 300');
 });

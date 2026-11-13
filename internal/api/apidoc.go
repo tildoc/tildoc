@@ -309,7 +309,7 @@ var apiDocs = map[string]routeDoc{
 	"DELETE /api/v1/documents/{id}/versions/{v}":       {Summary: "Delete a version for good.", Tag: tagDocuments, Errs: []int{400, 403}},
 	"PATCH /api/v1/documents/{id}/versions/{v}": {Summary: "Give a version a name.", Tag: tagDocuments, Body: typ[versionBody](), Resp: typ[core.Document](), Errs: []int{400, 403, 404},
 		Note: "Needs write. An empty name takes it away. At most 120 characters."},
-	"GET /api/v1/documents/{id}/changes": {Summary: "List the documents that hold content of this document, and what they made of it.", Tag: tagDocuments, Resp: typ[core.ChangeGraph](), Errs: []int{404},
+	"GET /api/v1/documents/{id}/changes": {Summary: "The history of the document: the tree of contents it shares with the documents joined to it, the same from each of them, with where this document is and was. Author, time and content hash of a node are always there; the rest needs rights on a document that is on it, or a publication.", Tag: tagDocuments, Resp: typ[core.ChangeGraph](), Errs: []int{404},
 		Note: "Everyone who can see the document learns that a change exists, who made it and when. Document, name, size and hash are only given with rights on the other document."},
 	"GET /api/v1/documents/{id}/events": {Summary: "List what happened to the places of a document: placed, renamed, moved, trashed, restored.", Tag: tagDocuments, Resp: typ[[]core.EntryEvent](), Errs: []int{404}},
 	"GET /api/v1/documents/{id}/events/{event}/publication": {Summary: "List the spaces the new name of a rename can be published to.", Tag: tagDocuments, Resp: typ[[]core.HolderSpace](), Errs: []int{403, 404},

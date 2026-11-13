@@ -538,6 +538,11 @@ await step('server backup', async () => {
 await step('columns customization', async () => {
   await homeSpace();
   await page.getByRole('button', { name: 'Columns' }).click();
+  // the box sits before its name, on one line
+  const opt = page.locator('.menu label', { hasText: 'Places' });
+  const [box, name] = [await opt.locator('input').boundingBox(), await opt.locator('span').boundingBox()];
+  if (box.x >= name.x || box.y + box.height < name.y || box.y > name.y + name.height) throw new Error('column chooser: the box is not beside its name');
+  await page.locator('thead th', { hasText: 'Places' }).waitFor();
   await page.locator('.menu label', { hasText: 'SHA-256' }).locator('input').check();
   await page.getByRole('button', { name: 'Done' }).click();
   await page.locator('thead th', { hasText: 'SHA-256' }).waitFor();
@@ -665,16 +670,16 @@ await step('history graph', async () => {
   await page.locator('aside.peek').getByRole('tab', { name: 'History (3)' }).click();
   const hist = page.locator('aside.peek .hist');
   await hist.getByText('Version 3').waitFor();
-  // oldest first, the restore joins back from version 1 (dashed side lane)
+  // a tree of contents: the restore made no node, the file moved back to the first one
   const titles = await hist.locator('li strong').allTextContents();
-  if (titles.join(',') !== 'Version 1,Version 2,Version 3') throw new Error(`order ${titles}`);
-  await hist.getByText('restored from version 1').waitFor();
-  // metadata order: date | size | source
-  const metas = await hist.locator('li .meta').allTextContents();
-  if (!/^.+ \| 11 B \| Web upload$/.test(metas[0]) || !/^.+ \| 11 B \| Restore$/.test(metas[2])) throw new Error(`history metadata: ${metas}`);
+  if (titles.join(',') !== 'Version 3,Version 2') throw new Error(`order ${titles}`);
+  await hist.locator('li.current', { hasText: 'Version 3' }).getByText('this file is here').waitFor();
+  // metadata order: hash, author | date | size | source
+  const metas = (await hist.locator('li .meta').allTextContents()).map((m) => m.trim().replace(/\s+/g, ' '));
+  if (!/^[0-9a-f]{8} by .+ \| .+ \| 11 B \| Restore$/.test(metas[0]) || !/^[0-9a-f]{8} by .+ \| .+ \| 12 B \| .+$/.test(metas[1])) throw new Error(`history metadata: ${metas}`);
   const box = await page.locator('aside.peek').boundingBox();
   if (box.x + box.width > 1440 + 1) throw new Error(`peek panel overflows the window (${box.x + box.width}px)`);
-  if ((await hist.locator('path.edge.restore').count()) !== 1 || (await hist.locator('path.edge.main').count()) !== 2) throw new Error('edges');
+  if ((await hist.locator('path.edge').count()) !== 1) throw new Error('edges');
   // only the shown node is marked; no "current" label
   if ((await hist.locator('li.shown').count()) !== 1 || !(await hist.locator('li.shown').textContent()).includes('Version 3')) throw new Error('shown node');
   if (await hist.getByText('current', { exact: true }).count()) throw new Error('current label still shown');
@@ -1252,13 +1257,22 @@ await step('changes elsewhere: ask, share, compare, take over', async () => {
   await page.goto(`${BASE}/f/${f.id}`);
   await row('plan.txt').locator('.news').waitFor(); // marked in the list until its history was looked at
   await row('plan.txt').click();
-  await page.locator('aside.peek').getByText('1 version in another file joined to this one.').waitFor();
+  await page.locator('aside.peek').getByRole('tab', { name: /^History/ }).waitFor();
+  if (await page.locator('aside.peek').getByText(/in another file joined|holds content of this one/).count()) throw new Error('the details say what belongs to the history');
   await page.locator('aside.peek').getByRole('tab', { name: /^History/ }).click();
   await row('plan.txt').locator('.news').waitFor({ state: 'detached' });
   const hist = page.locator('aside.peek .hist');
-  const change = hist.locator('li.change');
+  const change = hist.locator('li.node', { hasText: 'Version in another file' });
   await change.getByText('Version in another file').waitFor();
   await change.getByText('by mia').waitFor();
+  // every node says who made it and which content it is: short hash, the full one on a click
+  for (const li of await hist.locator('li.node').all()) {
+    if (!/^[0-9a-f]{8}$/.test((await li.locator('.hash').textContent()).trim())) throw new Error('a node without its short hash');
+    if (!/by \S+/.test(await li.locator('.meta').textContent())) throw new Error('a node without its author');
+  }
+  await change.locator('.hash').click();
+  if (!/^[0-9a-f]{64}$/.test((await change.locator('.hash').textContent()).trim())) throw new Error('the full hash is not shown');
+  await change.locator('.hash').click();
   if (await hist.getByText('mias-plan.txt').count()) throw new Error('the name of a file without rights is shown');
   await change.getByRole('button', { name: 'Ask for it' }).click();
   await toast('Asked the author');
@@ -1280,12 +1294,14 @@ await step('changes elsewhere: ask, share, compare, take over', async () => {
   const look = page.getByRole('dialog', { name: 'plan.txt (read-only)' });
   await look.getByText('with a second line').waitFor();
   await look.getByRole('button', { name: 'Close' }).click();
-  await change.getByRole('button', { name: 'Take over' }).click();
+  await change.getByRole('button', { name: 'Make current' }).click();
   const cmp = page.getByRole('dialog');
   await cmp.locator('.diff .cm-content', { hasText: 'with a second line' }).waitFor();
   await cmp.getByRole('button', { name: 'Take over as a new version' }).click();
   await toast('Took the change over');
-  await hist.getByText('Version 2').waitFor();
+  // the file moved to that content: no new node, and mia's file is there too
+  await hist.locator('li.current', { hasText: 'Version 2' }).getByText('a file of mia is here').waitFor();
+  if ((await hist.locator('li.node').count()) !== 2) throw new Error('taking a version over added a node to the tree');
   await change.waitFor({ state: 'detached' });
 
   // a version gets a name in place: click, type, Enter; an empty name takes it away

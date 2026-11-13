@@ -45,9 +45,10 @@ Contents: [principles](#1-principles) · [terms](#2-terms) ·
 | Link | A place of a Document: folder + name. |
 | Joined | Two Documents hold the same Blob in some Version, directly or through others. |
 | Tree | All Versions of all joined Documents, as one graph. |
-| Node | A Version in the tree. Versions with equal content are one node. |
-| Holding | Another Document that has the content of one of this Document's Versions. |
-| Change (API) | A node that belongs to another Document, or a rename of it. |
+| Node | One content in the tree, made by the first Version that had it; its parent is the content that Document had before. |
+| File on a node | A Version of a Document with that content. A Document is *on* the node of its current Version. |
+| Move | A Version whose content is in the tree already: no node, the Document goes there. |
+| Rename (API `renames`) | A new name of another Document; publishable like a Version. |
 | Publication | The author of a Version (or rename) makes it readable to a Space. |
 | Request | A holder asks the author for a publication. |
 | Isolated Space | A Space that takes no part in any tree. |
@@ -72,14 +73,14 @@ erDiagram
 | `document_versions(document_id, version, sha256, created_by, created_at, source)` | stored | The history itself. |
 | `document_versions.restored_from` | stored | This Version re-added the content of an earlier one of the same Document. |
 | `document_versions.taken_from_document/_version` | stored | This Version was taken over from another Document (source `adopt`). |
-| `document_versions.name` | stored | What its people call the Version. Empty: its number. |
+| `document_versions.name`, `named_at` | stored | What its people call the Version, and since when. In the tree the newest name on a node counts. |
 | `documents.copied_from/copied_version` | stored | The Document is a copy; one Version, taken from there. |
 | `entry_events` | stored by triggers | Placed, renamed, moved, trashed, restored, removed. |
 | `version_publications`, `event_publications` | stored | Author made a Version / a new name readable to a Space. |
 | `change_requests` | stored | A holder asked; status `open`, `granted`, `declined`, `withdrawn`. |
 | `history_seen` | stored | When a user last looked at a Document's tree. |
 | Continuation inside one Document (`continued_from`) | derived | A Version has the content of an earlier node (variant or Version). |
-| Joined set, tree, nodes, edges, Holdings | derived | `joined_documents()` + `changeNodes`. |
+| Joined set, tree, nodes, positions | derived | `joined_documents()` + `changeNodes` / `buildTree`. |
 | Notification centre | derived | From `change_requests`. |
 
 Constraints live in the schema, not only in Go: a Version number is at least
@@ -126,37 +127,45 @@ Not joined:
 - Documents in the trash;
 - Documents in isolated Spaces (and nothing is reached *through* them).
 
-### 5.2 Nodes and edges
+### 5.2 Nodes
 
-`changeNodes` turns the Versions of the joined Documents into the tree, seen
-from one Document ("this"):
+The tree is a tree of **contents**; files are positions in it (as in git: a
+Blob is a tree, a node a commit, a Document a branch name). `buildTree` takes
+every Version of every joined Document in the order they were made (inside a
+Document in the order of their numbers):
 
-1. Every Version of this Document is a node on the main line.
-2. Every Version of another Document is a node, **unless** its content is in
-   the tree already. Then it *is* that node: the Version of this Document if
-   it has the content, else the node of the Document created first.
-3. Each node continues from the node before it in its own Document (`from`).
-   A Document that started on its own has a first node without origin
-   (`from.version` 0).
-4. Where a path reaches a node that exists already, the edge is listed in
-   `joins`.
-5. `held` lists, per Version of this Document, the other Documents that have
-   exactly that content, with `earlier` when they had it first ("continues").
-6. A rename of a joined Document is a node of kind `name`, after the Version
-   that was current then.
+1. A content that is not in the tree yet makes a **node**. Its parent is the
+   content that Document had before; a Document's first content has none (a
+   root). So a node has at most one parent: no merge edges, no cycles.
+2. A Version whose content is in the tree already makes nothing: the Document
+   **moves** to that node. That is what an upload of a downloaded file, a
+   restore, a take-over and typing the same content again are.
+3. A Document **is on** the node of its current Version. What it writes next
+   continues from there; if that node has a child already, a branch starts.
+4. Inside a joined set every equal content is one node, also empty content
+   (which joins no Documents by itself, 5.1).
+5. The **name** of a node is the newest name any Version on it got
+   (`document_versions.named_at`), of those the caller may see.
+
+The shape depends on no caller and no asked Document: it is the same answer
+from every Document of the set. An answer adds, per node, the Versions of the
+asked Document on it (`versions`, `current`), the Versions of other Documents
+(`files`) and what the caller may open (`open`, `ref`).
 
 ```mermaid
 flowchart TD
-    T1["Team file v1 (empty draft)"] --> M["Team file v2 = Private file v1"]
-    M --> P2["Private file v2"]
+    E["empty draft<br/>team file v1"] --> M["written<br/>team file v2, private file v1"]
+    M --> P2["private file v2<br/>team file v3 (taken over): both are here"]
     M --> B2["Bob's file v2"]
-    B2 --> B3["Bob's file: renamed"]
-    P2 -. taken over .-> T3["Team file v3 = Private file v2"]
+    E --> X["what the private file wrote after going back to the draft"]
 ```
 
-The same graph for all three files; only the main line and what can be read
-differ. Limits: `changeRowLimit` (1,000 rows per answer; `truncated` says
-when it cut, and the History tab shows that).
+Renames of joined Documents are not part of the tree: `renames` lists them
+(kind `name`), and the Places tab shows them.
+
+Limits: `changeRowLimit` (1,000 Versions per answer; `truncated` says when it
+cut, and the History tab shows that; a cut tree is not the same from every
+Document).
 
 ### 5.3 Addressing
 
@@ -174,9 +183,10 @@ their own joined Document:
 |---|---|---|---|
 | That it exists, author, time | yes | yes | yes |
 | Position in the tree | yes | yes | yes |
-| Content, size, hash, type | no | yes | yes |
+| SHA-256 of the content (short, full on a click) | yes | yes | yes |
+| Content, size, type, source | no | yes | yes |
+| Name of the Version | no | yes | yes |
 | File name, path, Space, Document id, link | no | no | yes |
-| Name of the Version | no | no | yes |
 | New name of a rename | no | yes (the rename, published separately) | yes |
 
 Not shown at all: anything to someone who only has the file as a single-file
@@ -185,6 +195,18 @@ share; anything about or to an isolated Space.
 Instance permissions (administrator included) give none of this. Reading
 content as a file needs `download` in the Space it was published to, or on the
 other Document.
+
+The hash opens nothing: no interface delivers content for a hash, and an
+upload that states one (`X-Content-SHA256`) still has to bring the bytes. It
+confirms a guess, which uploading the guessed file does as well (it lands on
+that node). Keep it that way: never add a way to fetch or claim content by
+hash.
+
+A node is open when the caller has the content through any Version on it:
+one of the asked Document, one with rights, or a published one. `ref` names
+the Version that stands for the node towards the caller (readable, else
+published, else asked for, else the first). The UI draws every node with one
+row: name, who is there, short hash, author, date, size.
 
 ## 7. Publishing and asking
 
@@ -217,13 +239,14 @@ stateDiagram-v2
 
 | Action | Needs | Effect |
 |---|---|---|
-| Look at an own earlier Version | `view` | Shown read-only in preview or viewer. |
+| Look at a node this file was on | `view` | Selected in the History tab: shown read-only in preview or viewer. Nothing is stored. |
 | Look at a Version of another Document | readable content (section 6) + `download` | Shown read-only in a dialog. Office formats: a file sheet with download. |
 | Compare before taking over | as above, text up to 2 MB | Diff against the current Version. |
-| Take over | readable content + `write` here | New Version here (`adopt`). The other Document is untouched. |
+| Make current (a node of another Document) | readable content + `write` here | New Version here (`adopt`): the file moves to that node, no node is added. The other Document is untouched. |
 | Use a name from elsewhere | readable name + `write` here | This file is renamed, by hand. |
-| Restore | `write` | New Version with the old content. |
-| Name a Version | `write` | `document_versions.name`; empty takes it away. |
+| Make current (a node this file was on) | `write` | New Version with that content (`restore`): a move. |
+| Rename a place | `write` in its Space | In the Places tab, also for places of other Documents with the same content. |
+| Name a node | `write`, and a Version of this file on the node | `document_versions.name` + `named_at` of that Version; the newest name shows for everyone who may see names. Empty takes this file's name away. |
 | Purge a Version | `purge` | Row deleted, logged in `purge_log`; publications and requests of it go with it. |
 
 The write policy of the Space applies to all of these (`write_policy_allows`;
@@ -237,8 +260,8 @@ restored and removed, with the actor. It is written by the triggers
 event of every file below). Go inserts only what a bundle or backup brings.
 Every transaction that changes Links or Folders calls `actAs` first.
 
-Own events show in the History tab. Of other Documents only **renames** enter
-the tree; moves do not.
+Own events and the renames of joined Documents show in the Places tab, not in
+the tree. Of other Documents only **renames** are listed; moves are not.
 
 ## 10. Live updates and the list marker
 
@@ -270,7 +293,8 @@ Each is guarded by a test in `internal/core` (`identity_test.go`,
 3. Version numbers of a Document rise without reuse; concurrent writes leave
    no gap and no duplicate.
 4. Without rights or publication, an answer about another Document contains no
-   name, path, Space, size, hash, type or id of it.
+   name, path, Space, size, type or id of it. The hash of the content is
+   there, and no interface gives content for a hash.
 5. A publication never gives more than `view` and `download` of one Version.
 6. Only the author publishes; instance rights do not.
 7. An isolated Space appears in no tree and sees none.
@@ -284,7 +308,7 @@ Each is guarded by a test in `internal/core` (`identity_test.go`,
 |---|---|
 | Writes, continuation rule | `internal/core/ingest.go`, `files.go` |
 | Joined set | SQL `joined_documents` (`internal/db/migrations/0001_init.sql`) |
-| Tree, Holdings, take over, marker | `internal/core/changes.go` |
+| Tree, holders, take over, marker | `internal/core/changes.go` |
 | Publishing, requests, notification centre | `internal/core/publish.go` |
 | What a publication gives | `changeCaps` in `internal/core/permissions.go` |
 | Live events | `internal/core/events.go`, triggers at the end of `0001_init.sql` |
@@ -326,9 +350,9 @@ Open:
    number that must stay right.
 5. **Three round trips for one History tab** (document, tree, events) and a
    reload of all three on every live event. One answer would do.
-6. **Node identity depends on document order.** Which Document "owns" a
-   shared node is the one created first. Ordering by the time the content
-   first appeared would be closer to what people expect and is the same cost.
+6. **Variants are not nodes.** A Version that has the content of a variant
+   (an OCR result uploaded as the next Version) is drawn below the Version
+   before it, not below the variant.
 7. **A stored set id** (one id per joined set, maintained on write) would
    remove the recursion from every read. It contradicts "derived, never
    stored" and must be maintained on purge, trash, isolation and the hub
@@ -360,15 +384,11 @@ Ordered by how much they can hurt.
 5. **Large trees are cut.** Above 1,000 rows the answer says `truncated` and
    the History tab shows a note; which part is missing is not chosen (order
    of creation). Not tested at the limit.
-6. **"The same tree" means the same contents, not the same picture.** Each
-   viewer's own Versions absorb equal content, rights differ, keys differ per
-   answer, and trashing a Document removes its nodes for everyone.
-   `TestJoinedDocumentsShowTheSameTree` asserts that every member of a set
-   shows exactly the contents of the whole set and that no edge leaves the
-   answer; it does not compare the edges between members.
-7. **The graph is not a tree.** Content that returns (A, B, A again in
-   another Document) creates edges back up. The layout draws them; the term
-   and some code comments assume a tree.
+6. **Order decides the shape.** Which Version made a node, and so its parent,
+   follows `created_at` (inside a Document the Version numbers). Restored
+   backups and imports with equal times fall back to Document id.
+7. **A purged Version changes the tree.** The node it made is then made by
+   the next Version with that content, possibly below another parent.
 8. **Tiny files join by accident.** Empty content is excluded, but `{}`, a
    single newline or a short standard text joins unrelated Documents until 50
    holders are reached.

@@ -16,21 +16,32 @@ import (
 	"github.com/tildoc/tildoc/internal/blob"
 )
 
-// The change graph. Documents that hold the same content in any version are
-// joined at it, and each of them shows the same tree: all versions of all of
-// them, also those from before they met. Nothing of this is stored; it follows from
-// document_versions. A change never alters the holder's document: they see
-// it and take it over themselves (AdoptChange).
+// The history of a document is a tree of contents, shared by every document
+// joined to it (joined_documents). Nothing of it is stored; it follows from
+// document_versions.
 //
-// Who sees what of a change:
-//   - everyone who can see a holding document: that it exists, author, time;
-//   - with view on the space the change was published to (publish.go): its
-//     content;
-//   - with rights on the other document: the file it is.
+//   - A node is one content. It is made by the first version that brought the
+//     content into the tree; its parent is the content that document had
+//     before. So every node has at most one parent.
+//   - A version whose content is in the tree already makes no node: its
+//     document moves there (an upload of a downloaded file, a restore, a
+//     take-over, the same content typed again).
+//   - A document is a position in the tree: the node of its current version.
+//     Its next change continues from there, and branches if that node has a
+//     child already.
 //
-// A name is part of a file like its content: a rename of another document
-// after it joined is a change too (from entry_events). Its new name shows
-// only with rights on that document; the holder applies it themselves.
+// The tree is the same from every document of the set; an answer only adds
+// where the asked document is and was, and what the caller may open.
+//
+// Who sees what of a node:
+//   - everyone who can see a joined document: that it exists, author, time,
+//     the hash of its content, and that other files are there;
+//   - with a version on it published to a space of theirs (publish.go): its
+//     content and name;
+//   - with rights on a document that is on it: the file that is.
+//
+// A change never alters another document: its people go there themselves
+// (AdoptChange).
 
 // changeHubLimit: content held in this many spaces or more joins nothing
 // (a template, a logo): it would tie unrelated documents together. The rule
@@ -87,24 +98,19 @@ const (
 	changeName    = "name"
 )
 
-// Change is a node of the tree in another document: a version of it (Kind
-// content) or a rename (Kind name).
+// Change is what the server knows about a version of another document (Kind
+// content) or a rename of it (Kind name). Answers carry renames only
+// (ChangeGraph.Renames); versions appear as nodes.
 type Change struct {
-	Kind      string       `json:"kind"`          // content | name
-	Ref       string       `json:"ref"`           // names the change towards the server; says nothing about its document
-	Key       string       `json:"key"`           // names the other document inside this answer only
-	Version   int          `json:"version"`       // content: the version; name: the version that was current then
-	Seq       int          `json:"seq,omitempty"` // name: which rename after that version (1, 2, ...)
-	CreatedAt time.Time    `json:"created_at"`
-	Author    string       `json:"author"`
-	From      ChangeOrigin `json:"from"`
-	Readable  bool         `json:"readable"`          // the caller has rights on the other document
-	Published bool         `json:"published"`         // its author published it (content, or the new name) to a space of the caller
-	Request   string       `json:"request,omitempty"` // the caller's latest request for it: open, granted, declined, withdrawn
-	// with Readable or Published
-	Size   int64        `json:"size,omitempty"`
-	MIME   string       `json:"mime,omitempty"`
-	SHA256 *blob.SHA256 `json:"sha256,omitempty"`
+	Kind      string    `json:"kind"`    // content | name
+	Ref       string    `json:"ref"`     // names the change towards the server; says nothing about its document
+	Key       string    `json:"key"`     // names the other document inside this answer only
+	Version   int       `json:"version"` // content: the version; name: the version that was current then
+	CreatedAt time.Time `json:"created_at"`
+	Author    string    `json:"author"`
+	Readable  bool      `json:"readable"`          // the caller has rights on the other document
+	Published bool      `json:"published"`         // its author published it (content, or the new name) to a space of the caller
+	Request   string    `json:"request,omitempty"` // the caller's latest request for it: open, granted, declined, withdrawn
 	// with Readable
 	DocumentID string `json:"document_id,omitempty"`
 	SpaceID    string `json:"space_id,omitempty"`
@@ -112,37 +118,85 @@ type Change struct {
 	Path       string `json:"path,omitempty"`
 	LinkID     string `json:"link_id,omitempty"`
 	FolderID   string `json:"folder_id,omitempty"`
-	Label      string `json:"label,omitempty"` // the name its people gave the version
 	// Kind name, with Readable or Published
 	NewName string `json:"new_name,omitempty"`
 }
 
-// Holding is another document that holds the content of a version of this
-// document without having changed it: where the two meet.
-type Holding struct {
-	Version   int       `json:"version"`    // the version of this document with that content
-	Key       string    `json:"key"`        // names the other document inside this answer only
-	CreatedAt time.Time `json:"created_at"` // when the other document got the content
-	Author    string    `json:"author"`
-	Earlier   bool      `json:"earlier"`  // it held the content first: this document continues it
-	Readable  bool      `json:"readable"` // the caller has rights on the other document
-	// with Readable
-	TheirVersion int    `json:"their_version,omitempty"`
-	DocumentID   string `json:"document_id,omitempty"`
-	SpaceID      string `json:"space_id,omitempty"`
-	Name         string `json:"name,omitempty"`
-	Path         string `json:"path,omitempty"`
-	LinkID       string `json:"link_id,omitempty"`
-	FolderID     string `json:"folder_id,omitempty"`
+// view removes what the caller may not see of a rename.
+func (c *Change) view() {
+	if !c.Readable {
+		c.DocumentID, c.SpaceID, c.Name, c.Path, c.LinkID, c.FolderID = "", "", "", "", "", ""
+	}
+	if !c.Readable && !c.Published {
+		c.NewName = ""
+	}
 }
 
-// ChangeGraph is what a document's holders see of the same content elsewhere.
+// Node is one content in the tree.
+type Node struct {
+	ID        string    `json:"id"`               // the SHA-256 of the content
+	Parent    string    `json:"parent,omitempty"` // the node it was made from; empty: a document started with it
+	CreatedAt time.Time `json:"created_at"`       // when the content came into the tree
+	Author    string    `json:"author"`           // who brought it
+	// Name: the newest name a version on this node got, of those the caller
+	// may see (own, Readable or Published).
+	Name string `json:"name,omitempty"`
+	// Versions: the versions of the asked document with this content.
+	Versions []int `json:"versions"`
+	// Current: the asked document is here.
+	Current bool `json:"current"`
+	// Files: the versions of other documents with this content.
+	Files []NodeFile `json:"files"`
+	// Open: the caller can have the content: through a version of the asked
+	// document, rights on another one, or a publication.
+	Open bool `json:"open"`
+	// Ref addresses a version of another document on this node, to look at
+	// it, take it over or ask for it. Empty: only the asked document is here.
+	Ref       string `json:"ref,omitempty"`
+	Published bool   `json:"published"`         // open through a publication only
+	Request   string `json:"request,omitempty"` // the caller's latest request for Ref
+	// with Open
+	Size int64  `json:"size,omitempty"`
+	MIME string `json:"mime,omitempty"`
+}
+
+// NodeFile is a version of another document on a node.
+type NodeFile struct {
+	Key       string    `json:"key"`     // names the other document inside this answer only
+	Version   int       `json:"version"` // its version with that content
+	Current   bool      `json:"current"` // that document is here now
+	CreatedAt time.Time `json:"created_at"`
+	Author    string    `json:"author"`
+	Readable  bool      `json:"readable"`  // the caller has rights on that document
+	Published bool      `json:"published"` // its author published the version to a space of the caller
+	// with Readable or Published
+	Source string `json:"source,omitempty"`
+	// with Readable
+	DocumentID string `json:"document_id,omitempty"`
+	SpaceID    string `json:"space_id,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Path       string `json:"path,omitempty"`
+	LinkID     string `json:"link_id,omitempty"`
+	FolderID   string `json:"folder_id,omitempty"`
+}
+
+// view removes what the caller may not see of a file on a node. Together
+// with Change.view and the fields set in buildTree it is all that decides it.
+func (f *NodeFile) view() {
+	if !f.Readable {
+		f.DocumentID, f.SpaceID, f.Name, f.Path, f.LinkID, f.FolderID = "", "", "", "", "", ""
+	}
+	if !f.Readable && !f.Published {
+		f.Source = ""
+	}
+}
+
+// ChangeGraph is the tree of a document.
 type ChangeGraph struct {
-	Changes []Change `json:"changes"`
-	// Held: the documents that hold content of this one as it is.
-	Held []Holding `json:"held"`
-	// Joins: a path that runs into a node that is there already.
-	Joins []ChangeJoin `json:"joins"`
+	// Nodes: parents before their children.
+	Nodes []Node `json:"nodes"`
+	// Renames: new names of the other documents, oldest first per document.
+	Renames []Change `json:"renames"`
 	// Truncated: the tree is larger than one answer holds; part of it is missing.
 	Truncated bool `json:"truncated"`
 	// WidelyHeld: so many versions on this server hold the document's current
@@ -150,32 +204,14 @@ type ChangeGraph struct {
 	WidelyHeld int `json:"widely_held"`
 }
 
-// ChangeJoin is an edge between two nodes of the tree besides From: the
-// version after From has the content of To.
-type ChangeJoin struct {
-	From ChangeOrigin `json:"from"`
-	To   ChangeOrigin `json:"to"`
-}
-
-// ChangeOrigin is the node a change continues from: a version of this
-// document (Key empty) or another change. Version 0: nothing, the other
-// document starts with this change.
-type ChangeOrigin struct {
-	Key     string `json:"key,omitempty"`
-	Version int    `json:"version"`
-	Seq     int    `json:"seq,omitempty"`
-}
-
-// changeNode is a change with what the server knows about it.
+// changeNode is a version or rename of another document with what the
+// server knows about it.
 type changeNode struct {
 	c       Change
 	eventID string // Kind name: the rename
 	docID   string
 	spaceID string
 	sha     blob.SHA256
-	joins   bool         // its content joins documents (not empty, not widely held)
-	change  bool         // a node of its own; else it is the node at
-	at      ChangeOrigin // the node of the tree this version is
 }
 
 // changeRef names a version without giving away its document.
@@ -207,61 +243,142 @@ func (s *Service) viewableDocument(ctx context.Context, p *Principal, docID stri
 	return spaceID, space.Has(CapView), err
 }
 
-// DocumentChanges lists what other documents made of content this document
-// holds, oldest first per document.
+// DocumentChanges returns the tree a document is part of.
 func (s *Service) DocumentChanges(ctx context.Context, p *Principal, docID string) (*ChangeGraph, error) {
 	set, err := s.changeNodes(ctx, p, docID)
 	if err != nil {
 		return nil, err
 	}
-	nodes := set.nodes
-	g := &ChangeGraph{Held: []Holding{}, Joins: append([]ChangeJoin{}, set.joins...), Truncated: set.more}
-	for _, h := range set.held {
-		if !h.Readable {
-			h.TheirVersion, h.DocumentID, h.SpaceID, h.Name, h.Path, h.LinkID, h.FolderID = 0, "", "", "", "", "", ""
-		}
-		g.Held = append(g.Held, h)
+	g := &ChangeGraph{Nodes: set.tree, Renames: []Change{}, Truncated: set.more}
+	if g.Nodes == nil {
+		g.Nodes = []Node{}
 	}
-	// content held this widely joins nothing: say so instead of showing an empty graph
+	for _, n := range set.rows {
+		if n.c.Kind == changeName {
+			c := n.c
+			c.view()
+			g.Renames = append(g.Renames, c)
+		}
+	}
+	// content held this widely joins nothing: say so instead of showing a lone file
 	if err := s.DB.QueryRow(ctx, `SELECT CASE WHEN b.size > 0 AND widely_held(d.sha256, $2)
 		THEN (SELECT count(*) FROM (SELECT 1 FROM document_versions h WHERE h.sha256 = d.sha256 LIMIT 100000) x) ELSE 0 END
 		FROM document_heads d JOIN blobs b ON b.sha256 = d.sha256 WHERE d.id = $1`, docID, changeHubLimit).Scan(&g.WidelyHeld); err != nil {
 		return nil, err
 	}
-	out := make([]Change, 0, len(nodes))
-	for _, n := range nodes {
-		c := n.c
-		if !c.Readable {
-			c.DocumentID, c.SpaceID, c.Name, c.Path, c.LinkID, c.FolderID, c.Label = "", "", "", "", "", "", ""
-		}
-		if !c.Readable && !c.Published {
-			c.NewName = ""
-		}
-		if c.Kind == changeContent && (c.Readable || c.Published) {
-			sha := n.sha
-			c.SHA256 = &sha
-		} else {
-			c.Size, c.MIME = 0, ""
-		}
-		out = append(out, c)
-	}
-	g.Changes = out
 	return g, nil
 }
 
 // changeSet is the tree of a document as the caller may see it.
 type changeSet struct {
-	nodes []changeNode // the versions and renames of the other documents
-	more  bool         // there are more versions than one answer holds
-	held  []Holding    // where other documents hold this one's content
-	joins []ChangeJoin // where a path runs into a node that is there already
+	rows []changeNode // the versions and renames of the other documents, addressed by Ref
+	tree []Node
+	more bool // there are more versions than one answer holds
 }
 
-// changeNodes computes the tree a document is part of: every version of
-// every document joined to it by content (joined_documents), also those from
-// before they met. It is the same tree for each of them. A version with
-// content that is in the tree already is that node, not a new one: one of
-// this document when it has the content, else the earliest one elsewhere.
+// treeVersion is a version of a joined document while the tree is built.
+type treeVersion struct {
+	docID     string
+	version   int
+	sha       blob.SHA256
+	at        time.Time
+	order     time.Time // at, but never before the version before it in its document
+	author    string
+	current   bool
+	size      int64
+	mime      string
+	label     string
+	labelAt   time.Time
+	source    string
+	other     *changeNode // nil: a version of the asked document
+	published bool
+}
+
+// buildTree makes the nodes from the versions of all joined documents. It
+// depends on the caller only in what it tells about a node, never in its
+// shape: the versions are taken in the order they were made (per document in
+// the order of their numbers), each making a node when its content is new.
+func buildTree(vs []treeVersion) []Node {
+	last := map[string]time.Time{}
+	for i := range vs { // vs comes per document, by version
+		v := &vs[i]
+		v.order = v.at
+		if l, ok := last[v.docID]; ok && l.After(v.order) {
+			v.order = l
+		}
+		last[v.docID] = v.order
+	}
+	slices.SortStableFunc(vs, func(a, b treeVersion) int {
+		if c := a.order.Compare(b.order); c != 0 {
+			return c
+		}
+		if a.docID != b.docID {
+			if a.docID < b.docID {
+				return -1
+			}
+			return 1
+		}
+		return a.version - b.version
+	})
+	var tree []Node
+	at := map[blob.SHA256]int{}    // content -> its node
+	on := map[string]blob.SHA256{} // document -> the content it has
+	named := map[int]time.Time{}   // node -> when its name was given
+	direct := map[int]bool{}       // node -> open without a publication
+	chosen := map[int]int{}        // node -> how good its Ref is
+	for i := range vs {
+		v := &vs[i]
+		k, ok := at[v.sha]
+		if !ok {
+			n := Node{ID: v.sha.Hex(), CreatedAt: v.at, Author: v.author, Versions: []int{}, Files: []NodeFile{}}
+			if before, had := on[v.docID]; had {
+				n.Parent = before.Hex()
+			}
+			k = len(tree)
+			at[v.sha] = k
+			tree = append(tree, n)
+		}
+		on[v.docID] = v.sha
+		n := &tree[k]
+		mine, readable := v.other == nil, v.other != nil && v.other.c.Readable
+		if mine || readable || v.published {
+			n.Open, n.Size, n.MIME = true, v.size, v.mime
+			direct[k] = direct[k] || mine || readable
+			n.Published = !direct[k]
+			if v.label != "" && !v.labelAt.Before(named[k]) {
+				n.Name, named[k] = v.label, v.labelAt
+			}
+		}
+		if mine {
+			n.Versions = append(n.Versions, v.version)
+			n.Current = n.Current || v.current
+			continue
+		}
+		c := v.other.c
+		f := NodeFile{Key: c.Key, Version: c.Version, Current: v.current, CreatedAt: c.CreatedAt, Author: c.Author, Readable: c.Readable,
+			Published: c.Published, Source: v.source, DocumentID: v.docID, SpaceID: v.other.spaceID, Name: c.Name, Path: c.Path, LinkID: c.LinkID, FolderID: c.FolderID}
+		f.view()
+		n.Files = append(n.Files, f)
+		// the version that stands for the node towards the caller: one they
+		// can read, else a published one, else one they asked for, else the first
+		rank := 1
+		switch {
+		case c.Readable:
+			rank = 4
+		case c.Published:
+			rank = 3
+		case c.Request != "":
+			rank = 2
+		}
+		if rank > chosen[k] {
+			chosen[k], n.Ref, n.Request = rank, c.Ref, c.Request
+		}
+	}
+	return tree
+}
+
+// changeNodes computes the tree a document is part of, from every version of
+// every document joined to it by content (joined_documents).
 func (s *Service) changeNodes(ctx context.Context, p *Principal, docID string) (*changeSet, error) {
 	set := &changeSet{}
 	spaceID, inSpace, err := s.viewableDocument(ctx, p, docID)
@@ -269,133 +386,77 @@ func (s *Service) changeNodes(ctx context.Context, p *Principal, docID string) (
 		return set, err
 	}
 	var isolated bool
-	if err := s.DB.QueryRow(ctx, `SELECT isolated FROM spaces WHERE id=$1`, spaceID).Scan(&isolated); err != nil || isolated {
+	if err := s.DB.QueryRow(ctx, `SELECT isolated FROM spaces WHERE id=$1`, spaceID).Scan(&isolated); err != nil {
 		return set, err
 	}
 	readable, err := s.readableSpaceIDs(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-
-	// own: the latest version of this document per content
-	own := map[blob.SHA256]int{}
-	since := map[blob.SHA256]time.Time{} // when this document first had a content
-	rows, err := s.DB.Query(ctx, `SELECT sha256, version, created_at FROM document_versions WHERE document_id=$1 ORDER BY version`, docID)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var raw []byte
-		var v int
-		var at time.Time
-		if err := rows.Scan(&raw, &v, &at); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		own[blob.SHA256(raw)] = v
-		if _, ok := since[blob.SHA256(raw)]; !ok {
-			since[blob.SHA256(raw)] = at
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	rows, err = s.DB.Query(ctx, `
+	// The asked document comes first, then the others in a fixed order. An
+	// isolated space sees its own document only.
+	rows, err := s.DB.Query(ctx, `
 		SELECT o.id::text, o.space_id::text, v.version, v.sha256, b.size, v.created_at,
 		       coalesce(nullif(u.display_name, ''), u.username, ''), o.space_id = ANY($2::uuid[]),
 		       EXISTS (SELECT 1 FROM version_publications vp WHERE vp.document_id = o.id AND vp.version = v.version AND vp.space_id = ANY($2::uuid[])),
 		       coalesce((SELECT cr.status FROM change_requests cr WHERE cr.document_id = o.id AND cr.version = v.version
 		                 AND cr.for_document_id = $1 AND cr.requested_by = $5::uuid ORDER BY cr.created_at DESC LIMIT 1), ''),
 		       coalesce(l.name, ''), CASE WHEN l.id IS NULL THEN '' ELSE folder_path(l.parent_id) || '/' || l.name END,
-		       coalesce(l.id::text, ''), coalesce(l.parent_id::text, ''), b.mime, coalesce(v.name, ''),
-		       b.size > 0 AND NOT widely_held(v.sha256, $3)
-		FROM joined_documents($1, $3) j
-		JOIN documents o ON o.id = j AND o.id <> $1
+		       coalesce(l.id::text, ''), coalesce(l.parent_id::text, ''), b.mime, coalesce(v.name, ''), coalesce(v.named_at, v.created_at),
+		       v.source, v.version = o.current_version
+		FROM (SELECT j FROM joined_documents($1, $3) j WHERE NOT $6 UNION SELECT $1::uuid) j
+		JOIN documents o ON o.id = j.j
 		JOIN document_versions v ON v.document_id = o.id
 		JOIN blobs b ON b.sha256 = v.sha256
 		LEFT JOIN users u ON u.id = v.created_by
 		LEFT JOIN LATERAL (SELECT e.id, e.name, e.parent_id FROM entries e
 			WHERE o.space_id = ANY($2::uuid[]) AND e.document_id = o.id AND e.kind = 'link' AND e.deleted_at IS NULL
 			ORDER BY e.created_at, e.id LIMIT 1) l ON true
-		ORDER BY o.created_at, o.id, v.version LIMIT $4`, docID, readable, changeHubLimit, changeRowLimit+1, p.userRef())
+		ORDER BY o.id <> $1, o.created_at, o.id, v.version LIMIT $4`, docID, readable, changeHubLimit, changeRowLimit+1, p.userRef(), isolated)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	var vs []treeVersion
 	var nodes []changeNode
 	keys := map[string]string{} // document id -> key
 	for rows.Next() {
 		var n changeNode
+		var v treeVersion
 		var raw []byte
-		if err := rows.Scan(&n.docID, &n.spaceID, &n.c.Version, &raw, &n.c.Size, &n.c.CreatedAt, &n.c.Author,
-			&n.c.Readable, &n.c.Published, &n.c.Request, &n.c.Name, &n.c.Path, &n.c.LinkID, &n.c.FolderID, &n.c.MIME, &n.c.Label, &n.joins); err != nil {
+		if err := rows.Scan(&n.docID, &n.spaceID, &n.c.Version, &raw, &v.size, &n.c.CreatedAt, &n.c.Author,
+			&n.c.Readable, &n.c.Published, &n.c.Request, &n.c.Name, &n.c.Path, &n.c.LinkID, &n.c.FolderID, &v.mime, &v.label, &v.labelAt,
+			&v.source, &v.current); err != nil {
 			return nil, err
 		}
 		n.sha = blob.SHA256(raw)
-		if keys[n.docID] == "" {
-			keys[n.docID] = "d" + strconv.Itoa(len(keys)+1)
+		v.docID, v.version, v.sha, v.at, v.author, v.published = n.docID, n.c.Version, n.sha, n.c.CreatedAt, n.c.Author, n.c.Published
+		if len(vs) == changeRowLimit {
+			set.more = true
+			break
 		}
-		n.c.Kind, n.c.Key, n.c.Ref = changeContent, keys[n.docID], changeRef(n.docID, n.c.Version)
-		n.c.DocumentID, n.c.SpaceID = n.docID, n.spaceID
-		nodes = append(nodes, n)
+		if n.docID != docID {
+			if keys[n.docID] == "" {
+				keys[n.docID] = "d" + strconv.Itoa(len(keys)+1)
+			}
+			n.c.Kind, n.c.Key, n.c.Ref = changeContent, keys[n.docID], changeRef(n.docID, n.c.Version)
+			n.c.DocumentID, n.c.SpaceID = n.docID, n.spaceID
+			nodes = append(nodes, n)
+		}
+		vs = append(vs, v)
 	}
+	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows.Close()
-	if len(nodes) > changeRowLimit {
-		nodes, set.more = nodes[:changeRowLimit], true
-	}
-
-	// Each version is a node of the tree: one that is there already (at) or a
-	// new one, continuing from the version before it in its document.
-	first := map[blob.SHA256]ChangeOrigin{} // the earliest node elsewhere with a content
-	meets := map[string]bool{}              // other document and own version
-	joined := map[ChangeJoin]bool{}
-	for i := range nodes {
-		n := &nodes[i]
-		n.change = true
-		n.at = ChangeOrigin{Key: n.c.Key, Version: n.c.Version}
-		if n.joins { // empty and widely held content joins nothing
-			if v, mine := own[n.sha]; mine {
-				n.change, n.at = false, ChangeOrigin{Version: v}
-				if k := n.docID + ":" + strconv.Itoa(v); !meets[k] {
-					meets[k] = true
-					set.held = append(set.held, Holding{Version: v, Key: n.c.Key, CreatedAt: n.c.CreatedAt, Author: n.c.Author,
-						Earlier: n.c.CreatedAt.Before(since[n.sha]), Readable: n.c.Readable, TheirVersion: n.c.Version,
-						DocumentID: n.docID, SpaceID: n.spaceID, Name: n.c.Name, Path: n.c.Path, LinkID: n.c.LinkID, FolderID: n.c.FolderID})
-				}
-			} else if o, ok := first[n.sha]; ok && o.Key != n.c.Key {
-				n.change, n.at = false, o
-			} else if !ok {
-				first[n.sha] = n.at
-			}
-		}
-		var before *ChangeOrigin // nil: the document starts here
-		if i > 0 && nodes[i-1].docID == n.docID {
-			before = &nodes[i-1].at
-		}
-		switch {
-		case n.change && before != nil:
-			n.c.From = *before
-		case !n.change && before != nil && *before != n.at:
-			if j := (ChangeJoin{From: *before, To: n.at}); !joined[j] {
-				joined[j] = true
-				set.joins = append(set.joins, j)
-			}
+	k := 0
+	for i := range vs {
+		if vs[i].docID != docID {
+			vs[i].other = &nodes[k]
+			k++
 		}
 	}
-	origin := map[ChangeOrigin]ChangeOrigin{} // node -> the node it continues from
-	for _, n := range nodes {
-		if n.change {
-			set.nodes = append(set.nodes, n)
-			origin[n.at] = n.c.From
-		}
-	}
-	// a path into a node along the edge the node has anyway is no second edge
-	set.joins = slices.DeleteFunc(set.joins, func(j ChangeJoin) bool { return origin[j.To] == j.From && j.To.Key != "" })
+	set.tree = buildTree(vs)
 
 	// names: the renames of the joined documents
 	byDoc := map[string][]int{}
@@ -406,6 +467,7 @@ func (s *Service) changeNodes(ctx context.Context, p *Principal, docID string) (
 		}
 		byDoc[nodes[i].docID] = append(byDoc[nodes[i].docID], i)
 	}
+	set.rows = nodes
 	if len(ids) == 0 {
 		return set, nil
 	}
@@ -420,7 +482,6 @@ func (s *Service) changeNodes(ctx context.Context, p *Principal, docID string) (
 		return nil, err
 	}
 	defer erows.Close()
-	renames := map[string]int{} // document and version -> renames so far
 	for erows.Next() {
 		var id, doc, newPath, author, request string
 		var at time.Time
@@ -435,19 +496,12 @@ func (s *Service) changeNodes(ctx context.Context, p *Principal, docID string) (
 				base = nodes[i]
 			}
 		}
-		k := doc + ":" + strconv.Itoa(base.c.Version)
-		renames[k]++
-		n := changeNode{eventID: id, docID: doc, spaceID: base.spaceID, sha: base.sha, change: true, c: Change{
-			Kind: changeName, Ref: changeRef(id, 0), Key: base.c.Key, Version: base.c.Version, Seq: renames[k],
+		set.rows = append(set.rows, changeNode{eventID: id, docID: doc, spaceID: base.spaceID, sha: base.sha, c: Change{
+			Kind: changeName, Ref: changeRef(id, 0), Key: base.c.Key, Version: base.c.Version,
 			CreatedAt: at, Author: author, Readable: base.c.Readable, Published: published, Request: request,
 			DocumentID: doc, SpaceID: base.spaceID, Name: base.c.Name, Path: base.c.Path, LinkID: base.c.LinkID, FolderID: base.c.FolderID,
 			NewName: path.Base(newPath),
-		}}
-		n.c.From = base.at
-		if renames[k] > 1 {
-			n.c.From = ChangeOrigin{Key: base.c.Key, Version: base.c.Version, Seq: renames[k] - 1}
-		}
-		set.nodes = append(set.nodes, n)
+		}})
 	}
 	return set, erows.Err()
 }
@@ -543,10 +597,9 @@ func (s *Service) changeByRef(ctx context.Context, p *Principal, docID, ref stri
 	if err != nil {
 		return nil, err
 	}
-	nodes := set.nodes
-	for i := range nodes {
-		if nodes[i].c.Ref == ref {
-			return &nodes[i], nil
+	for i := range set.rows {
+		if set.rows[i].c.Ref == ref {
+			return &set.rows[i], nil
 		}
 	}
 	return nil, errf(ErrNotFound, "change not found")

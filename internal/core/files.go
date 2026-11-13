@@ -30,19 +30,22 @@ type FolderInfo struct {
 // FileInfo describes a link (a document's placement) together with the
 // current state of its document.
 type FileInfo struct {
-	LinkID       string            `json:"link_id"`
-	DocumentID   string            `json:"document_id"`
-	SpaceID      string            `json:"space_id"`
-	FolderID     string            `json:"folder_id"`
-	Name         string            `json:"name"`
-	Path         string            `json:"path"`
-	Size         int64             `json:"size"`
-	SHA256       blob.SHA256       `json:"sha256"`
-	MD5          string            `json:"md5"`
-	MIME         string            `json:"mime"`
-	Version      int               `json:"version"`
-	Status       string            `json:"status"`
-	LinkCount    int               `json:"link_count"`
+	LinkID     string      `json:"link_id"`
+	DocumentID string      `json:"document_id"`
+	SpaceID    string      `json:"space_id"`
+	FolderID   string      `json:"folder_id"`
+	Name       string      `json:"name"`
+	Path       string      `json:"path"`
+	Size       int64       `json:"size"`
+	SHA256     blob.SHA256 `json:"sha256"`
+	MD5        string      `json:"md5"`
+	MIME       string      `json:"mime"`
+	Version    int         `json:"version"`
+	Status     string      `json:"status"`
+	LinkCount  int         `json:"link_count"`
+	// PlaceCount: the Links of the document plus the places of other documents
+	// with the same current content the caller can open (Document.SameContent).
+	PlaceCount   int               `json:"place_count"`
 	CreatedAt    time.Time         `json:"created_at"`
 	ModifiedAt   time.Time         `json:"modified_at"`
 	OriginalPath string            `json:"original_path"`
@@ -82,6 +85,7 @@ func scanFile(row pgx.Row) (*FileInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	f.PlaceCount = f.LinkCount
 	if folder != nil {
 		f.FolderID = *folder
 	}
@@ -304,7 +308,40 @@ func (s *Service) ListFolder(ctx context.Context, p *Principal, folderID string)
 	}
 	rows.Close()
 	files, err := scanFiles(s.DB.Query(ctx, fileSelect+` WHERE l.parent_id=$1 AND l.deleted_at IS NULL ORDER BY l.name`, folderID))
-	return f, folders, files, err
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return f, folders, files, countPlaces(s, ctx, p, files, func(f *FileInfo) *FileInfo { return f })
+}
+
+// countPlaces sets PlaceCount of listed files: what the Places of each
+// document list (GetDocument: Links and SameContent), in one query.
+func countPlaces[T any](s *Service, ctx context.Context, p *Principal, items []T, file func(*T) *FileInfo) error {
+	ids, shas := make([]string, len(items)), make([][]byte, len(items))
+	for i := range items {
+		f := file(&items[i])
+		f.PlaceCount = f.LinkCount
+		ids[i], shas[i] = f.DocumentID, f.SHA256[:]
+	}
+	spaces, err := s.readableSpaceIDs(ctx, p)
+	if err != nil || len(spaces) == 0 || len(items) == 0 {
+		return err
+	}
+	rows, err := s.DB.Query(ctx, `
+		SELECT q.n, (`+sameContentCount+`)
+		FROM unnest($1::uuid[], $2::bytea[]) WITH ORDINALITY q(id, sha, n)`, ids, shas, spaces)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n, more int
+		if err := rows.Scan(&n, &more); err != nil {
+			return err
+		}
+		file(&items[n-1]).PlaceCount += more
+	}
+	return rows.Err()
 }
 
 // ListFolderTree returns all folders of a space (for tree views / pickers).

@@ -207,9 +207,9 @@
         <div class="menu" role="menu">
           {#each [...cfg.columns, ...Object.keys(COLUMNS).filter((c) => !cfg.columns.includes(c))] as c (c)}
             <div class="opt">
-              <label><input type="checkbox" checked={cfg.columns.includes(c)} disabled={COLUMNS[c].always} onchange={() => toggleColumn(c)} /> {COLUMNS[c].label}</label>
+              <label><input type="checkbox" checked={cfg.columns.includes(c)} disabled={COLUMNS[c].always} onchange={() => toggleColumn(c)} /><span>{COLUMNS[c].label}</span></label>
               {#if cfg.columns.includes(c) && !COLUMNS[c].always}
-                <span><button class="icon" onclick={() => moveColumn(c, -1)} aria-label={tx('filetable_move_left')}><Icon name="up" size={14} /></button><button class="icon" onclick={() => moveColumn(c, 1)} aria-label={tx('filetable_move_right')}><Icon name="down" size={14} /></button></span>
+                <span class="move"><button class="icon" onclick={() => moveColumn(c, -1)} aria-label={tx('filetable_move_left')}><Icon name="up" size={14} /></button><button class="icon" onclick={() => moveColumn(c, 1)} aria-label={tx('filetable_move_right')}><Icon name="down" size={14} /></button></span>
               {/if}
             </div>
           {/each}
@@ -249,7 +249,7 @@
                     <small class="mobile-meta">{row.kind === 'folder' ? tx('filetable_folder') : `${size(row.size)}, ${date(row.modified_at)}`}</small>
                   </span>
                   {#if row.document_id && historyNews.has(row.document_id)}<span class="news" role="img" title={tx('filetable_something_new_in_its_history')} aria-label={tx('filetable_something_new_in_its_history')}></span>{/if}
-                  {#if row.link_count > 1}<span class="badge" title={tx('filetable_appears_in', { count: row.link_count })}><Icon name="link" size={12} />{row.link_count}</span>{/if}
+                  {#if row.place_count > 1}<span class="badge" title={tx('filetable_appears_in', { count: row.place_count })}><Icon name="link" size={12} />{row.place_count}</span>{/if}
                   {#if row.in_office}<span class="badge" title={tx('filetable_open_in_office_a_new_version')}>{tx('filetable_in_office')}</span>{/if}
                   {#if row.tags?.length}<span class="tags"><TagChips tags={row.tags} small /></span>{/if}
                 </div></td>
@@ -276,9 +276,14 @@
   .chooser { position: relative; }
   .menu { position: absolute; right: 0; top: 110%; z-index: 20; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-panel);
     box-shadow: var(--pop-shadow); padding: 8px; width: 250px; display: flex; flex-direction: column; gap: 2px; }
-  .opt { display: flex; justify-content: space-between; align-items: center; padding: 0 4px; }
-  .opt label { display: flex; gap: 8px; align-items: center; margin: 0; font-weight: 400; font-size: var(--t-base); }
+  .opt { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 30px; padding: 0 4px; border-radius: var(--r-control); }
+  .opt:hover { background: var(--surface-2); }
+  /* the global label stacks its parts: here the box sits before the name */
+  .opt label { display: flex; flex-direction: row; flex: 1; gap: 8px; align-items: center; min-width: 0; margin: 0; font-weight: 400; font-size: var(--t-base); cursor: pointer; }
+  .opt label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .opt .move { display: inline-flex; flex: none; }
   .opt button.icon { min-height: 26px; min-width: 26px; }
+  .menu > button { align-self: flex-end; margin-top: 4px; }
   .scroll { overflow: auto; flex: 1; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--surface); }
   table { width: 100%; border-collapse: collapse; }
   thead th { position: sticky; top: 0; background: var(--surface); z-index: 1; text-align: left; font-weight: 600; border-bottom: 1px solid var(--line); white-space: nowrap; height: 36px; }

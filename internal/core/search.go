@@ -236,6 +236,9 @@ func (s *Service) Search(ctx context.Context, p *Principal, q SearchQuery) (*Sea
 		return nil, err
 	}
 	rows.Close()
+	if err := countPlaces(s, ctx, p, res.Hits, func(h *SearchHit) *FileInfo { return &h.FileInfo }); err != nil {
+		return nil, err
+	}
 	return res, s.fillHitPages(ctx, res.Hits)
 }
 

@@ -328,6 +328,9 @@ func (s *Service) CollectionItems(ctx context.Context, p *Principal, id string) 
 	if err != nil {
 		return nil, err
 	}
+	if err := countPlaces(s, ctx, p, files, func(f *FileInfo) *FileInfo { return f }); err != nil {
+		return nil, err
+	}
 	manual := map[string]time.Time{}
 	mrows, err := s.DB.Query(ctx, `SELECT document_id::text, added_at FROM collection_items WHERE collection_id=$1`, id)
 	if err != nil {

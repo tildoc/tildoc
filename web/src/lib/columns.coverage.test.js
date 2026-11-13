@@ -56,11 +56,11 @@ test('storage that throws does not break the page', () => {
 });
 
 test('folders show no file values, and missing values sort', () => {
-  const folder = { kind: 'folder', name: 'A', mime: 'x', size: 9, version: 2, status: 'done', link_count: 3 };
+  const folder = { kind: 'folder', name: 'A', mime: 'x', size: 9, version: 2, status: 'done', place_count: 3 };
   assert.equal(COLUMNS.size.value(folder), '');
   assert.equal(COLUMNS.version.value(folder), '');
   assert.equal(COLUMNS.status.value(folder), '');
-  assert.equal(COLUMNS.links.value(folder), '');
+  assert.equal(COLUMNS.places.value(folder), '');
   assert.equal(COLUMNS.type.sort(folder), '');
   const file = { name: 'B.txt' };
   assert.equal(COLUMNS.size.sort(file), -1);
@@ -71,11 +71,11 @@ test('folders show no file values, and missing values sort', () => {
 });
 
 test('a file shows its values', () => {
-  const f = { name: 'a', version: 3, status: 'done', link_count: 2, sha256: 'a'.repeat(64) };
+  const f = { name: 'a', version: 3, status: 'done', place_count: 2, sha256: 'a'.repeat(64) };
   assert.equal(COLUMNS.version.value(f), 'v3');
   assert.equal(COLUMNS.status.value(f), en.status_done);
   assert.equal(COLUMNS.status.value({ ...f, status: 'odd' }), 'odd');
-  assert.equal(COLUMNS.links.value(f), 2);
-  assert.equal(COLUMNS.links.value({ ...f, link_count: 0 }), '');
+  assert.equal(COLUMNS.places.value(f), 2);
+  assert.equal(COLUMNS.places.value({ ...f, place_count: 0 }), '');
   assert.equal(COLUMNS.sha.value(f), `${'a'.repeat(12)}…`);
 });

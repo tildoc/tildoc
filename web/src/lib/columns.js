@@ -11,14 +11,15 @@ export const COLUMNS = {
   created: { get label() { return tx('column_created'); }, value: (r) => date(r.created_at), sort: (r) => r.created_at },
   version: { get label() { return tx('column_version'); }, align: 'right', value: (r) => (r.kind === 'folder' ? '' : `v${r.version}`), sort: (r) => r.version ?? 0 },
   status: { get label() { return tx('column_status'); }, value: (r) => (r.kind === 'folder' ? '' : statusLabel[r.status] ?? r.status), sort: (r) => r.status ?? '' },
-  links: { get label() { return tx('column_links'); }, align: 'right', value: (r) => (r.kind === 'folder' || !r.link_count ? '' : r.link_count), sort: (r) => r.link_count ?? 0 },
+  // what the Places tab of the file lists: its links and the places of other files with the same content
+  places: { get label() { return tx('column_places'); }, align: 'right', value: (r) => (r.kind === 'folder' || !r.place_count ? '' : r.place_count), sort: (r) => r.place_count ?? 0 },
   original: { get label() { return tx('column_original'); }, value: (r) => r.original_path ?? '', sort: (r) => r.original_path ?? '' },
   space: { get label() { return tx('column_space'); }, value: (r) => r.space_slug ?? '', sort: (r) => r.space_slug ?? '' },
   sha: { get label() { return tx('column_sha'); }, value: (r) => (r.sha256 ? r.sha256.slice(0, 12) + '…' : ''), sort: (r) => r.sha256 ?? '' }
 };
 
 export const DEFAULT_COLUMNS = {
-  folder: ['name', 'type', 'size', 'modified', 'status', 'links'],
+  folder: ['name', 'type', 'size', 'modified', 'status', 'places'],
   search: ['name', 'space', 'path', 'type', 'size', 'modified', 'status'],
   collection: ['name', 'space', 'path', 'type', 'size', 'modified']
 };
@@ -31,7 +32,7 @@ export function loadView(view) {
   try {
     const v = JSON.parse(localStorage.getItem(storageKey(view)));
     if (v && Array.isArray(v.columns)) {
-      v.columns = v.columns.filter((c) => Object.hasOwn(COLUMNS, c));
+      v.columns = v.columns.map((c) => (c === 'links' ? 'places' : c)).filter((c) => Object.hasOwn(COLUMNS, c));
       if (!v.columns.includes('name')) v.columns.unshift('name');
       return v;
     }
