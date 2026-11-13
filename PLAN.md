@@ -2286,6 +2286,41 @@ the continuation of an existing version by hand.
 - [ ] A Version with the content of a variant is not drawn below the variant.
 - [ ] The source of a Version shows only on nodes the file was on.
 
+### Phase 55 — Every node opens the same way; history and places in one overlay
+
+**Why (owner, 2026-11-13):** a content the file itself had is shown in the
+preview by selecting its node; a content it never had (the earlier content of
+the file it was downloaded from) only opens in a separate dialog, although
+the caller may read it. And History and Places are two narrow tabs for one
+subject.
+
+**55.A Selecting a node**
+
+- [x] Every node the caller may open is selectable, whether this file was on
+  it or not (`viewNode`). Preview and viewer show it read-only (`DocView`
+  with `contentBase`); the viewer takes it from the URL (`?n=ref`).
+  `ChangeViewDialog` is gone.
+- [x] A node the caller may not open stays unselectable, with "Ask for it".
+- [x] Pill and note say when the content is a version of another file.
+
+**55.B One overlay: "History and places"**
+
+- [ ] A wide overlay (like the read-only view), opened from the details
+  panel and with a key. Left: the tree. Right: what belongs to the selected
+  node.
+- [ ] Per node: the files that are or were there with Space, folder and name
+  (open, rename), the Versions of this file on it, every name the node was
+  given with who and when (API: name and `named_at` per file on a node), what
+  can be done (make current, share, ask, download, purge).
+- [ ] What happened to the places of this file, and renames elsewhere, in the
+  same overlay, in order of time.
+- [ ] Tabs "History" and "Places" leave the details panel.
+- [ ] Tests (UI smoke), `docs/history.md`, `docs/files-history-places.md`.
+
+**Decided (owner, 2026-11-13):** the details panel keeps a small tree (select
+only); events of places are rows inside the tree, at the node the file was on
+then.
+
 ## Open Topics
 
 Collected 2026-11-08; each becomes a phase or step when picked up.

@@ -947,10 +947,6 @@
   "historygraph_and_x_more_files_one": "",
   "historygraph_and_x_more_files_other": "",
   "filetable_something_new_in_its_history": "",
-  "changeview_x_read_only": "",
-  "changeview_version_by_x_of_x": "",
-  "changeview_version_of_x": "",
-  "historygraph_look_at_this_version_read_only": "",
   "historygraph_click_to_name_this_version": "",
   "historygraph_name_of_version_x": "",
   "docdetails_the_history_is_larger_than_shown": "",
@@ -987,5 +983,8 @@
   "historygraph_office": "",
   "historygraph_taken_over": "",
   "historygraph_plugin": "",
-  "historygraph_drop_in": ""
+  "historygraph_drop_in": "",
+  "historygraph_show_this_content_x": "",
+  "peekpanel_viewing_another_file_s_version": "",
+  "view_you_are_viewing_another_file_s_version": ""
 }

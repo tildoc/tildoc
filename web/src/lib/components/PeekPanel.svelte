@@ -18,6 +18,7 @@
   let doc = $state(null);
   let viewVersion = $state(0);
   let viewVariant = $state(''); // '' = the default variant of the shown version
+  let viewNode = $state(null); // a content of another file in the history, shown read-only
   let page = $state(1), numPages = $state(0), zoom = $state('width');
   let width = $state(stored('peekWidth', 460));
   let opening = $state(false);
@@ -43,6 +44,7 @@
       doc = null;
       viewVersion = 0;
       viewVariant = '';
+      viewNode = null;
       page = 1;
       load();
     });
@@ -81,7 +83,7 @@
   function open() {
     opening = true;
     // the viewer opens exactly what the preview shows
-    onopen?.({ page, version: viewVersion, variant: viewVariant ? variant : '' });
+    onopen?.({ page, version: viewVersion, variant: viewVariant ? variant : '', node: viewNode?.ref });
   }
 
   const variant = $derived(doc ? shownVariant(doc, viewVersion, viewVariant) : 'original');
@@ -98,21 +100,29 @@
 
   <div class="preview">
     {#if doc}
-      <DocView file={{ ...file, mime: doc.mime, size: doc.size }} {doc} {variant} version={viewVersion} mode="peek" {query}
-        transitionName={opening ? 'doc-page' : ''} bind:page bind:numPages bind:zoom />
+      {#if viewNode}
+        {#key viewNode.id}
+          <DocView file={{ document_id: doc.id, name: file.name, mime: viewNode.mime ?? '', size: viewNode.size ?? 0 }} contentBase={`/api/v1/documents/${doc.id}/changes/${viewNode.ref}/content`} mode="peek"
+            transitionName={opening ? 'doc-page' : ''} bind:page bind:numPages bind:zoom />
+        {/key}
+      {:else}
+        <DocView file={{ ...file, mime: doc.mime, size: doc.size }} {doc} {variant} version={viewVersion} mode="peek" {query}
+          transitionName={opening ? 'doc-page' : ''} bind:page bind:numPages bind:zoom />
+      {/if}
       {#if numPages > 1}<span class="pageno">{tx('peekpanel_page_x_of_x', { page, numPages })}</span>{/if}
     {/if}
   </div>
 
   <div class="bar">
     <button class="primary" onclick={open}><Icon name="open" size={16} /> {tx('common_open')}</button>
-    {#if !viewVersion && canEditPdfInOffice(doc, file.name, session.office, session.spaces)}<button onclick={() => onopen?.({ office: true })}><Icon name="edit" size={16} /> {tx('peekpanel_edit_in_office')}</button>{/if}
+    {#if !viewVersion && !viewNode && canEditPdfInOffice(doc, file.name, session.office, session.spaces)}<button onclick={() => onopen?.({ office: true })}><Icon name="edit" size={16} /> {tx('peekpanel_edit_in_office')}</button>{/if}
 {#if canDownload(doc)}    <a class="btn" href={`/api/v1/files/${file.link_id}/content`} download><Icon name="download" size={16} /> {tx('common_download')}</a>{/if}
-    {#if viewVersion || viewVariant}<span class="pill">{variant !== 'original' ? tx('peekpanel_viewing_version_variant', { version: viewVersion || doc?.version, variant: variantName(variant) }) : tx('peekpanel_viewing_version', { version: viewVersion || doc?.version })}</span>{/if}
+    {#if viewNode}<span class="pill">{tx('peekpanel_viewing_another_file_s_version', { hash: viewNode.id.slice(0, 8) })}</span>
+    {:else if viewVersion || viewVariant}<span class="pill">{variant !== 'original' ? tx('peekpanel_viewing_version_variant', { version: viewVersion || doc?.version, variant: variantName(variant) }) : tx('peekpanel_viewing_version', { version: viewVersion || doc?.version })}</span>{/if}
   </div>
 
   <div class="info">
-    {#if doc}<DocDetails {doc} {file} compact bind:viewVersion bind:viewVariant onchanged={() => { load(); onchanged?.(); }} />{/if}
+    {#if doc}<DocDetails {doc} {file} compact bind:viewVersion bind:viewVariant bind:viewNode onchanged={() => { load(); onchanged?.(); }} />{/if}
   </div>
 </aside>
 

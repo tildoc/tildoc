@@ -242,7 +242,7 @@ stateDiagram-v2
 | Action | Needs | Effect |
 |---|---|---|
 | Look at a node this file was on | `view` | Selected in the History tab: shown read-only in preview or viewer. Nothing is stored. |
-| Look at a Version of another Document | readable content (section 6) + `download` | Shown read-only in a dialog. Office formats: a file sheet with download. |
+| Look at a node of another Document | readable content (section 6) + `download` | Selected the same way: shown read-only in preview or viewer (`?n=ref`), through `/changes/{ref}/content`. Office formats: a file sheet with download. |
 | Compare before taking over | as above, text up to 2 MB | Diff against the current Version. |
 | Make current (a node of another Document) | readable content + `write` here | New Version here (`adopt`): the file moves to that node, no node is added. The other Document is untouched. |
 | Use a name from elsewhere | readable name + `write` here | This file is renamed, by hand. |

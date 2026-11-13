@@ -19,10 +19,10 @@
   import { goto } from '$app/navigation';
   import { watchLive } from '../events.svelte.js';
   import { seenHistory } from '../historyNews.svelte.js';
-  import ChangeViewDialog from './ChangeViewDialog.svelte';
 
   // viewVersion (0 = current) + viewVariant ('' = default) select what is shown
-  let { doc, file, viewVersion = $bindable(0), viewVariant = $bindable(''), onchanged, compact = false } = $props();
+  // viewNode: a content of another file in the history that is shown instead (null: none)
+  let { doc, file, viewVersion = $bindable(0), viewVariant = $bindable(''), viewNode = $bindable(null), onchanged, compact = false } = $props();
   let picking = $state(false);
   let local = $state(null); // document after a tag change (until the parent reloads)
   let shown = $derived(local && local.id === doc.id ? local : doc);
@@ -161,6 +161,7 @@
       toast(tx('docdetails_took_the_change_over_as_the_current'), 'success');
       viewVersion = 0;
       viewVariant = '';
+      viewNode = null;
       onchanged?.();
     } catch (e) {
       errorToast(e);
@@ -202,6 +203,7 @@
       toast(tx('docdetails_uploaded_a_new_version_every_link'), 'success');
       viewVersion = 0;
       viewVariant = '';
+      viewNode = null;
       onchanged?.();
     } catch (err) {
       errorToast(err);
@@ -224,6 +226,7 @@
       toast(tx('docdetails_restored_version_x_as_the_current', { version: v }), 'success');
       viewVersion = 0;
       viewVariant = '';
+      viewNode = null;
       onchanged?.();
     } catch (e) {
       errorToast(e);
@@ -238,7 +241,6 @@
       errorToast(e);
     }
   }
-  let viewing = $state(null); // the version of another file that is looked at, read-only
 
   const placeCount = $derived(doc.links.length + (doc.same_content?.length ?? 0));
   const tabs = $derived([
@@ -301,8 +303,7 @@
     {:else if tab === 'pdf'}
       {#if pdfInfo.current}<PdfInfo info={pdfInfo.current} />{:else}<p class="muted">{tx('common_opening_document')}</p>{/if}
     {:else if tab === 'history'}
-      <HistoryGraph {doc} {nodes} {canWrite} bind:viewVersion bind:viewVariant onrestore={restore} onpurge={purgeVersion} onadopt={adopt} onrequest={request} onpublish={(v) => (publishing = v)} onview={(c) => (viewing = c)} onrename={renameVersion} />
-      {#if viewing}<ChangeViewDialog {doc} name={file?.name ?? doc.name} change={viewing} onclose={() => (viewing = null)} />{/if}
+      <HistoryGraph {doc} {nodes} {canWrite} bind:viewVersion bind:viewVariant bind:viewNode onrestore={restore} onpurge={purgeVersion} onadopt={adopt} onrequest={request} onpublish={(v) => (publishing = v)} onrename={renameVersion} />
       {#if truncated}<p class="muted small">{tx('docdetails_the_history_is_larger_than_shown')}</p>{/if}
       {#if widelyHeld}<p class="muted small">{tx('docdetails_this_content_is_held_in_x', { count: widelyHeld })}</p>{/if}
       {#if publishing}<PublishDialog {doc} version={publishing} onclose={() => (publishing = 0)} />{/if}

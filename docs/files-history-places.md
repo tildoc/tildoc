@@ -233,7 +233,7 @@ sequenceDiagram
 | In the History tab | Needs | Effect |
 |---|---|---|
 | Select a node your file was on | view | Shown read-only. Nothing is stored. |
-| Look at a node of another file | open content | Shown read-only in a dialog. |
+| Select a node of another file | open content | Shown read-only, the same way. |
 | Make current | write, and open content | A new version with that content. Text is compared first. The other file is untouched. |
 | Give the node a name | write, and a version of your file on it | Shown to everyone who may see names of that node. |
 | Share… | being the author of the version | Choose the spaces that may open it. |

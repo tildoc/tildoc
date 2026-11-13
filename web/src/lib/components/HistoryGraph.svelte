@@ -17,7 +17,8 @@
   import { session } from '../state.svelte.js';
 
   // viewVersion: 0 = current; viewVariant: '' = the default for that version
-  let { doc, nodes = [], canWrite = false, viewVersion = $bindable(0), viewVariant = $bindable(''), onrestore, onpurge, onadopt, onrequest, onpublish, onview, onrename } = $props();
+  // viewNode: a node this file was never on that is shown instead (null: a version of this file)
+  let { doc, nodes = [], canWrite = false, viewVersion = $bindable(0), viewVariant = $bindable(''), viewNode = $bindable(null), onrestore, onpurge, onadopt, onrequest, onpublish, onrename } = $props();
 
   // until the tree is loaded, and for a file shared without its space: the
   // tree of this file alone, by the same rule
@@ -30,8 +31,18 @@
   const color = (lane) => `var(--lane-${lane % 4})`;
   const shownVer = $derived(viewVersion || doc.version);
   const shownVar = $derived(shownVariant(doc, viewVersion, viewVariant));
-  const isShown = (r) => (r.kind === 'variant' ? r.version === shownVer : r.node.versions.includes(shownVer)) && nodeVariant(r) === shownVar;
+  const isShown = (r) => (viewNode ? r.kind === 'node' && r.node.id === viewNode.id : (r.kind === 'variant' ? r.version === shownVer : r.node.versions.includes(shownVer)) && nodeVariant(r) === shownVar);
+  // every node the caller may open is selected the same way: one of this
+  // file by its version, any other by its reference
+  const selectable = (r) => r.kind === 'variant' || !!r.version || (r.node.open && !!r.node.ref);
   function select(r) {
+    if (r.kind === 'node' && !r.version) {
+      viewNode = r.node;
+      viewVersion = 0;
+      viewVariant = '';
+      return;
+    }
+    viewNode = null;
     ({ viewVersion, viewVariant } = nodeSelection(doc, r));
   }
   const contentURL = $derived(`/api/v1/documents/${doc.id}/content`);
@@ -131,7 +142,7 @@
           {@const n = r.node}
           {@const v = r.data}
           {@const f = fileOf(n)}
-          {#if r.version}<button class="pick" aria-pressed={isShown(r)} onclick={() => select(r)} aria-label={tx('historygraph_show_version', { version: r.version })}></button>{/if}
+          {#if selectable(r)}<button class="pick" aria-pressed={isShown(r)} onclick={() => select(r)} aria-label={r.version ? tx('historygraph_show_version', { version: r.version }) : tx('historygraph_show_this_content_x', { hash: n.id.slice(0, 8) })}></button>{/if}
           <div class="title">
             {#if naming === n.id}
               <input class="vinput" maxlength="120" bind:value={nameDraft} use:focusNow onkeydown={(e) => nameKey(e, r)} onblur={() => (naming = '')}
@@ -156,7 +167,6 @@
                 {#if v.version !== doc.version && doc.caps?.includes('purge')}<button class="small ghost" onclick={() => onpurge?.(v.version)} title={tx('historygraph_delete_this_version_for_good')} aria-label={tx('historygraph_delete_version', { version: v.version })}><Icon name="trash" size={14} /></button>{/if}
                 {#if canDownload(doc)}<a class="btn small ghost" href={`${contentURL}?version=${v.version}`} download title={tx('historygraph_download_version', { version: v.version })} aria-label={tx('historygraph_download_version', { version: v.version })}><Icon name="download" size={14} /></a>{/if}
               {:else if n.open && n.ref}
-                <button class="small ghost" onclick={() => onview?.({ ...n, readable: !!f, name: f?.name })} title={tx('historygraph_look_at_this_version_read_only')} aria-label={tx('historygraph_look_at_this_version_read_only')}><Icon name="open" size={14} /></button>
                 {#if canWrite}<button class="small ghost" onclick={() => onadopt?.(n)} title={tx('historygraph_make_this_content_current')}>{tx('historygraph_make_current')}</button>{/if}
                 {#if f}<button class="small ghost" onclick={() => goto(`/f/${f.folder_id}?sel=${f.link_id}`)} title={tx('historygraph_show_this_file_in_its_folder')} aria-label={tx('historygraph_show_this_file_in_its_folder')}><Icon name="link" size={14} /></button>{/if}
                 <a class="btn small ghost" href={`/api/v1/documents/${doc.id}/changes/${n.ref}/content`} download title={tx('historygraph_download_this_change')} aria-label={tx('historygraph_download_this_change')}><Icon name="download" size={14} /></a>

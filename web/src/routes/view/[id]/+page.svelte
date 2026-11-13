@@ -33,14 +33,15 @@
   let info = $state(stored('viewerInfo', false));
   let viewVariant = $state(''); // '' = the default variant of the shown version
   let viewVersion = $state(0);
+  let viewNode = $state(null); // a content of another file in the history, shown read-only
   // what is shown: the chosen variant of the shown version (or its default)
   let variant = $derived(doc ? shownVariant(doc, viewVersion, viewVariant) : 'original');
   // the text editor and Collabora hold unsaved work: never rebuilt on new versions
   let officeEdit = $state(false); // this PDF is open in the office server
   let sharing = $state(false);
   let canShare = $derived(!!doc && canShareFile(doc.caps, session.spaces.find((s) => s.id === doc.space_id)?.settings));
-  let canOfficeEdit = $derived(!viewVersion && canEditPdfInOffice(doc, file?.name, session.office, session.spaces));
-  let editsInPlace = $derived(!!doc && !viewVersion && ((doc.mime ?? '').startsWith('text/') || (officeEdit && canOfficeEdit) || opensInOffice(file?.name, doc.mime, doc.size, session.office)));
+  let canOfficeEdit = $derived(!viewVersion && !viewNode && canEditPdfInOffice(doc, file?.name, session.office, session.spaces));
+  let editsInPlace = $derived(!!doc && !viewVersion && !viewNode && ((doc.mime ?? '').startsWith('text/') || (officeEdit && canOfficeEdit) || opensInOffice(file?.name, doc.mime, doc.size, session.office)));
   let initialPage = $state(1);
   let view = $state();
   let pageInput = $state('1');
@@ -74,6 +75,10 @@
       file = f;
       doc = d;
       viewVariant = sp.get('variant') ?? '';
+      viewNode = null;
+      // ?n=: a content of another file in the history, by its reference
+      const ref = sp.get('n');
+      if (ref) get(`/documents/${d.id}/changes`).then((g) => (viewNode = g.nodes.find((n) => n.ref === ref && n.open) ?? null)).catch(() => {});
       loadSiblings(f);
     };
     const cached = cachedData(path);
@@ -314,11 +319,19 @@
       <div class="msg"><strong>{tx('view_this_document_can_t_be_opened')}</strong><span>{error}</span><button onclick={close}>{tx('view_back')}</button></div>
     {:else if doc && file}
       <!-- a new version re-creates the view (PDF pages reload), but never an editor -->
+      {#if viewNode}
+        {#key viewNode.id}
+          <DocView bind:this={view} file={{ document_id: doc.id, name: file.name, mime: viewNode.mime ?? '', size: viewNode.size ?? 0 }} contentBase={`/api/v1/documents/${doc.id}/changes/${viewNode.ref}/content`} mode="full"
+            {query} {thumbs} {initialPage} transitionName="doc-page"
+            bind:page bind:numPages bind:zoom bind:scale bind:matchCount bind:current bind:searching />
+        {/key}
+      {:else}
       {#key editsInPlace ? file.document_id : `${file.document_id}:${doc.version}`}
         <DocView bind:this={view} file={{ ...file, mime: doc.mime, size: doc.size }} {doc} {variant} version={viewVersion} mode="full" edit officeEdit={officeEdit && canOfficeEdit} onsaved={() => reloadDoc(true)}
           {query} {thumbs} {initialPage} transitionName="doc-page"
           bind:page bind:numPages bind:zoom bind:scale bind:matchCount bind:current bind:searching />
       {/key}
+      {/if}
     {:else}
       <div class="msg">{tx('common_opening_document')}</div>
     {/if}
@@ -327,8 +340,9 @@
   {#if info && doc}
     <aside class="drawer" aria-label={tx('view_document_details')}>
       <header><h2>{tx('common_details')}</h2><button class="icon" onclick={toggleInfo} aria-label={tx('view_close_details')}><Icon name="close" size={16} /></button></header>
-      {#if viewVersion}<p class="viewing">{tx('view_you_are_viewing_version_x', { viewVersion })} <button class="link" onclick={() => (viewVersion = 0)}>{tx('view_show_current_version')}</button></p>{/if}
-      <DocDetails {doc} {file} bind:viewVersion bind:viewVariant onchanged={reloadDoc} />
+      {#if viewNode}<p class="viewing">{tx('view_you_are_viewing_another_file_s_version', { hash: viewNode.id.slice(0, 8) })} <button class="link" onclick={() => (viewNode = null)}>{tx('view_show_current_version')}</button></p>
+      {:else if viewVersion}<p class="viewing">{tx('view_you_are_viewing_version_x', { viewVersion })} <button class="link" onclick={() => (viewVersion = 0)}>{tx('view_show_current_version')}</button></p>{/if}
+      <DocDetails {doc} {file} bind:viewVersion bind:viewVariant bind:viewNode onchanged={reloadDoc} />
     </aside>
   {/if}
 </div>

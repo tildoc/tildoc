@@ -1292,10 +1292,11 @@ await step('changes elsewhere: ask, share, compare, take over', async () => {
   // which arrives by itself; compared first, then taken over as a new version
   await change.getByText('Shared with your space').waitFor();
   // looked at read-only first
-  await change.getByRole('button', { name: 'Look at this version (read-only)' }).click();
-  const look = page.getByRole('dialog', { name: 'plan.txt (read-only)' });
-  await look.getByText('with a second line').waitFor();
-  await look.getByRole('button', { name: 'Close' }).click();
+  // like a version of this file: selecting the node shows it in the preview
+  await change.getByRole('button', { name: /^Show the content [0-9a-f]{8} of another file$/ }).click();
+  await hist.locator('li.shown', { hasText: 'Version in another file' }).waitFor();
+  await page.locator('aside.peek .preview', { hasText: 'with a second line' }).waitFor();
+  await page.locator('aside.peek .bar .pill', { hasText: 'a version of another file' }).waitFor();
   await change.getByRole('button', { name: 'Make current' }).click();
   const cmp = page.getByRole('dialog');
   await cmp.locator('.diff .cm-content', { hasText: 'with a second line' }).waitFor();
