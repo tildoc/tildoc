@@ -3,7 +3,9 @@
 How tildoc keeps the history of a file, how histories of different files meet,
 and who sees what of it. This is the core of the product; everything here is
 binding for code, schema, API and UI. The short rules are in `AGENTS.md`, the
-decisions and their dates in `PLAN.md` (Phase 52).
+decisions and their dates in `PLAN.md` (Phases 52 to 54). The guide for
+people who use tildoc is [files-history-places.md](files-history-places.md);
+keep it in step too.
 
 Contents: [principles](#1-principles) · [terms](#2-terms) ·
 [data model](#3-data-model) · [how a version comes to be](#4-how-a-version-comes-to-be) ·

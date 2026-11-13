@@ -9,7 +9,7 @@ import { labelAnywhere } from './pluginLabels.js';
 // - the first child of a node continues its lane, every further child
 //   branches off into a lane of its own;
 // - a file that started on its own begins a lane at the top (a root);
-// - the variants derived from this file's version on a node (OCR, text, ...)
+// - the variants derived from this file's version on a node
 //   hang below that node on a side lane; a variant of a variant continues
 //   there. They are the only rows that depend on the file looked at.
 // Pure function: no DOM, unit-testable (node --test).

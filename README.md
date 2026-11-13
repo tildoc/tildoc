@@ -150,6 +150,10 @@ invoice in your personal and a team space). Such content is stored and
 processed once, but it is a separate document per space with its own
 versions and tags.
 
+How content is stored once, how the history of a file is kept and shared
+between files with the same content, and who sees what of it:
+[docs/files-history-places.md](docs/files-history-places.md).
+
 ### Tags and collections
 
 **Tags** are one list for the whole server. Anyone can create a tag while

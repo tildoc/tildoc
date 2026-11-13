@@ -116,8 +116,8 @@ await step('same content, second file', async () => {
   await page.locator('input[type=file][multiple]').setInputFiles([join(FIX, 'notes-copy.txt')]);
   await toast('1 uploaded');
   await row('notes-copy.txt').waitFor();
-  // a document of its own: no "appears in several places" badge
-  if (await row('notes-copy.txt').locator('.badge').count()) throw new Error('equal content joined two documents');
+  // a document of its own; the badge counts the places of its content: here and notes.txt
+  if ((await row('notes-copy.txt').locator('.badge').textContent()).trim() !== '2') throw new Error('the places of equal content are not counted');
 });
 
 await step('peek panel renders pdf', async () => {
@@ -136,7 +136,7 @@ await step('places tab', async () => {
   await row('notes.txt').click();
   await page.locator('aside.peek .sheet-text', { hasText: 'Protokoll' }).waitFor();
   await page.locator('aside.peek .tabs').getByRole('tab', { name: /Places \(2\)/ }).click();
-  await page.locator('aside.peek .list li').nth(1).waitFor();
+  await page.locator('aside.peek .places li').nth(1).waitFor();
 });
 
 await step('peek toggles with space', async () => {
@@ -768,10 +768,12 @@ await step('places across spaces, only readable ones', async () => {
   await page.goto(`${BASE}/f/${f.id}`);
   await row('quittung.txt').click();
   await page.locator('aside.peek .tabs').getByRole('tab', { name: 'Places (2)' }).click();
-  await page.locator('aside.peek .list li', { hasText: `${team.slug}/quittung-team.txt` }).waitFor();
-  await page.locator('aside.peek .list li', { hasText: 'same content' }).waitFor();
+  await page.locator('aside.peek .places li', { hasText: 'quittung-team.txt' }).getByText('Belege').waitFor();
+  await page.locator('aside.peek').getByText('Same content in 1 other document').waitFor();
+  // a place is renamed where it is listed
+  await page.locator('aside.peek .places li', { hasText: 'quittung-team.txt' }).getByRole('button', { name: 'Rename' }).waitFor();
   // the place in the other space opens there
-  await page.locator('aside.peek .list li', { hasText: 'quittung-team.txt' }).getByRole('button').click();
+  await page.locator('aside.peek .places li', { hasText: 'quittung-team.txt' }).locator('button.place').click();
   await page.waitForURL(`**/f/${team.root_folder_id}?sel=*`);
   await page.locator('tbody tr.sel', { hasText: 'quittung-team.txt' }).waitFor();
   // no "Also show in…" any more

@@ -110,7 +110,8 @@ When the user requests a programming task, **do not start coding immediately.**
   (`reviveTx`, `retireLinkTx`, `renameByCopyTx`), never by content.
 - **History:** `docs/history.md` is the reference for Versions, the tree,
   visibility and publishing, with its invariants, known costs and blind
-  spots. Keep it in step with every change to them.
+  spots; `docs/files-history-places.md` explains the same to users. Keep
+  both in step with every change to them.
 - **History tree** (`internal/core/changes.go`): Documents holding the same
   Blob in any Version are joined (SQL `joined_documents`, the only place
   that walks the join). Their history is one tree of contents, derived from
