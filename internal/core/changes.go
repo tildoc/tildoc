@@ -141,6 +141,9 @@ type Node struct {
 	// Name: the newest name a version on this node got, of those the caller
 	// may see (own, Readable or Published).
 	Name string `json:"name,omitempty"`
+	// Names: every name a version on this node has that the caller may see,
+	// oldest first.
+	Names []NodeName `json:"names"`
 	// Versions: the versions of the asked document with this content.
 	Versions []int `json:"versions"`
 	// Current: the asked document is here.
@@ -158,6 +161,14 @@ type Node struct {
 	// with Open
 	Size int64  `json:"size,omitempty"`
 	MIME string `json:"mime,omitempty"`
+}
+
+// NodeName is a name a version on a node was given.
+type NodeName struct {
+	Name    string    `json:"name"`
+	At      time.Time `json:"at"`            // when it was given
+	Key     string    `json:"key,omitempty"` // the other document (NodeFile.Key); empty: the asked document
+	Version int       `json:"version"`       // the version that has the name
 }
 
 // NodeFile is a version of another document on a node.
@@ -330,7 +341,7 @@ func buildTree(vs []treeVersion) []Node {
 		v := &vs[i]
 		k, ok := at[v.sha]
 		if !ok {
-			n := Node{ID: v.sha.Hex(), CreatedAt: v.at, Author: v.author, Versions: []int{}, Files: []NodeFile{}}
+			n := Node{ID: v.sha.Hex(), CreatedAt: v.at, Author: v.author, Versions: []int{}, Files: []NodeFile{}, Names: []NodeName{}}
 			if before, had := on[v.docID]; had {
 				n.Parent = before.Hex()
 			}
@@ -345,8 +356,15 @@ func buildTree(vs []treeVersion) []Node {
 			n.Open, n.Size, n.MIME = true, v.size, v.mime
 			direct[k] = direct[k] || mine || readable
 			n.Published = !direct[k]
-			if v.label != "" && !v.labelAt.Before(named[k]) {
-				n.Name, named[k] = v.label, v.labelAt
+			if v.label != "" {
+				name := NodeName{Name: v.label, At: v.labelAt, Version: v.version}
+				if !mine {
+					name.Key = v.other.c.Key
+				}
+				n.Names = append(n.Names, name)
+				if !v.labelAt.Before(named[k]) {
+					n.Name, named[k] = v.label, v.labelAt
+				}
 			}
 		}
 		if mine {
@@ -373,6 +391,9 @@ func buildTree(vs []treeVersion) []Node {
 		if rank > chosen[k] {
 			chosen[k], n.Ref, n.Request = rank, c.Ref, c.Request
 		}
+	}
+	for i := range tree {
+		slices.SortStableFunc(tree[i].Names, func(a, b NodeName) int { return a.At.Compare(b.At) })
 	}
 	return tree
 }

@@ -6,7 +6,7 @@
   import { onMount } from 'svelte';
   import { tx } from '#lib/i18n/index.js';
   import Icon from './Icon.svelte';
-  let { title, onclose, children, footer, wide = false } = $props();
+  let { title, onclose, children, footer, wide = false, full = false } = $props(); // full: as wide as the window allows (two columns)
   const me = {};
   onMount(() => {
     open.push(me);
@@ -21,7 +21,7 @@
 
 <svelte:window onkeydowncapture={key} />
 <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onclose?.()}>
-  <div class="modal" class:wide role="dialog" aria-modal="true" aria-label={title}>
+  <div class="modal" class:wide class:full role="dialog" aria-modal="true" aria-label={title}>
     <header>
       <h2>{title}</h2>
       <button class="icon" onclick={() => onclose?.()} aria-label={tx('importdialog_close')}><Icon name="close" size={18} /></button>
@@ -36,6 +36,7 @@
   .modal { background: var(--surface); color: var(--ink); border-radius: var(--r-panel); width: min(460px, 100%); max-height: 88vh;
     display: flex; flex-direction: column; box-shadow: var(--pop-shadow); border: 1px solid var(--line); }
   .modal.wide { width: min(760px, 100%); }
+  .modal.full { width: min(1180px, 100%); }
   header { display: flex; align-items: center; justify-content: space-between; padding: 12px 12px 4px 20px; }
   h2 { font-size: var(--t-md); }
   .body { padding: 10px 20px 18px; overflow: auto; }

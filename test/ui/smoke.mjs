@@ -135,8 +135,15 @@ await step('peek panel renders pdf', async () => {
 await step('places tab', async () => {
   await row('notes.txt').click();
   await page.locator('aside.peek .sheet-text', { hasText: 'Protokoll' }).waitFor();
-  await page.locator('aside.peek .tabs').getByRole('tab', { name: /Places \(2\)/ }).click();
-  await page.locator('aside.peek .places li').nth(1).waitFor();
+  // history and places are one wide view, opened from the History tab
+  await page.locator('aside.peek .tabs').getByRole('tab', { name: /^History/ }).click();
+  await page.locator('aside.peek').getByText('2 places').waitFor();
+  await page.locator('aside.peek').getByRole('button', { name: 'History and places…' }).click();
+  const hp = page.getByRole('dialog', { name: 'History and places of notes.txt' });
+  await hp.getByText('Same content in 1 other document').waitFor();
+  await hp.getByText('Files with this content').waitFor();
+  await hp.getByRole('button', { name: 'Close' }).click();
+  await page.locator('aside.peek .tabs').getByRole('tab', { name: 'Details' }).click();
 });
 
 await step('peek toggles with space', async () => {
@@ -767,13 +774,16 @@ await step('places across spaces, only readable ones', async () => {
   await api('PUT', `/folders/${team.root_folder_id}/files?path=quittung-team.txt`, 'Quittung 42 identical');
   await page.goto(`${BASE}/f/${f.id}`);
   await row('quittung.txt').click();
-  await page.locator('aside.peek .tabs').getByRole('tab', { name: 'Places (2)' }).click();
-  await page.locator('aside.peek .places li', { hasText: 'quittung-team.txt' }).getByText('Belege').waitFor();
-  await page.locator('aside.peek').getByText('Same content in 1 other document').waitFor();
-  // a place is renamed where it is listed
-  await page.locator('aside.peek .places li', { hasText: 'quittung-team.txt' }).getByRole('button', { name: 'Rename' }).waitFor();
+  await page.locator('aside.peek .tabs').getByRole('tab', { name: /^History/ }).click();
+  await page.locator('aside.peek').getByRole('button', { name: 'History and places…' }).click();
+  const hp = page.getByRole('dialog', { name: 'History and places of quittung.txt' });
+  await hp.locator('.places li', { hasText: 'quittung-team.txt' }).getByText('Belege').first().waitFor();
+  await hp.getByText('Same content in 1 other document').waitFor();
+  // both files are on the one content, and a place is renamed where it is listed
+  await hp.locator('.hist li.current').getByText('quittung-team.txt is here').waitFor();
+  await hp.locator('.places li', { hasText: 'quittung-team.txt' }).getByRole('button', { name: 'Rename' }).waitFor();
   // the place in the other space opens there
-  await page.locator('aside.peek .places li', { hasText: 'quittung-team.txt' }).locator('button.place').click();
+  await hp.locator('.places li', { hasText: 'quittung-team.txt' }).locator('button.place').first().click();
   await page.waitForURL(`**/f/${team.root_folder_id}?sel=*`);
   await page.locator('tbody tr.sel', { hasText: 'quittung-team.txt' }).waitFor();
   // no "Also show in…" any more
@@ -1263,7 +1273,10 @@ await step('changes elsewhere: ask, share, compare, take over', async () => {
   if (await page.locator('aside.peek').getByText(/in another file joined|holds content of this one/).count()) throw new Error('the details say what belongs to the history');
   await page.locator('aside.peek').getByRole('tab', { name: /^History/ }).click();
   await row('plan.txt').locator('.news').waitFor({ state: 'detached' });
-  const hist = page.locator('aside.peek .hist');
+  // the small tree in the panel only selects; everything else is in the wide view
+  if (await page.locator('aside.peek .hist').getByRole('button', { name: 'Ask for it' }).count()) throw new Error('the small tree offers actions');
+  await page.locator('aside.peek').getByRole('button', { name: 'History and places…' }).click();
+  const hist = page.getByRole('dialog', { name: 'History and places of plan.txt' }).locator('.hist');
   const change = hist.locator('li.node', { hasText: 'Version in another file' });
   await change.getByText('Version in another file').waitFor();
   await change.getByText('by mia').waitFor();
@@ -1298,7 +1311,7 @@ await step('changes elsewhere: ask, share, compare, take over', async () => {
   await page.locator('aside.peek .preview', { hasText: 'with a second line' }).waitFor();
   await page.locator('aside.peek .bar .pill', { hasText: 'a version of another file' }).waitFor();
   await change.getByRole('button', { name: 'Make current' }).click();
-  const cmp = page.getByRole('dialog');
+  const cmp = page.getByRole('dialog').last();
   await cmp.locator('.diff .cm-content', { hasText: 'with a second line' }).waitFor();
   await cmp.getByRole('button', { name: 'Take over as a new version' }).click();
   await toast('Took the change over');

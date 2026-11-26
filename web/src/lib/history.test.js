@@ -1,7 +1,7 @@
 // node --test: layout of the history tree (lib/history.js)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutHistory, treeOf, edgePath, nodeSelection, nodeVariant } from './history.js';
+import { layoutHistory, placeEvents, treeOf, edgePath, nodeSelection, nodeVariant } from './history.js';
 import { pluginLabels } from './pluginLabels.js';
 
 pluginLabels.all = { p: { 'en-us': { 'variant.searchable_pdf': 'tildoc OCR', 'variant.image_only_pdf': 'Image only' } } };
@@ -82,6 +82,20 @@ test('a node whose parent is not in the answer is drawn as a root', () => {
   const { rows, edges } = layoutHistory([node(2, 1), node(3, 2)]);
   assert.deepEqual(place(rows), ['2@0,0', '3@1,0']);
   assert.equal(edges.length, 1);
+});
+
+test('events of places sit on the lane of the node the file was on then', () => {
+  const nodes = [{ ...node(1, 0, [1]), files: [{ key: 'd1', version: 1 }] }, node(2, 1, [2])];
+  const versions = [{ version: 1, sha256: sha(1), created_at: '2026-01-01T10:00:00Z' }, { version: 2, sha256: sha(2), created_at: '2026-01-03T10:00:00Z' }];
+  const events = placeEvents(nodes, versions, [
+    { id: 'a', kind: 'placed', at: '2026-01-01T10:00:00Z' }, // the upload itself
+    { id: 'b', kind: 'renamed', at: '2026-01-02T10:00:00Z' },
+    { id: 'c', kind: 'moved', at: '2026-01-04T10:00:00Z' }
+  ], [{ ref: 'x', key: 'd1', version: 1, created_at: '2026-01-02T12:00:00Z' }, { ref: 'gone', key: 'd9', version: 1, created_at: '2026-01-02T12:00:00Z' }]);
+  assert.deepEqual(events.map((e) => [e.id, parseInt(e.node, 16), e.own]), [['e-b', 1, true], ['r-x', 1, false], ['e-c', 2, true]]);
+  const { rows, edges } = layoutHistory(nodes, versions, events);
+  assert.deepEqual(rows.map((r) => `${r.kind}@${r.row},${r.lane}`), ['node@0,0', 'event@1,0', 'event@2,0', 'node@3,0', 'event@4,0']);
+  assert.equal(edges.every((e) => e.kind === 'main'), true);
 });
 
 test('edge paths', () => {

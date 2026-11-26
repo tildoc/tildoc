@@ -18,20 +18,31 @@
 
   // viewVersion: 0 = current; viewVariant: '' = the default for that version
   // viewNode: a node this file was never on that is shown instead (null: a version of this file)
-  let { doc, nodes = [], canWrite = false, viewVersion = $bindable(0), viewVariant = $bindable(''), viewNode = $bindable(null), onrestore, onpurge, onadopt, onrequest, onpublish, onrename } = $props();
+  let { doc, nodes = [], canWrite = false, viewVersion = $bindable(0), viewVariant = $bindable(''), viewNode = $bindable(null),
+    // compact: the tree to select from only (details panel); else with names, actions and the events of places
+    compact = false, events = [], onrestore, onpurge, onadopt, onrequest, onpublish, onrename, onusename, onpublishname } = $props();
 
   // until the tree is loaded, and for a file shared without its space: the
   // tree of this file alone, by the same rule
   const tree = $derived(nodes?.length ? nodes : treeOf(doc.versions, doc.version));
   const ROW = 54, LANE = 16, PAD = 10, R = 5;
-  const graph = $derived(layoutHistory(tree, doc.versions));
+  const graph = $derived(layoutHistory(tree, doc.versions, compact ? [] : events));
+  const EVENT = {
+    placed: (e) => tx('historygraph_event_placed', { path: e.new_path }),
+    renamed: (e) => tx('historygraph_event_renamed', { path: e.new_path }),
+    moved: (e) => tx('historygraph_event_moved', { path: e.new_path }),
+    trashed: (e) => tx('historygraph_event_trashed', { path: e.old_path }),
+    restored: (e) => tx('historygraph_event_restored', { path: e.new_path }),
+    removed: (e) => tx('historygraph_event_removed', { path: e.old_path })
+  };
+  const who = (author) => (author ? tx('historygraph_changed_by_x', { author }) : tx('historygraph_author_unknown'));
   const width = $derived(PAD * 2 + (graph.lanes - 1) * LANE);
   const x = (lane) => PAD + lane * LANE;
   const y = (row) => row * ROW + 19; // centre of the title line
   const color = (lane) => `var(--lane-${lane % 4})`;
   const shownVer = $derived(viewVersion || doc.version);
   const shownVar = $derived(shownVariant(doc, viewVersion, viewVariant));
-  const isShown = (r) => (viewNode ? r.kind === 'node' && r.node.id === viewNode.id : (r.kind === 'variant' ? r.version === shownVer : r.node.versions.includes(shownVer)) && nodeVariant(r) === shownVar);
+  const isShown = (r) => r.kind !== 'event' && (viewNode ? r.kind === 'node' && r.node.id === viewNode.id : (r.kind === 'variant' ? r.version === shownVer : r.node.versions.includes(shownVer)) && nodeVariant(r) === shownVar);
   // every node the caller may open is selected the same way: one of this
   // file by its version, any other by its reference
   const selectable = (r) => r.kind === 'variant' || !!r.version || (r.node.open && !!r.node.ref);
@@ -114,7 +125,9 @@
     {/each}
     {#each graph.rows as r (r.id)}
       {#if isShown(r)}<circle cx={x(r.lane)} cy={y(r.row)} r={R + 3.5} class="ring" style:stroke={color(r.lane)} />{/if}
-      {#if r.kind === 'variant'}
+      {#if r.kind === 'event'}
+        <circle cx={x(r.lane)} cy={y(r.row)} r={R - 2} class="event" style:stroke={color(r.lane)} />
+      {:else if r.kind === 'variant'}
         <circle cx={x(r.lane)} cy={y(r.row)} r={R} class="variant" class:search={r.data.search_text && r.version === doc.version} style:stroke={color(r.lane)} />
       {:else}
         <circle cx={x(r.lane)} cy={y(r.row)} r={R} class="node" class:closed={!r.node.open} class:elsewhere={!r.version}
@@ -126,7 +139,25 @@
   <ol class="rows" style:padding-left="{width + 6}px" aria-label={tx('historygraph_history_versions_and_their_variants_oldest')}>
     {#each graph.rows as r (r.id)}
       <li class={r.kind} class:shown={isShown(r)} class:current={r.kind === 'node' && r.node.current}>
-        {#if r.kind === 'variant'}
+        {#if r.kind === 'event' && r.own}
+          {@const e = r.data}
+          <div class="title">
+            <span class="vname">{EVENT[e.kind]?.(e) ?? e.kind}</span>
+            <span class="acts">{#if e.mine && e.kind === 'renamed'}<button class="small ghost" onclick={() => onpublishname?.(e)} title={tx('historygraph_share_this_name')}>{tx('historygraph_share')}</button>{/if}</span>
+          </div>
+          <span class="meta">{[who(e.actor), date(e.at)].join(' | ')}</span>
+        {:else if r.kind === 'event'}
+          {@const c = r.data}
+          <div class="title">
+            <span class="vname" title={c.readable ? c.path : ''}>{c.new_name ? tx('historygraph_renamed_to_x', { name: c.new_name }) : tx('historygraph_renamed_elsewhere')}</span>
+            {#if c.published && !c.readable}<span class="pill">{tx('historygraph_shared_with_your_space')}</span>{:else if !c.new_name && REQUEST[c.request]}<span class="pill">{REQUEST[c.request]}</span>{/if}
+            <span class="acts">
+              {#if c.new_name && canWrite && c.new_name !== doc.name}<button class="small ghost" onclick={() => onusename?.(c)} title={tx('historygraph_give_this_file_the_same_name')}>{tx('historygraph_use_this_name')}</button>
+              {:else if !c.new_name && c.request !== 'open'}<button class="small ghost" onclick={() => onrequest?.(c)} title={tx('historygraph_ask_the_author_to_share_this')}>{tx('historygraph_ask_for_it')}</button>{/if}
+            </span>
+          </div>
+          <span class="meta">{[who(c.author), date(c.created_at)].join(' | ')}</span>
+        {:else if r.kind === 'variant'}
           {@const vx = r.data}
           <button class="pick" aria-pressed={isShown(r)} onclick={() => select(r)} aria-label={tx('historygraph_show_variant', { variant: variantLabel(r.variant), version: r.version })}></button>
           <div class="title">
@@ -147,7 +178,7 @@
             {#if naming === n.id}
               <input class="vinput" maxlength="120" bind:value={nameDraft} use:focusNow onkeydown={(e) => nameKey(e, r)} onblur={() => (naming = '')}
                 placeholder={tx('historygraph_version_x', { version: r.version })} aria-label={tx('historygraph_name_of_version_x', { version: r.version })} />
-            {:else if r.version && canWrite}
+            {:else if r.version && canWrite && !compact}
               <button class="vtitle" onclick={() => startNaming(r)} title={tx('historygraph_click_to_name_this_version')}><strong>{title(r)}</strong></button>
             {:else}
               <strong>{title(r)}</strong>
@@ -160,7 +191,7 @@
             {/each}
             {#if here(n).length > 2}<span class="rel">{tx('historygraph_and_x_more_files', { count: here(n).length - 2 })}</span>{/if}
             {#if n.published}<span class="pill">{tx('historygraph_shared_with_your_space')}</span>{:else if !n.open && REQUEST[n.request]}<span class="pill">{REQUEST[n.request]}</span>{/if}
-            <span class="acts">
+            {#if !compact}<span class="acts">
               {#if v}
                 {#if v.version > 1 && v.created_by === session.user?.username}<button class="small ghost" onclick={() => onpublish?.(v.version)} title={tx('historygraph_choose_the_spaces_that_see_this')}>{tx('historygraph_share')}</button>{/if}
                 {#if !n.current && canWrite}<button class="small ghost" onclick={() => onrestore?.(v.version)} title={tx('historygraph_make_this_content_current')}>{tx('historygraph_make_current')}</button>{/if}
@@ -173,7 +204,7 @@
               {:else if n.ref && n.request !== 'open'}
                 <button class="small ghost" onclick={() => onrequest?.(n)} title={tx('historygraph_ask_the_author_to_share_this')}>{tx('historygraph_ask_for_it')}</button>
               {/if}
-            </span>
+            </span>{/if}
           </div>
           <span class="meta" title={nodeTip(r)}>
             <button class="hash" onclick={() => (fullHash = fullHash === n.id ? '' : n.id)} aria-expanded={fullHash === n.id}
@@ -201,6 +232,7 @@
   .variant { fill: var(--surface); stroke-width: 2.5; }
   .variant.search { fill: var(--highlight); }
   .node { stroke-width: 2.5; }
+  .event { fill: var(--surface); stroke-width: 2; }
   .node.elsewhere { fill: var(--surface); }
   .node.closed { stroke-dasharray: 3 2; }
   .pill.here { background: var(--accent-soft); color: var(--accent-ink); border-color: transparent; }

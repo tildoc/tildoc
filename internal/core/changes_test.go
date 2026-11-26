@@ -595,7 +595,8 @@ func TestSameContentElsewhereIsShown(t *testing.T) {
 		t.Fatalf("the name given in the team file: %+v", n)
 	}
 	ck(f.svc.RenameVersion(f.ctx, f.alice, mine.File.DocumentID, 1, "no hello"))
-	if n := ck(f.svc.DocumentChanges(f.ctx, f.alice, team.File.DocumentID)).Nodes[1]; n.Name != "no hello" {
+	if n := ck(f.svc.DocumentChanges(f.ctx, f.alice, team.File.DocumentID)).Nodes[1]; n.Name != "no hello" || len(n.Names) != 2 ||
+		n.Names[0].Name != "adding Hello World" || n.Names[0].Key != "" || n.Names[0].Version != 2 || n.Names[1].Key == "" {
 		t.Fatalf("the name given in the upload: %+v", n)
 	}
 
@@ -624,7 +625,7 @@ func TestSameContentElsewhereIsShown(t *testing.T) {
 			t.Fatalf("a tree without rights says too much (%s): %s", secret, raw)
 		}
 	}
-	if g.Nodes[1].Name != "" {
+	if g.Nodes[1].Name != "" || len(g.Nodes[1].Names) != 0 {
 		t.Fatalf("a name given elsewhere, without rights: %+v", g.Nodes[1])
 	}
 	// what was before the two met can be asked for and published like the rest

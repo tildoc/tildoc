@@ -235,8 +235,10 @@ When the user requests a programming task, **do not start coding immediately.**
   (`api.js`). Navigate to the viewer with `openView` (`nav.js`).
 - **History graph:** layout is the pure function `web/src/lib/history.js`
   (unit tests: `cd web && npm test`), from the nodes of the tree only; one
-  row type for every node. Renames and what happened to places are in the
-  Places tab.
+  row type for every node. The details panel shows the tree `compact`
+  (select only); "History and places" (`DocDetails`, `Modal full`) is the
+  wide view with names, actions, events of places as rows (`placeEvents`)
+  and the places of the document.
 - **UI text:** never hard-code it. `tx('key', {vars})` from `#lib/i18n/index.js`,
   new text goes into `locales/en-us.json`, then `npm run i18n:template`.
   Files are i18next JSON v4 (Weblate-compatible). Whole sentences only: no

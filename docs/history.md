@@ -162,8 +162,8 @@ flowchart TD
     E --> X["what the private file wrote after going back to the draft"]
 ```
 
-Renames of joined Documents are not part of the tree: `renames` lists them
-(kind `name`), and the Places tab shows them.
+Renames of joined Documents are not nodes: `renames` lists them (kind
+`name`), see section 9.
 
 Limits: `changeRowLimit` (1,000 Versions per answer; `truncated` says when it
 cut, and the History tab shows that; a cut tree is not the same from every
@@ -247,7 +247,7 @@ stateDiagram-v2
 | Make current (a node of another Document) | readable content + `write` here | New Version here (`adopt`): the file moves to that node, no node is added. The other Document is untouched. |
 | Use a name from elsewhere | readable name + `write` here | This file is renamed, by hand. |
 | Make current (a node this file was on) | `write` | New Version with that content (`restore`): a move. |
-| Rename a place | `write` in its Space | In the Places tab, also for places of other Documents with the same content. |
+| Rename a place | `write` in its Space | In "History and places", also for places of other Documents with the same content. |
 | Name a node | `write`, and a Version of this file on the node | `document_versions.name` + `named_at` of that Version; the newest name shows for everyone who may see names. Empty takes this file's name away. |
 | Purge a Version | `purge` | Row deleted, logged in `purge_log`; publications and requests of it go with it. |
 
@@ -262,8 +262,16 @@ restored and removed, with the actor. It is written by the triggers
 event of every file below). Go inserts only what a bundle or backup brings.
 Every transaction that changes Links or Folders calls `actAs` first.
 
-Own events and the renames of joined Documents show in the Places tab, not in
-the tree. Of other Documents only **renames** are listed; moves are not.
+Own events and the renames of joined Documents are no nodes. The wide view
+"History and places" draws them as small rows on the lane of the node that
+file was on then (`placeEvents` in `web/src/lib/history.js`). Of other
+Documents only **renames** are listed; moves are not.
+
+**Views.** The details panel has a small tree to select what the preview
+shows. "History and places" opens the wide view: the tree with names, actions
+and events on the left; on the right the selected content (full hash, every
+name it was given with who and when: `nodes[].names`, the files that are or
+were on it) and the places of the Document.
 
 ## 10. Live updates and the list marker
 

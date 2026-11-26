@@ -11,7 +11,11 @@ import { labelAnywhere } from './pluginLabels.js';
 // - a file that started on its own begins a lane at the top (a root);
 // - the variants derived from this file's version on a node
 //   hang below that node on a side lane; a variant of a variant continues
-//   there. They are the only rows that depend on the file looked at.
+//   there;
+// - what happened to places (this file renamed or moved, a joined file
+//   renamed) sits as a small row on the lane of the node that file was on
+//   then.
+// Variants and events are the only rows that depend on the file looked at.
 // Pure function: no DOM, unit-testable (node --test).
 
 export const variantLabel = (kind) => labelAnywhere(`variant.${kind}`, kind);
@@ -37,14 +41,37 @@ export function treeOf(versions, current) {
   return [...nodes.values()];
 }
 
-// layoutHistory(nodes, versions) -> { rows, edges, lanes }
+// placeEvents says on which node each event of places belongs.
+//   own:     API /documents/{id}/events (the first placing is the upload: left out)
+//   renames: API /documents/{id}/changes .renames
+//   -> [{ id, node, own, at, data }], oldest first
+export function placeEvents(nodes, versions, own = [], renames = []) {
+  const vs = [...(versions ?? [])].sort((a, b) => a.version - b.version);
+  const nodeOfVersion = (v) => (nodes ?? []).find((n) => (n.versions ?? []).includes(v))?.id;
+  const out = [];
+  (own ?? []).forEach((e, i) => {
+    if (i === 0 && e.kind === 'placed') return;
+    let v = vs[0]; // the version that was current then
+    for (const x of vs) if (x.created_at <= e.at) v = x;
+    const node = v && nodeOfVersion(v.version);
+    if (node) out.push({ id: `e-${e.id}`, node, own: true, at: e.at, data: e });
+  });
+  for (const c of renames ?? []) {
+    const node = (nodes ?? []).find((n) => (n.files ?? []).some((f) => f.key === c.key && f.version === c.version))?.id;
+    if (node) out.push({ id: `r-${c.ref}`, node, own: false, at: c.created_at, data: c });
+  }
+  return out.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+}
+
+// layoutHistory(nodes, versions, events) -> { rows, edges, lanes }
 //   nodes:    the tree, parents before their children
 //   versions: API document.versions (any order): the variants of this file
-//   rows:  [{ id, kind: 'node'|'variant', lane, row, node, version, data, variant? }]
+//   events:   placeEvents(...) (optional)
+//   rows:  [{ id, kind: 'node'|'variant'|'event', lane, row, node, version, data, variant?, own? }]
 //          version: this file's latest version on the node (0: it was never there)
-//          data:    that version (node) or the variant
+//          data:    that version (node), the variant or the event
 //   edges: [{ kind: 'main'|'branch', from: {lane,row}, to: {lane,row} }]
-export function layoutHistory(nodes, versions = []) {
+export function layoutHistory(nodes, versions = [], events = []) {
   const byVersion = new Map((versions ?? []).map((v) => [v.version, v]));
   const ids = new Set((nodes ?? []).map((n) => n.id));
   const children = new Map();
@@ -81,6 +108,7 @@ export function layoutHistory(nodes, versions = []) {
       }
     };
     if (v) derived(r, v.sha256, null);
+    for (const e of events ?? []) if (e.node === n.id) add({ id: e.id, kind: 'event', node: n, version: 0, own: e.own, data: e.data }, r, r.chain);
     (children.get(n.id) ?? []).forEach((c, i) => visit(c, r, i === 0 ? r.chain : null));
   };
   for (const n of roots) visit(n, null, null);

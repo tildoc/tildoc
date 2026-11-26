@@ -2305,17 +2305,18 @@ subject.
 
 **55.B One overlay: "History and places"**
 
-- [ ] A wide overlay (like the read-only view), opened from the details
-  panel and with a key. Left: the tree. Right: what belongs to the selected
-  node.
-- [ ] Per node: the files that are or were there with Space, folder and name
-  (open, rename), the Versions of this file on it, every name the node was
-  given with who and when (API: name and `named_at` per file on a node), what
-  can be done (make current, share, ask, download, purge).
-- [ ] What happened to the places of this file, and renames elsewhere, in the
-  same overlay, in order of time.
-- [ ] Tabs "History" and "Places" leave the details panel.
-- [ ] Tests (UI smoke), `docs/history.md`, `docs/files-history-places.md`.
+- [x] A wide overlay ("History and places…" in the History tab; `Modal`
+  `full`). Left: the tree with names, actions and the events of places as
+  rows at the node the file was on then (`placeEvents`). Right: the selected
+  content with every name it was given (`nodes[].names`), the files on it,
+  and the places of the document with rename.
+- [x] The details panel keeps a small tree (select only); the Places tab is
+  gone.
+- [x] UI smoke adapted, layout test, `docs/history.md`,
+  `docs/files-history-places.md`.
+- [ ] Not built: a key that opens the overlay; the overlay in the viewer's
+  drawer works the same way but was not looked at separately.
+- [ ] Test run by the owner.
 
 **Decided (owner, 2026-11-13):** the details panel keeps a small tree (select
 only); events of places are rows inside the tree, at the node the file was on

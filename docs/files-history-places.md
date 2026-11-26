@@ -83,7 +83,7 @@ flowchart LR
 - **Documents are never merged.** The second upload is its own document, with
   its own versions, tags, rights and place. A new version in space A does not
   change the file in space B. Deleting one leaves the other.
-- **You see the duplicates you may see.** The Places tab of a file lists the
+- **You see the duplicates you may see.** "History and places" of a file lists the
   other documents with the same current content in spaces you can open, and
   the file list shows the number. Rename or open them from there.
 - **Stored content is only removed when no version needs it any more.**
@@ -142,18 +142,24 @@ template, a logo), files in the trash, and files in a space that is set to
 
 ## Places
 
-A place is a folder and a name. The Places tab of a file shows:
+A place is a folder and a name. History and places are shown together: the
+History tab of a file has a small tree to choose what the preview shows, and
+the button "History and places…" opens the wide view.
 
-| Section | What it lists |
+| In the wide view | What it shows |
 |---|---|
+| The tree (left) | Every content, who is on it, and what can be done. Small rows between the contents say what happened to places: this file placed, renamed, moved, moved to the trash, restored; a joined file renamed. They sit where the file was at that time. |
+| The selected content (right) | Its full hash, who brought it and when; **every name** it was given, with the file and the time, and which one is shown; the files that are on it now and those that went on. |
 | This document | The places of the file itself. Rename a place there. |
 | Same content in other documents | Other files with the same current content, in spaces you can open, with their space and folder. Open or rename them from there. |
-| New names in files joined to this one | Renames of other files in the same history. The new name shows if you have rights there or its author shared it. "Use this name" gives your file the same name; that is always your step. |
-| What happened to the places of this document | Placed, renamed, moved, moved to the trash, restored, removed: with who and when. |
 
-The number in the tab title and in the "Places" column of the file list is the
-same: the places of the document plus the places of other documents with the
-same content that you may open.
+The new name of a renamed file elsewhere shows if you have rights there or its
+author shared it. "Use this name" gives your file the same name; that is
+always your step.
+
+The number of places, in the History tab and in the "Places" column of the
+file list, is the same: the places of the document plus the places of other
+documents with the same content that you may open.
 
 ## How history and places fit together
 
@@ -177,8 +183,8 @@ flowchart LR
 | Where is this file, and what is it called? | Its places. |
 | What was in it, and in which order? | Its versions. |
 | What else became of this content, anywhere? | The history tree. |
-| Who else has exactly this content now? | Places tab, "Same content in other documents". |
-| Was it renamed or moved, by whom? | Places tab, "What happened". |
+| Who else has exactly this content now? | "History and places": the files on the content, and "Same content in other documents". |
+| Was it renamed or moved, by whom? | The small rows in the tree. |
 
 - Renaming or moving changes a place. Version and history stay as they are.
 - Writing changes the version. The place stays.
@@ -230,7 +236,7 @@ sequenceDiagram
 
 ## What you can do
 
-| In the History tab | Needs | Effect |
+| In "History and places" | Needs | Effect |
 |---|---|---|
 | Select a node your file was on | view | Shown read-only. Nothing is stored. |
 | Select a node of another file | open content | Shown read-only, the same way. |
