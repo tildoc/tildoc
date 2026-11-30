@@ -2425,6 +2425,19 @@ Collected 2026-11-08; each becomes a phase or step when picked up.
 - [ ] Server-assisted find only for the current version; older versions
   scan all pages (needs `GET /documents/{id}/text?version=`).
 
+### CI: the Strix workflow (branch fix/strix-workflow, 2026-11-30)
+
+The Strix AI penetration test as in tpm2-trust/assh and tpm2-trust/kira, the same file
+(Strix's official GitHub Actions setup, made explicit), with the plugin submodules checked out.
+
+- [x] `.github/workflows/strix-security-scan.yml`: manual runs (standard by default) always;
+      PRs only from a branch ending in `pentest`, scoped to their diff against the base;
+      manual runs the whole tree; exit 0/1/2 decide the job; the console uploaded; provider
+      refusals (`ModelRefusalError`) counted in the summary and the PR comment.
+- [ ] The owner sets the secrets `STRIX_LLM` and `LLM_API_KEY`.
+- [ ] PR into `main`, merged with a merge commit (a manual run needs the file on the default
+      branch); a manual run.
+
 ## Decisions
 
 | # | Topic | Decision |
