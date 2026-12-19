@@ -48,6 +48,10 @@ page.on('console', (m) => m.type() === 'error' && !m.text().includes('401') && e
 page.setDefaultTimeout(10000);
 const requests = [];
 page.on('request', (r) => requests.push(r.url()));
+const failedCalls = [];
+page.on('response', async (r) => {
+  if (r.url().includes('/api/') && r.status() >= 400) failedCalls.push(`${r.request().method()} ${new URL(r.url()).pathname} ${r.status()} ${(await r.text().catch(() => '')).slice(0, 160)}`);
+});
 
 async function step(name, fn) {
   stepNo++;
@@ -60,6 +64,10 @@ async function step(name, fn) {
     await page.screenshot({ path: join(OUT, `FAIL-${stepNo}.png`) }).catch(() => {});
     console.log('FAILED');
     console.error(e);
+    // what the page showed: messages and failed API calls, for a failure in CI
+    const shown = await page.locator('.toast, .err, [role=alert]').allTextContents().catch(() => []);
+    console.error('page url:', page.url(), '| messages:', JSON.stringify(shown));
+    console.error('failed API calls:', JSON.stringify(failedCalls.slice(-5)));
     await browser.close();
     process.exit(1);
   }
@@ -469,10 +477,13 @@ await step('prefer browser pdf viewer', async () => {
 
 await step('teams and team space', async () => {
   await page.getByRole('link', { name: 'Team spaces' }).click();
+  await page.waitForURL('**/teams'); // both pages have a "Name" field: fill the right one
   await page.getByLabel('Name', { exact: true }).fill('Buchhaltung');
   await page.getByRole('button', { name: 'Create team' }).click();
   await page.getByRole('button', { name: 'Buchhaltung' }).waitFor();
   await page.getByRole('link', { name: 'Spaces', exact: true }).click();
+  await page.waitForURL('**/spaces');
+  await page.getByRole('button', { name: 'Create space' }).waitFor();
   await page.getByLabel('Name', { exact: true }).fill('Belege');
   await page.getByLabel('Belongs to').selectOption({ label: 'Team Buchhaltung' });
   await page.getByRole('button', { name: 'Create space' }).click();

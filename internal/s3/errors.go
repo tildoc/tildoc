@@ -82,6 +82,8 @@ func toS3(err error, keyContext bool) *Error {
 		return errInvalidArg(msg)
 	case core.ErrTooLarge:
 		return &Error{Status: 400, Code: "EntityTooLarge", Message: msg}
+	case core.ErrPrecondition:
+		return &Error{Status: http.StatusPreconditionFailed, Code: "PreconditionFailed", Message: msg}
 	case core.ErrConflict, core.ErrIsFolder, core.ErrNotFolder, core.ErrNotEmpty:
 		return &Error{Status: 409, Code: "OperationAborted", Message: msg}
 	}

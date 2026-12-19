@@ -31,4 +31,11 @@ TEXT=$!
 PLUGIN_LISTEN=127.0.0.1:19992 TILDOC_URL=http://localhost:8080 .data/tildoc-ocr >.data/plugin-ocr.log 2>&1 &
 PLUGIN=$!
 cd test/ui && [ -d node_modules ] || npm install --no-audit --no-fund >/dev/null
-node smoke.mjs
+node smoke.mjs || {
+  status=$?
+  for f in dev.log plugin-text.log plugin-ocr.log; do # what the server and plugins said, for a failure in CI
+    printf '\n== .data/%s (last lines)\n' "$f"
+    tail -n 80 "$ROOT/.data/$f" 2>/dev/null
+  done
+  exit $status
+}

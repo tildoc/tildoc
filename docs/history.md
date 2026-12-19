@@ -287,8 +287,14 @@ were on it) and the places of the Document.
 ## 11. Bundles and backups
 
 - A Space bundle carries Versions with `restored_from`, `taken_from`, `name`,
-  and the `events` of each Document. Imports validate all of it and go through
-  the normal ingest rules.
+  and the `events` of each Document. Imports validate all of it. They are not
+  writes to existing Documents: a place holding the same current content keeps
+  its Document, a place taken by other content gets the imported Document
+  beside it ("(imported)"), never a new Version.
+- A Space import takes only content it carries (`included`), credits
+  everything to the importer (never to a local user of the same name), and
+  takes over no plugin steps, text or variants: this server's plugins process
+  it again. Only a server restore refers to stored content and keeps authors.
 - Server backups additionally carry `version_publications`,
   `event_publications`, `change_requests`, `history_seen`.
 - `TestBackupCoversEveryColumn` fails for any column that is not handled.

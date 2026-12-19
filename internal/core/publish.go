@@ -375,6 +375,11 @@ func (s *Service) DecideChangeRequest(ctx context.Context, p *Principal, id stri
 			return err
 		}
 		if grant {
+			// the author must still be able to see the document: losing access
+			// ends the right to hand its changes on
+			if _, err := s.authored(ctx, p, t.docID, t.version, t.eventID); err != nil {
+				return err
+			}
 			return s.publishTx(ctx, tx, p, t, toSpace)
 		}
 		_, err = tx.Exec(ctx, `UPDATE change_requests SET status='declined', decided_at=now(), decided_by=$2 WHERE id=$1`, id, p.userRef())

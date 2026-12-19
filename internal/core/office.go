@@ -55,14 +55,24 @@ func OfficeMIME(mime string) bool {
 	return !strings.HasPrefix(mime, "text/") && !strings.Contains(mime, "json") && !strings.HasPrefix(mime, "image/")
 }
 
-// officeDocument loads a live document p may read and Collabora may open.
-func (s *Service) officeDocument(ctx context.Context, p *Principal, docID string) (*Document, error) {
+// officeDocument loads a document p may read and Collabora may open. A
+// document in the trash only serves a session that was open before (inSession):
+// its saves are kept and become a version once it is restored.
+func (s *Service) officeDocument(ctx context.Context, p *Principal, docID string, inSession bool) (*Document, error) {
 	d, err := s.GetDocument(ctx, p, docID)
 	if err != nil {
 		return nil, err
 	}
 	if d.DeletedAt != nil {
-		return nil, ErrNotFound
+		var open bool // only a session that is still there, not any token
+		if inSession {
+			if err := s.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM office_sessions WHERE document_id = $1)`, docID).Scan(&open); err != nil {
+				return nil, err
+			}
+		}
+		if !open {
+			return nil, ErrNotFound
+		}
 	}
 	if !OfficeMIME(d.MIME) {
 		return nil, errf(ErrInvalid, "this file type does not open in Office")
@@ -80,7 +90,7 @@ func (s *Service) CreateOfficeToken(ctx context.Context, p *Principal, docID str
 		err = errf(ErrForbidden, "needs a login session")
 		return
 	}
-	if d, err = s.officeDocument(ctx, p, docID); err != nil {
+	if d, err = s.officeDocument(ctx, p, docID, false); err != nil {
 		return
 	}
 	canWrite = s.requireDocCap(ctx, s.DB, p, docID, d.SpaceID, CapWrite) == nil
@@ -123,7 +133,7 @@ func (s *Service) officeSession(ctx context.Context, docID string) (*OfficeSessi
 
 // OfficeFileInfo describes the file as the session sees it.
 func (s *Service) OfficeFileInfo(ctx context.Context, p *Principal, docID string) (*OfficeFile, error) {
-	d, err := s.officeDocument(ctx, p, docID)
+	d, err := s.officeDocument(ctx, p, docID, true)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +162,7 @@ func (s *Service) OfficeFileInfo(ctx context.Context, p *Principal, docID string
 // OpenOfficeFile returns the working copy during a session, so that joining
 // editors get the state of the session, else the current version.
 func (s *Service) OpenOfficeFile(ctx context.Context, p *Principal, docID string) (blob.File, error) {
-	d, err := s.officeDocument(ctx, p, docID)
+	d, err := s.officeDocument(ctx, p, docID, true)
 	if err != nil {
 		return nil, err
 	}
@@ -202,36 +212,77 @@ func startOfficeTx(ctx context.Context, tx pgx.Tx, docID, lock string) error {
 }
 
 // finishOfficeTx ends a session: a working copy that differs from the
-// current version becomes a new version, by the user of the last save.
-func (s *Service) finishOfficeTx(ctx context.Context, tx pgx.Tx, docID string) error {
+// current version becomes a new version, by the user of the last save. When
+// the document can't take a version now (its space's write policy changed or
+// it went to the trash during the session) the session and its working copy
+// are kept, and applied is false: a later end, once the space allows writing
+// or the document is restored, makes the version. Work is never dropped.
+func (s *Service) finishOfficeTx(ctx context.Context, tx pgx.Tx, docID string) (applied bool, err error) {
 	var work []byte
 	var by *string
-	err := tx.QueryRow(ctx, `DELETE FROM office_sessions WHERE document_id = $1 RETURNING working_sha256, saved_by::text`, docID).Scan(&work, &by)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && work == nil) {
-		return nil
+	var writable bool
+	err = tx.QueryRow(ctx, `SELECT o.working_sha256, o.saved_by::text,
+		write_policy_allows(sp.write_policy, 'write') AND d.deleted_at IS NULL
+		FROM office_sessions o JOIN documents d ON d.id = o.document_id JOIN spaces sp ON sp.id = d.space_id
+		WHERE o.document_id = $1 FOR UPDATE OF o`, docID).Scan(&work, &by, &writable)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, nil
 	}
 	if err != nil {
-		return err
+		return false, err
+	}
+	if work != nil && !writable {
+		// due at once: the worker's next round applies it as soon as it can
+		_, err := tx.Exec(ctx, `UPDATE office_sessions SET expires_at = now() WHERE document_id = $1`, docID)
+		return false, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM office_sessions WHERE document_id = $1`, docID); err != nil {
+		return false, err
+	}
+	if work == nil {
+		return true, nil
 	}
 	var cur []byte
 	var ver int
 	if err := tx.QueryRow(ctx, `SELECT v.sha256, d.current_version FROM documents d
 		JOIN document_versions v ON v.document_id = d.id AND v.version = d.current_version WHERE d.id = $1`, docID).Scan(&cur, &ver); err != nil {
-		return err
+		return false, err
 	}
 	if string(cur) == string(work) {
-		return nil
+		return true, nil
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO document_versions(document_id, version, sha256, created_by, source) VALUES($1,$2,$3,$4,'office')`,
 		docID, ver+1, work, by); err != nil {
-		return err
+		return false, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE documents SET current_version = $2, updated_at = now() WHERE id = $1`, docID, ver+1); err != nil {
-		return err
+		return false, err
 	}
 	var sha blob.SHA256
 	copy(sha[:], work)
-	return s.ensureStepsTx(ctx, tx, sha) // working copies are not processed before
+	return true, s.ensureStepsTx(ctx, tx, sha) // working copies are not processed before
+}
+
+// applyKeptOfficeTx makes versions of the office work that was kept because
+// the documents could not take one (see finishOfficeTx), for the documents of
+// a space or one document, as soon as that changed.
+func (s *Service) applyKeptOfficeTx(ctx context.Context, tx pgx.Tx, spaceID, docID string) error {
+	rows, err := tx.Query(ctx, `SELECT o.document_id::text FROM office_sessions o JOIN documents d ON d.id = o.document_id
+		WHERE o.expires_at <= now() AND o.working_sha256 IS NOT NULL
+		  AND (d.space_id = nullif($1, '')::uuid OR d.id = nullif($2, '')::uuid)`, spaceID, docID)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if _, err := s.finishOfficeTx(ctx, tx, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func validOfficeLock(lock string) error {
@@ -247,7 +298,7 @@ func (s *Service) LockOffice(ctx context.Context, p *Principal, docID, lock, old
 	if err := validOfficeLock(lock); err != nil {
 		return err
 	}
-	d, err := s.officeDocument(ctx, p, docID)
+	d, err := s.officeDocument(ctx, p, docID, false)
 	if err != nil {
 		return err
 	}
@@ -267,8 +318,12 @@ func (s *Service) LockOffice(ctx context.Context, p *Principal, docID, lock, old
 		case r.exists && !r.expired:
 			return &OfficeLockConflict{Current: r.lock}
 		case r.exists:
-			if err := s.finishOfficeTx(ctx, tx, docID); err != nil {
+			applied, err := s.finishOfficeTx(ctx, tx, docID)
+			if err != nil {
 				return err
+			}
+			if !applied { // its work is kept: the new editor goes on from it
+				return refreshOfficeTx(ctx, tx, docID, lock)
 			}
 		}
 		return startOfficeTx(ctx, tx, docID, lock)
@@ -283,7 +338,7 @@ func refreshOfficeTx(ctx context.Context, tx pgx.Tx, docID, lock string) error {
 
 // RefreshOfficeLock extends the lock (REFRESH_LOCK).
 func (s *Service) RefreshOfficeLock(ctx context.Context, p *Principal, docID, lock string) error {
-	if _, err := s.officeDocument(ctx, p, docID); err != nil {
+	if _, err := s.officeDocument(ctx, p, docID, true); err != nil {
 		return err
 	}
 	return s.tx(ctx, func(tx pgx.Tx) error {
@@ -302,7 +357,7 @@ func (s *Service) RefreshOfficeLock(ctx context.Context, p *Principal, docID, lo
 // when the last autosave already holds everything, so this also promotes the
 // working copy. Without a session it does nothing: an exit save came first.
 func (s *Service) UnlockOffice(ctx context.Context, p *Principal, docID, lock string) error {
-	if _, err := s.officeDocument(ctx, p, docID); err != nil {
+	if _, err := s.officeDocument(ctx, p, docID, true); err != nil {
 		return err
 	}
 	return s.tx(ctx, func(tx pgx.Tx) error {
@@ -313,13 +368,14 @@ func (s *Service) UnlockOffice(ctx context.Context, p *Principal, docID, lock st
 		if r.lock != lock {
 			return &OfficeLockConflict{Current: r.lock}
 		}
-		return s.finishOfficeTx(ctx, tx, docID)
+		_, err = s.finishOfficeTx(ctx, tx, docID) // kept work stays for later: the office server is done
+		return err
 	})
 }
 
 // OfficeLockOf returns the current lock ("" = none) (GET_LOCK).
 func (s *Service) OfficeLockOf(ctx context.Context, p *Principal, docID string) (string, error) {
-	if _, err := s.officeDocument(ctx, p, docID); err != nil {
+	if _, err := s.officeDocument(ctx, p, docID, true); err != nil {
 		return "", err
 	}
 	var lock string
@@ -336,12 +392,19 @@ func (s *Service) OfficeLockOf(ctx context.Context, p *Principal, docID string) 
 // of losing the text.
 func (s *Service) SaveOffice(ctx context.Context, p *Principal, docID, lock string, body io.Reader, exit bool) (time.Time, error) {
 	var saved time.Time
-	d, err := s.officeDocument(ctx, p, docID)
+	d, err := s.officeDocument(ctx, p, docID, true)
 	if err != nil {
 		return saved, err
 	}
+	// write taken away by the space's write policy or the trash during the
+	// session: the save still goes into the session's working copy
+	onlyKept := false
 	if err := s.requireDocCap(ctx, s.DB, p, docID, d.SpaceID, CapWrite); err != nil {
-		return saved, err
+		held, herr := s.holdsDocWrite(ctx, s.DB, p, docID, d.SpaceID)
+		if herr != nil || !held {
+			return saved, err
+		}
+		onlyKept = true
 	}
 	st, err := s.Blobs.Stage(body, s.Cfg.MaxUploadBytes)
 	if errors.Is(err, blob.ErrTooLarge) {
@@ -373,6 +436,8 @@ func (s *Service) SaveOffice(ctx context.Context, p *Principal, docID, lock stri
 		switch {
 		case lock == "" || (r.exists && r.lock != lock):
 			return &OfficeLockConflict{Current: r.lock}
+		case !r.exists && (onlyKept || d.DeletedAt != nil):
+			return errf(ErrForbidden, "this document can't be changed now")
 		case !r.exists:
 			if err := validOfficeLock(lock); err != nil {
 				return err
@@ -390,7 +455,8 @@ func (s *Service) SaveOffice(ctx context.Context, p *Principal, docID, lock stri
 			return err
 		}
 		if exit {
-			return s.finishOfficeTx(ctx, tx, docID)
+			_, err := s.finishOfficeTx(ctx, tx, docID)
+			return err
 		}
 		return nil
 	})
@@ -418,6 +484,7 @@ func (s *Service) ExpireOfficeSessions(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	n := 0
+	var firstErr error
 	for _, id := range ids {
 		var ended bool
 		err := s.tx(ctx, func(tx pgx.Tx) error {
@@ -426,15 +493,18 @@ func (s *Service) ExpireOfficeSessions(ctx context.Context) (int, error) {
 			if err != nil || !r.exists || !r.expired { // refreshed meanwhile
 				return err
 			}
-			ended = true
-			return s.finishOfficeTx(ctx, tx, id)
+			ended, err = s.finishOfficeTx(ctx, tx, id)
+			return err
 		})
 		if err != nil {
-			return n, err
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue // the others still end
 		}
 		if ended {
 			n++
 		}
 	}
-	return n, nil
+	return n, firstErr
 }

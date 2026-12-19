@@ -159,13 +159,14 @@ func TestBundleRoundTrip(t *testing.T) {
 	}
 	vf := ck(env2.Svc.FileByPath(f.ctx, carol, sp.ID, []string{"Akten", "vertrag.pdf"}))
 	d := ck(env2.Svc.GetDocument(f.ctx, carol, vf.DocumentID))
-	if len(d.Versions) != 2 || len(d.Links) != 2 || !(len(d.Variants) > 0) || !d.HasText || len(d.Tags) != 1 || d.Tags[0].Name != "Verträge" {
-		t.Fatalf("imported document: versions %d links %d searchable %v text %v tags %+v", len(d.Versions), len(d.Links), (len(d.Variants) > 0), d.HasText, d.Tags)
+	// processing results, text and variants are not taken over from a file
+	if len(d.Versions) != 2 || len(d.Links) != 2 || len(d.Variants) != 0 || d.HasText || len(d.Tags) != 1 || d.Tags[0].Name != "Verträge" {
+		t.Fatalf("imported document: versions %d links %d variants %d text %v tags %+v", len(d.Versions), len(d.Links), len(d.Variants), d.HasText, d.Tags)
 	}
-	var done int
-	env2.Pool.QueryRow(f.ctx, `SELECT count(*) FROM blob_steps WHERE status='done'`).Scan(&done)
-	if done == 0 {
-		t.Fatal("processing state not taken over")
+	var steps int
+	env2.Pool.QueryRow(f.ctx, `SELECT count(*) FROM blob_steps`).Scan(&steps)
+	if steps != 0 { // no plugin on this server
+		t.Fatalf("processing state taken over from the file: %d steps", steps)
 	}
 	if ck(env2.Svc.FolderByPath(f.ctx, carol, sp.ID, []string{"Leer"})) == nil {
 		t.Fatal("empty folder missing")
@@ -173,17 +174,12 @@ func TestBundleRoundTrip(t *testing.T) {
 	if _, err := env2.Svc.FileByPath(f.ctx, carol, sp.ID, []string{"alt.txt"}); err == nil {
 		t.Fatal("trash was imported")
 	}
-	if h := ck(env2.Svc.Search(f.ctx, carol, core.SearchQuery{Q: "Zebrastreifen"})); h.Total != 2 { // two places
-		t.Fatalf("imported text not searchable: %d", h.Total)
+	if h := ck(env2.Svc.Search(f.ctx, carol, core.SearchQuery{Q: "Zebrastreifen"})); h.Total != 0 {
+		t.Fatalf("text of the file is searchable before a plugin read it: %d", h.Total)
 	}
 	cols := ck(env2.Svc.ListCollections(f.ctx, carol))
 	if len(cols) != 0 {
 		t.Fatalf("collections left their server: %+v", cols)
-	}
-	var jobs int
-	env2.Pool.QueryRow(f.ctx, `SELECT count(*) FROM blob_steps WHERE status='pending' AND encode(sha256,'hex') = $1`, v2.File.SHA256.Hex()).Scan(&jobs)
-	if jobs != 0 {
-		t.Fatal("imported results must not be processed again")
 	}
 
 	// importing again into the same space is idempotent
@@ -227,7 +223,7 @@ func TestImportOptions(t *testing.T) {
 	if d := imported("Nur neu", core.ImportOptions{LatestOnly: true, NoMetadata: true}); len(d.Versions) != 1 || d.Version != 1 || len(d.Tags) != 0 || d.HasText || len(d.Variants) != 0 {
 		t.Fatalf("reduced import: versions %d, version %d, tags %v, text %v, variants %v", len(d.Versions), d.Version, d.Tags, d.HasText, d.Variants)
 	}
-	if d := imported("Ohne Verlauf", core.ImportOptions{LatestOnly: true}); len(d.Versions) != 1 || len(d.Tags) != 1 || !d.HasText || len(d.Variants) == 0 {
+	if d := imported("Ohne Verlauf", core.ImportOptions{LatestOnly: true}); len(d.Versions) != 1 || len(d.Tags) != 1 || d.HasText || len(d.Variants) != 0 {
 		t.Fatalf("latest only: versions %d, tags %v, text %v, variants %v", len(d.Versions), d.Tags, d.HasText, d.Variants)
 	}
 }

@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/tildoc/tildoc/internal/blob"
 )
 
 type linkRow struct {
@@ -67,7 +69,8 @@ func (p *Principal) fileProtocol() bool { return p.Via == "accesskey" || p.Via =
 
 // reviveTx handles clients that replace files via DELETE + upload (or
 // DELETE + rename of a temp file): if a protocol client writes to a path
-// whose link was deleted within the provenance window and whose document
+// whose link the same user deleted within the provenance window (a save
+// pattern of their program, never someone else's file) and whose document
 // is still in the trash, that link and document are restored so the write
 // becomes a new version instead of a new document. Returns the revived
 // link id or "".
@@ -78,7 +81,9 @@ func (s *Service) reviveTx(ctx context.Context, tx pgx.Tx, p *Principal, folderI
 	var linkID, docID string
 	err := tx.QueryRow(ctx, `SELECT l.id::text, l.document_id::text FROM entries l JOIN documents d ON d.id = l.document_id
 		WHERE l.parent_id=$1 AND l.name=$2 AND l.deleted_at > now() - make_interval(secs => $3) AND d.deleted_at IS NOT NULL
-		ORDER BY l.deleted_at DESC LIMIT 1 FOR UPDATE OF l, d`, folderID, name, s.Cfg.ProvenanceWindow.Seconds()).Scan(&linkID, &docID)
+		  AND (SELECT e.actor_id FROM entry_events e WHERE e.document_id = l.document_id AND e.kind = 'trashed'
+		       ORDER BY e.at DESC LIMIT 1) = $4::uuid
+		ORDER BY l.deleted_at DESC LIMIT 1 FOR UPDATE OF l, d`, folderID, name, s.Cfg.ProvenanceWindow.Seconds(), p.userRef()).Scan(&linkID, &docID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
@@ -216,6 +221,11 @@ func (s *Service) MoveLink(ctx context.Context, p *Principal, linkID, dstFolderI
 	if err := s.requireCap(ctx, s.DB, p, f.SpaceID, need); err != nil {
 		return nil, err
 	}
+	if dst.SpaceID != f.SpaceID {
+		if err := s.requireReadable(ctx, s.DB, f.SHA256, f.SpaceID); err != nil { // see CopyLink
+			return nil, err
+		}
+	}
 	if err := s.requireCap(ctx, s.DB, p, dst.SpaceID, CapAdd); err != nil {
 		return nil, err
 	}
@@ -285,6 +295,34 @@ func (s *Service) copyLinkTx(ctx context.Context, tx pgx.Tx, p *Principal, linkI
 	return createLinkTx(ctx, tx, p, target, dstFolderID, newName, nil, path)
 }
 
+// requireTreeReadable refuses a folder whose files hold content a plugin holds
+// or blocked: copied or moved into a space where that plugin does not apply,
+// it would become readable there.
+func (s *Service) requireTreeReadable(ctx context.Context, folderID, spaceID string) error {
+	rows, err := s.DB.Query(ctx, `WITH RECURSIVE tree(id) AS (
+			SELECT $1::uuid UNION ALL SELECT e.id FROM entries e JOIN tree t ON e.parent_id = t.id AND e.kind = 'folder'
+		)
+		SELECT DISTINCT d.sha256 FROM entries l JOIN tree t ON l.parent_id = t.id
+		JOIN document_heads d ON d.id = l.document_id
+		WHERE l.kind = 'link' AND l.deleted_at IS NULL
+		  AND d.sha256 IN (SELECT sha256 FROM blob_steps WHERE access <> 'open')`, folderID)
+	if err != nil {
+		return err
+	}
+	shas, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	if err != nil {
+		return err
+	}
+	for _, sha := range shas {
+		var h blob.SHA256
+		copy(h[:], sha)
+		if err := s.requireReadable(ctx, s.DB, h, spaceID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // CopyLink copies a file: a new document with the current content as its one
 // version, which knows what it was copied from. No bytes are stored again.
 func (s *Service) CopyLink(ctx context.Context, p *Principal, linkID, dstFolderID, newName string, overwrite bool) (*FileInfo, error) {
@@ -293,6 +331,11 @@ func (s *Service) CopyLink(ctx context.Context, p *Principal, linkID, dstFolderI
 		return nil, err
 	}
 	if err := s.requireDocCap(ctx, s.DB, p, src.DocumentID, src.SpaceID, CapDownload); err != nil { // a copy is a download
+		return nil, err
+	}
+	// held or blocked content must not become readable through a copy into a
+	// space where the checking plugin does not apply
+	if err := s.requireReadable(ctx, s.DB, src.SHA256, src.SpaceID); err != nil {
 		return nil, err
 	}
 	if newName != "" {
@@ -343,6 +386,9 @@ func (s *Service) CopyFolder(ctx context.Context, p *Principal, folderID, dstPar
 		return nil, err
 	}
 	if err := s.requireCap(ctx, s.DB, p, dst.SpaceID, CapAdd); err != nil {
+		return nil, err
+	}
+	if err := s.requireTreeReadable(ctx, folderID, src.SpaceID); err != nil { // see CopyLink
 		return nil, err
 	}
 	var newID string

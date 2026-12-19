@@ -324,7 +324,7 @@ type Import struct {
 
 // CreateImport opens an explicit upload batch (used by the web UI).
 func (s *Service) CreateImport(ctx context.Context, p *Principal, spaceID, protocol, clientRoot string) (*Import, error) {
-	if err := s.requireCap(ctx, s.DB, p, spaceID, CapWrite); err != nil {
+	if err := s.requireAddOrWrite(ctx, s.DB, p, spaceID); err != nil { // each file is checked again when it is written
 		return nil, err
 	}
 	im := &Import{SpaceID: spaceID, Protocol: protocol, ClientRoot: clientRoot}
@@ -423,8 +423,11 @@ func (s *Service) RestoreVersion(ctx context.Context, p *Principal, docID string
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requireCap(ctx, s.DB, p, d.SpaceID, CapWrite); err != nil {
+	if err := s.requireDocCap(ctx, s.DB, p, docID, d.SpaceID, CapWrite); err != nil { // like any other write to this document
 		return nil, err
+	}
+	if d.DeletedAt != nil {
+		return nil, errf(ErrInvalid, "document is in trash")
 	}
 	err = s.tx(ctx, func(tx pgx.Tx) error {
 		var sha []byte

@@ -185,6 +185,8 @@ func statusFor(err error) int {
 		return http.StatusRequestEntityTooLarge
 	case core.ErrNotEmpty:
 		return http.StatusConflict
+	case core.ErrPrecondition:
+		return http.StatusPreconditionFailed
 	}
 	return http.StatusInternalServerError
 }
@@ -212,7 +214,8 @@ func (h *Handler) put(w http.ResponseWriter, r *http.Request) {
 	p := principal(r.Context())
 	_, statErr := h.FS.Stat(r.Context(), p, name)
 	existed := statErr == nil
-	n, err := h.FS.Put(r.Context(), p, name, r.Body, core.PutOptions{Protocol: "webdav"})
+	n, err := h.FS.Put(r.Context(), p, name, r.Body, core.PutOptions{Protocol: "webdav", // a client's own conditions are kept
+		IfMatch: r.Header.Get("If-Match"), CreateOnly: r.Header.Get("If-None-Match") == "*"})
 	if err != nil {
 		h.fail(w, r, err, statusFor(err))
 		return

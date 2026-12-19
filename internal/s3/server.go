@@ -644,7 +644,8 @@ func (s *Server) putObject(w http.ResponseWriter, r *http.Request, bucket, key s
 		w.WriteHeader(200)
 		return nil
 	}
-	n, err := s.FS.Put(r.Context(), st.p, vpath(bucket, key), body, core.PutOptions{Protocol: "s3", Meta: userMeta(r), CreateParents: true})
+	n, err := s.FS.Put(r.Context(), st.p, vpath(bucket, key), body, core.PutOptions{Protocol: "s3", Meta: userMeta(r), CreateParents: true,
+		IfMatch: r.Header.Get("If-Match"), CreateOnly: r.Header.Get("If-None-Match") == "*"}) // conditional writes as in S3
 	if err != nil {
 		return err
 	}
@@ -1007,7 +1008,7 @@ func (s *Server) completeUpload(w http.ResponseWriter, r *http.Request, bucket, 
 		}
 		return err
 	}
-	if _, err := s.FS.PutStaged(r.Context(), st.p, vpath(bucket, key), staged, core.PutOptions{Protocol: "s3", Meta: u.Meta, CreateParents: true}); err != nil {
+	if _, err := s.FS.PutStaged(r.Context(), st.p, vpath(bucket, key), staged, core.PutOptions{Protocol: "s3", Meta: u.Meta, IfMatch: r.Header.Get("If-Match"), CreateOnly: r.Header.Get("If-None-Match") == "*", CreateParents: true}); err != nil {
 		return err
 	}
 	s.Svc.DeleteUpload(r.Context(), u.ID) //nolint:errcheck // the upload is complete; cleanup also runs periodically

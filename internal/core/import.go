@@ -323,11 +323,12 @@ func validateManifest(m *Manifest, server bool) error {
 
 // ---------------------------------------------------------------- import
 
-// ImportBundle imports a space or collection bundle. Every content goes
-// through the normal blob ingest (verified SHA-256, stored once), every
-// document through the same rules as uploads: content already present in
-// the target space joins that document (histories merge). The metadata is
-// applied in one transaction.
+// ImportBundle imports a space bundle. Every content goes through the normal
+// blob ingest (verified SHA-256, stored once) and must be inside the file. A
+// document whose place already holds a document with the same current content
+// keeps that document; any other lands as a new document beside what is
+// there. Everything it brings is credited to the importer, and this server's
+// plugins process it again. The metadata is applied in one transaction.
 func (s *Service) ImportBundle(ctx context.Context, p *Principal, r io.Reader, opener Opener, opt ImportOptions, progress func(float64)) (*ImportResult, error) {
 	if err := requireLoginOrKey(p); err != nil {
 		return nil, err
@@ -369,8 +370,10 @@ func (s *Service) ImportBundle(ctx context.Context, p *Principal, r io.Reader, o
 		if mb.Included && br.staged[sha] == nil {
 			return nil, errf(ErrInvalid, "bundle is incomplete: content %s missing", sha)
 		}
-		if !mb.Included && !s.Blobs.Exists(shaOf(sha)) {
-			return nil, errf(ErrInvalid, "bundle is incomplete: content %s is neither included nor on this server", sha)
+		// a file refers only to what it carries: content merely named by its
+		// hash would let anyone claim stored content they may not read
+		if !mb.Included {
+			return nil, errf(ErrInvalid, "bundle is incomplete: content %s is not included", sha)
 		}
 	}
 	res := &ImportResult{BlobsNew: br.newBlobs, BlobsExisting: len(br.blobs) - br.newBlobs}
@@ -443,7 +446,7 @@ func (s *Service) applyImport(ctx context.Context, tx pgx.Tx, p *Principal, br *
 	}
 	res.SpaceID, res.FolderID = spaceID, root
 
-	people := s.mapPeople(ctx, tx, m.People)
+	people := importerOwns(m.People, p)
 	tagMap, err := s.importTagsTx(ctx, tx, p, m.Tags)
 	if err != nil {
 		return err
@@ -628,10 +631,12 @@ func currentVersionOf(d MDocument) MVersion {
 	return d.Versions[len(d.Versions)-1] // validateManifest requires it to exist
 }
 
-// importBlobsTx records blob rows and takes over processing results, text
-// and derived variants that the target does not have yet.
+// importBlobsTx records the blobs of the versions an import brings. Processing
+// results, text and variants in the file are not taken over: they would let a
+// crafted file mark content as checked or set its search text. This server's
+// plugins process the content like a fresh upload.
 func (s *Service) importBlobsTx(ctx context.Context, tx pgx.Tx, br *bundleReader, opt ImportOptions) error {
-	keep := keptBlobs(br.m, opt)
+	keep := keptBlobs(br.m, ImportOptions{LatestOnly: opt.LatestOnly, NoMetadata: true})
 	shas := make([]string, 0, len(br.blobs))
 	for sha := range br.blobs {
 		if keep == nil || keep[sha] {
@@ -651,45 +656,6 @@ func (s *Service) importBlobsTx(ctx context.Context, tx pgx.Tx, br *bundleReader
 			return err
 		}
 	}
-	for _, sha := range shas {
-		if opt.NoMetadata {
-			break
-		}
-		mb := br.blobs[sha]
-		h := shaOf(sha)
-		if text, ok := br.texts[sha]; ok {
-			if err := storeTextTx(ctx, tx, h, mb.TextPlugin, text, false); err != nil {
-				return err
-			}
-		}
-		for _, st := range mb.Steps {
-			if st.Status != StatusDone && st.Status != StatusUnsupported && st.Status != StatusPartial {
-				continue
-			}
-			if st.Access == "held" {
-				st.Access = "open"
-			}
-			if _, err := tx.Exec(ctx, `INSERT INTO blob_steps(sha256, plugin, version, status, access, reason, result, error)
-				VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (sha256, plugin) DO NOTHING`,
-				h[:], st.Plugin, st.Version, st.Status, st.Access, st.Reason, stepResult(st.Result), st.Error); err != nil {
-				return err
-			}
-		}
-	}
-	for _, d := range br.m.Derivatives {
-		if opt.NoMetadata || (keep != nil && !keep[d.Source]) {
-			continue
-		}
-		src, der, in := shaOf(d.Source), shaOf(d.Derived), shaOf(d.Input)
-		if d.Meta == nil {
-			d.Meta = map[string]any{}
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO blob_derivatives(source_sha256, kind, derived_sha256, input_sha256, engine, meta, plugin, description, provides_text, created_at)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (source_sha256, kind) DO NOTHING`, src[:], d.Kind, der[:], in[:], d.Engine, d.Meta, d.Plugin, d.Description, d.ProvidesText, d.CreatedAt); err != nil {
-			return err
-		}
-	}
-	// everything else is processed like a fresh upload
 	for _, sha := range shas {
 		if err := s.ensureStepsTx(ctx, tx, shaOf(sha)); err != nil {
 			return err
@@ -724,14 +690,12 @@ func storeTextTx(ctx context.Context, tx pgx.Tx, sha blob.SHA256, plugin, text s
 	return errors.New("text could not be indexed")
 }
 
-// mapPeople maps bundle user ids to local users with the same username.
-func (s *Service) mapPeople(ctx context.Context, tx pgx.Tx, people []MPerson) map[string]*string {
+// importerOwns credits everything an import brings to the importer. A file is
+// untrusted: names in it must not make others the authors of what it carries.
+func importerOwns(people []MPerson, p *Principal) map[string]*string {
 	out := map[string]*string{}
 	for _, pp := range people {
-		var id string
-		if err := tx.QueryRow(ctx, `SELECT id::text FROM users WHERE username=$1`, strings.ToLower(pp.Username)).Scan(&id); err == nil {
-			out[pp.ID] = &id
-		}
+		out[pp.ID] = p.userRef()
 	}
 	return out
 }

@@ -327,17 +327,20 @@ func TestOfficeSecurity(t *testing.T) {
 	alice.ok("PUT", "/api/v1/folders/"+sp.RootFolderID+"/files?path=note.txt", "plain", &up)
 	expect(t, alice.do("POST", "/api/v1/documents/"+up.File.DocumentID+"/office", map[string]any{}, nil), 400, "text")
 
-	// trash ends access; purging takes the working copy along
+	// the trash doesn't cut off an open session: ONLYOFFICE saves only when
+	// the editor closes, so a refused save would lose the session's work. Its
+	// saves are kept for a restore; purging takes the working copy along
 	s.Put(wopitest.Doc("draft only in the working copy"), false)
-	work := sha(wopitest.Doc("draft only in the working copy"))
 	var f struct{ Links []struct{ ID string } }
 	alice.ok("GET", "/api/v1/documents/"+id, nil, &f)
 	expect(t, alice.do("DELETE", "/api/v1/files/"+f.Links[0].ID, nil, nil), 204, "trash")
-	if st, _ := s.Info(nil); st != 404 {
-		t.Fatalf("trashed %d", st)
+	if st, _ := s.Info(nil); st != 200 {
+		t.Fatalf("open session after trash %d", st)
 	}
 	st, _, _ = s.Put(wopitest.Doc("after trash"), false)
-	wantStatus(t, st, nil, 404, "save after trash")
+	wantStatus(t, st, nil, 200, "save after trash")
+	work := sha(wopitest.Doc("after trash"))
+	expect(t, alice.do("POST", "/api/v1/documents/"+id+"/office", map[string]any{}, nil), 404, "new token for a trashed document")
 	if !e.srv.Svc.Blobs.Exists(work) {
 		t.Fatal("working copy gone while the session exists")
 	}

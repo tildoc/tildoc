@@ -200,6 +200,11 @@ func (s *Service) GetDocument(ctx context.Context, p *Principal, id string) (*Do
 	if !caps.Has(CapView) {
 		return nil, errf(ErrNotFound, "document not found")
 	}
+	if d.DeletedAt != nil { // the trash belongs to the space: a grant on the file alone ends with it
+		if sc, err := s.spaceCaps(ctx, s.DB, p, d.SpaceID); err != nil || !sc.Has(CapView) {
+			return nil, errf(ErrNotFound, "document not found")
+		}
+	}
 	d.Caps = caps.Names()
 	copy(d.SHA256[:], sha)
 	d.MD5 = hex.EncodeToString(md5)

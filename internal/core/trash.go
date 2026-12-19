@@ -122,8 +122,10 @@ func (s *Service) RestoreDocument(ctx context.Context, p *Principal, docID strin
 				return err
 			}
 		}
-		_, err = tx.Exec(ctx, `UPDATE documents SET deleted_at=NULL WHERE id=$1`, docID)
-		return err
+		if _, err := tx.Exec(ctx, `UPDATE documents SET deleted_at=NULL WHERE id=$1`, docID); err != nil {
+			return err
+		}
+		return s.applyKeptOfficeTx(ctx, tx, "", docID) // office work kept while it was in the trash
 	})
 	if err != nil {
 		return nil, err
