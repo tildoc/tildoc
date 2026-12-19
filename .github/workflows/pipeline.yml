@@ -38,6 +38,14 @@ jobs:
       # the text plugin runs on the runner for the browser and e2e tests: it needs pdftotext
       - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends poppler-utils
       - run: scripts/test-changed.sh --base "origin/$GITHUB_BASE_REF"
+      - name: Keep the browser test's screenshots of a failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-screenshots
+          path: test/ui/screenshots/*.png
+          retention-days: 7
+          if-no-files-found: ignore
 
   tests-full:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
