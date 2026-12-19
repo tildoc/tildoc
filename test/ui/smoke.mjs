@@ -477,10 +477,13 @@ await step('prefer browser pdf viewer', async () => {
 
 await step('teams and team space', async () => {
   await page.getByRole('link', { name: 'Team spaces' }).click();
+  await page.waitForURL('**/teams'); // both pages have a "Name" field: fill the right one
   await page.getByLabel('Name', { exact: true }).fill('Buchhaltung');
   await page.getByRole('button', { name: 'Create team' }).click();
   await page.getByRole('button', { name: 'Buchhaltung' }).waitFor();
   await page.getByRole('link', { name: 'Spaces', exact: true }).click();
+  await page.waitForURL('**/spaces');
+  await page.getByRole('button', { name: 'Create space' }).waitFor();
   await page.getByLabel('Name', { exact: true }).fill('Belege');
   await page.getByLabel('Belongs to').selectOption({ label: 'Team Buchhaltung' });
   await page.getByRole('button', { name: 'Create space' }).click();
