@@ -2322,6 +2322,11 @@ subject.
 only); events of places are rows inside the tree, at the node the file was on
 then.
 
+### Phase 56 — Idle worker stays idle
+
+- [x] 56.1 A job notification woke the worker's loops, and each woken loop woke the next again: idle loops passed the wake-up around without end, about 8,400 empty job claims a second. Each loop now has its own wake-up, filled once per notification (`wakeAll`).
+- [ ] 56.2 Tests, on the owner's command
+
 ## Open Topics
 
 Collected 2026-11-08; each becomes a phase or step when picked up.

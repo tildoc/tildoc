@@ -52,18 +52,15 @@ func New(svc *core.Service, log *slog.Logger) *Worker {
 func (w *Worker) Run(ctx context.Context) error {
 	w.Log.Info("worker started", "id", w.ID, "concurrency", w.Svc.Cfg.WorkerConcurrency)
 	go w.pushLoop(ctx)
-	wake := make(chan struct{}, 1)
-	signal := func() {
-		select {
-		case wake <- struct{}{}:
-		default:
-		}
+	wakes := make([]chan struct{}, w.Svc.Cfg.WorkerConcurrency)
+	for i := range wakes {
+		wakes[i] = make(chan struct{}, 1)
 	}
-	go w.listen(ctx, signal)
+	go w.listen(ctx, func() { wakeAll(wakes) })
 	go w.maintenance(ctx)
 
 	var wg sync.WaitGroup
-	for i := 0; i < w.Svc.Cfg.WorkerConcurrency; i++ {
+	for _, wake := range wakes {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -76,7 +73,6 @@ func (w *Worker) Run(ctx context.Context) error {
 				case <-ctx.Done():
 					return
 				case <-wake:
-					signal() // let other loops check too
 				case <-t.C:
 				}
 			}
@@ -84,6 +80,17 @@ func (w *Worker) Run(ctx context.Context) error {
 	}
 	wg.Wait()
 	return nil
+}
+
+// wakeAll tells every loop once to look for work. A loop never passes a
+// wake-up on: that made idle loops wake each other without end.
+func wakeAll(wakes []chan struct{}) {
+	for _, c := range wakes {
+		select {
+		case c <- struct{}{}:
+		default: // already woken
+		}
+	}
 }
 
 // listen wakes workers on new jobs via LISTEN/NOTIFY.
