@@ -2327,6 +2327,52 @@ then.
 - [x] 56.1 A job notification woke the worker's loops, and each woken loop woke the next again: idle loops passed the wake-up around without end, about 8,400 empty job claims a second. Each loop now has its own wake-up, filled once per notification (`wakeAll`).
 - [ ] 56.2 Tests, on the owner's command
 
+### Phase 57 — Versioning gaps, security fixes, document processing guide (branch fix/versioning-gaps)
+
+**Goal:** close the most critical gaps in how files are versioned without breaking the office suites (no lost work, no save that fails for the user), fix the bugs found on the way, and write an exact, readable user guide on how documents are processed, deduplicated and kept from people without rights. Options for the larger design questions are worked out and tested against the real implementation (a lab stack with ONLYOFFICE), not implemented without the owner.
+
+**Fixes (bugs)**
+
+- [x] 57.1 WARNING: a space import accepted content not contained in the file if it existed on the server, so anyone allowed to import could claim content by hash (the history tree shows hashes). User imports now refuse it; only server backups may refer to stored content.
+- [x] 57.2 WARNING: imports took over plugin steps, text and variants from the file, so a crafted file could mark content as already scanned or set its search text. User imports now let this server's plugins process everything again.
+- [x] 57.3 WARNING: imports credited versions and renames to local users with the same user name. The importer is the author now.
+- [x] 57.4 WARNING: an author who lost access could still grant a request for their version. Deciding a request now checks that the author can still see the document.
+- [x] 57.5 Copying a held or blocked file to another space made it readable there. Copy checks the content can be read.
+- [x] 57.6 A file written over a file protocol within two minutes after a delete revived the deleted document for anyone. Only the user who deleted it revives it now.
+- [x] 57.7 Office: a session whose end is refused (write policy tightened, trash) stopped the ending of all other sessions; the work is kept and the others end.
+- [x] 57.8 Restore of an old version uses the document's rights and refuses trashed documents.
+- [x] 57.9 Drop links need add, not write, so they keep working in append-only spaces; ZIP import needs add only.
+- [x] 57.10 Docs: the user guide claimed other files' spaces are never shown; stale import comment.
+
+**Options for the owner (tested in the lab, not implemented)**
+
+- [x] 57.11 Also fixed: WebDAV and S3 honour If-Match and If-None-Match (412); a single-file grant gives no access to a trashed document; office work kept while a space is read-only or the file is in the trash becomes a version at once when that ends.
+
+**Measured in the lab (real ONLYOFFICE 10, driven by a browser)**
+
+- ONLYOFFICE saves only when the editor closes (no save within 90 s of typing). A write by another channel during the session is stored; closing then stores the office content, built on the older version, on top. Nobody is told.
+- Any refused save makes ONLYOFFICE give up: it files the document in its own "forgotten" storage, which only its administrator can reach. So a design must never refuse an office save. Before the fix this happened when a space became read-only during a session; now the work is kept and applied later.
+- ONLYOFFICE restarts its document service once, about five minutes after its container starts; a session open at that moment is lost. Not caused by tildoc; worth a note in the office setup guide.
+
+**Options for the owner (not implemented)**
+
+1. Another writer during an office session or editor lease:
+   - A. Record the base version of every write and of each session; append as today, but the tree shows the real branch and both sides get a notice "changed meanwhile". Office never fails. Needs `document_versions.base_version` and `office_sessions.base_version`. **Recommended.**
+   - B. Refuse other writers while a session is open (WebDAV 423, S3 409, SFTP error, web upload refused). Office safe; other programs fail to save, sync tools stop.
+   - C. Divert the other writer's save into a conflict copy beside the file ("report (conflict, Ben, 2026-12-19).docx"), as Dropbox does. Nothing fails, nothing is lost, users resolve by hand; changes the rule that a write to a path continues its document.
+   - D. Divert the office result into a conflict copy when the file changed meanwhile. Office never fails; the other writer keeps the file.
+2. WebDAV locks: today accepted but never enforced (in memory, per process).
+   - A. Enforce them, stored in the database, on PUT, MOVE, COPY and DELETE, and show an office session as a lock. **Recommended** together with 1A, because Microsoft Office over WebDAV relies on locks.
+   - B. Stop offering locks. Some clients then refuse to open files for editing.
+3. LOCK on a new path creates an empty first version: create the file only with the following PUT (RFC 4918 lock-null resource). Needs checking with real clients (Finder, Windows, Office).
+4. Save pattern "rename original to x~, write x, delete x~" (vim, some editors): recognize it like the other patterns, or leave it as a known gap.
+5. Share links outlive their creator's right to share (they check only view and download). Recommended: also require the sharing right.
+
+**Guide**
+
+- [x] 57.12 `docs/document-processing.md`: life of a file, duplicates, continuation, who sees what, working at the same time.
+- [ ] 57.13 Tests for every fix; the test suites run in CI on the pull request.
+
 ## Open Topics
 
 Collected 2026-11-08; each becomes a phase or step when picked up.

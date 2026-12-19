@@ -249,6 +249,9 @@ func (s *Service) UpdateSpaceSettings(ctx context.Context, p *Principal, spaceID
 		if err := s.audit(ctx, tx, p, "space.settings", "space", spaceID, spaceID, map[string]any{"settings": st}); err != nil {
 			return err
 		}
+		if err := s.applyKeptOfficeTx(ctx, tx, spaceID, ""); err != nil { // office work kept while writing was off
+			return err
+		}
 		if was.PluginWritePolicy != WriteFrozen || st.PluginWritePolicy == WriteFrozen {
 			return nil
 		}

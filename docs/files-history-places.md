@@ -206,6 +206,10 @@ shows less than a file list does:
 | The new name of a rename | no | yes, shared separately | yes |
 | File name, folder, space | no | no | yes |
 
+One exception: whoever made a version sees the names of the spaces that hold
+a joined file when choosing where to share it, and a request for a version
+names the space that asks. The file names and folders stay hidden there too.
+
 How content gets from one space to another:
 
 ```mermaid

@@ -349,6 +349,25 @@ func (s *Service) requireFileSharing(ctx context.Context, q db.Querier, p *Princ
 	return s.sharingOn(ctx, q, spaceID, "file")
 }
 
+// holdsDocWrite: p holds write on the document before the space's write policy
+// takes anything away. Only an office session uses it, to keep the saves of a
+// session that was open when the policy changed (see SaveOffice).
+func (s *Service) holdsDocWrite(ctx context.Context, q db.Querier, p *Principal, docID, spaceID string) (bool, error) {
+	if p == nil || p.Via == "plugin" {
+		return false, nil
+	}
+	var names []string
+	err := q.QueryRow(ctx, `SELECT space_permissions_held($1::uuid, $3::uuid) || ARRAY(
+		SELECT e.permission FROM grant_effective e JOIN documents d ON d.id = e.document_id JOIN spaces s ON s.id = d.space_id
+		WHERE e.document_id = $2::uuid AND s.allow_file_shares -- as in document_permissions()
+		  AND (e.user_id = $3::uuid OR e.team_id IN (SELECT team_id FROM team_members WHERE user_id = $3::uuid)))`,
+		spaceID, docID, p.userRef()).Scan(&names)
+	if err != nil {
+		return false, err
+	}
+	return effectiveCaps(p, spaceID, capsFromNames(names)).Has(CapWrite), nil
+}
+
 // requireReadable refuses content that a processing plugin holds or blocked.
 // It applies to every principal, also the system one that serves share links.
 func (s *Service) requireReadable(ctx context.Context, q db.Querier, sha blob.SHA256, spaceID string) error {

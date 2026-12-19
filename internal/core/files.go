@@ -498,6 +498,11 @@ func (s *Service) MoveFolder(ctx context.Context, p *Principal, folderID, dstPar
 	if err := s.requireCap(ctx, s.DB, p, dst.SpaceID, CapAdd); err != nil {
 		return nil, err
 	}
+	if cross {
+		if err := s.requireTreeReadable(ctx, folderID, src.SpaceID); err != nil { // see CopyLink
+			return nil, err
+		}
+	}
 	resultID := folderID
 	err = s.tx(ctx, func(tx pgx.Tx) error {
 		if err := actAs(ctx, tx, p); err != nil {

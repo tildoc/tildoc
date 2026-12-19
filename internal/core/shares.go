@@ -70,7 +70,7 @@ func presetNeed(preset string) Cap {
 	case "view":
 		return CapView | CapDownload
 	case "drop":
-		return CapWrite
+		return CapAdd // a drop only adds new files: it keeps working in append-only spaces
 	}
 	return 0
 }
