@@ -2371,7 +2371,7 @@ then.
 **Guide**
 
 - [x] 57.12 `docs/document-processing.md`: life of a file, duplicates, continuation, who sees what, working at the same time.
-- [ ] 57.13 Tests for every fix; the test suites run in CI on the pull request.
+- [x] 57.13 Tests for every fix; the suites pass in CI on the pull request. CI repaired on the way: the runner lacked pdftotext (failing on main since at least Phase 55.B), and the browser test filled a form before its page had loaded.
 
 ## Open Topics
 
