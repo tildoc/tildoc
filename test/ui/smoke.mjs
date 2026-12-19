@@ -48,6 +48,10 @@ page.on('console', (m) => m.type() === 'error' && !m.text().includes('401') && e
 page.setDefaultTimeout(10000);
 const requests = [];
 page.on('request', (r) => requests.push(r.url()));
+const failedCalls = [];
+page.on('response', async (r) => {
+  if (r.url().includes('/api/') && r.status() >= 400) failedCalls.push(`${r.request().method()} ${new URL(r.url()).pathname} ${r.status()} ${(await r.text().catch(() => '')).slice(0, 160)}`);
+});
 
 async function step(name, fn) {
   stepNo++;
@@ -60,6 +64,10 @@ async function step(name, fn) {
     await page.screenshot({ path: join(OUT, `FAIL-${stepNo}.png`) }).catch(() => {});
     console.log('FAILED');
     console.error(e);
+    // what the page showed: messages and failed API calls, for a failure in CI
+    const shown = await page.locator('.toast, .err, [role=alert]').allTextContents().catch(() => []);
+    console.error('page url:', page.url(), '| messages:', JSON.stringify(shown));
+    console.error('failed API calls:', JSON.stringify(failedCalls.slice(-5)));
     await browser.close();
     process.exit(1);
   }
