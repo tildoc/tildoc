@@ -392,7 +392,7 @@ func TestPermSummaries(t *testing.T) {
 }
 
 func TestSharePresets(t *testing.T) {
-	for preset, want := range map[string]Cap{"restricted": CapView, "view": CapView | CapDownload, "drop": CapWrite, "": 0, "admin": 0} {
+	for preset, want := range map[string]Cap{"restricted": CapView, "view": CapView | CapDownload, "drop": CapAdd, "": 0, "admin": 0} {
 		if got := presetNeed(preset); got != want {
 			t.Errorf("%q: %v", preset, got.Names())
 		}

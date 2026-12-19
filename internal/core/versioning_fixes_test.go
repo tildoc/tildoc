@@ -456,7 +456,7 @@ func TestOfficeSaveRefusedWithoutSession(t *testing.T) {
 	ck(f.svc.UpdateSpaceSettings(f.ctx, f.alice, f.home.ID, core.SpaceSettings{WritePolicy: core.WriteOpen}))
 	noErr(t, f.svc.DeleteLink(f.ctx, f.alice, r.File.LinkID))
 	_, err = f.svc.SaveOffice(f.ctx, w, doc, "L3", strings.NewReader(docx("late")), false)
-	wantKind(t, err, core.ErrForbidden)
+	wantKind(t, err, core.ErrNotFound) // no session: a trashed document is not there for office
 
 	if n := f.count(t, `SELECT count(*) FROM office_sessions WHERE document_id = $1`, doc); n != 0 || f.versionOf(t, doc) != 1 {
 		t.Fatalf("sessions %d, version %d", n, f.versionOf(t, doc))
