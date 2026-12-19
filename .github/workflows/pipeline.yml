@@ -35,6 +35,8 @@ jobs:
           node-version: 26
       - run: npm ci --no-audit --no-fund
         working-directory: web
+      # the text plugin runs on the runner for the browser and e2e tests: it needs pdftotext
+      - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends poppler-utils
       - run: scripts/test-changed.sh --base "origin/$GITHUB_BASE_REF"
 
   tests-full:
@@ -56,6 +58,8 @@ jobs:
           node-version: 26
       - run: npm ci --no-audit --no-fund
         working-directory: web
+      # the text plugin runs on the runner for the browser and e2e tests: it needs pdftotext
+      - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends poppler-utils
       - run: make test-full
 
   openapi-pull-request:
